@@ -25,7 +25,7 @@ data class Settings(
     val width: Int = 640,
     val height: Int = 480,
     val fps: Int = 30,
-    val gpu: Boolean = true,
+    val detector: String = "gpu",
 ) {
     fun merge(json: JSONObject, warn: (String) -> Unit): Settings {
         var s = this
@@ -42,14 +42,16 @@ data class Settings(
         }
         if (json.has("detector")) {
             when (val d = json.optString("detector")) {
-                "gpu" -> s = s.copy(gpu = true)
-                "cpu" -> s = s.copy(gpu = false)
+                in DETECTORS -> s = s.copy(detector = d)
                 else -> warn("detector $d")
             }
         }
         return s
     }
 }
+
+/** The accepted config values for `detector`: MediaPipe Tasks (gpu, cpu) or the Qualcomm models on LiteRT (see Trackers). */
+val DETECTORS = listOf("gpu", "cpu", "npu", "npu-w8a8", "qnn-gpu", "qnn-cpu")
 
 /** Phone-side clock offset from time pings: the shortest round trip of the last 60 s wins. */
 class PingClock {

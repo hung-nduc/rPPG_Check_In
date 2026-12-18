@@ -191,7 +191,7 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | jpeg_q | 1–100 | phone |
 | res | `"640x480"`, `"1280x720"`, `"320x240"` | phone |
 | fps | 30, 15, 10 | phone |
-| detector | `"gpu"`, `"cpu"` (`"npu"` later, if built) | phone |
+| detector | `"gpu"`, `"cpu"` (MediaPipe Tasks); **(proposed)** `"npu"`, `"npu-w8a8"`, `"qnn-gpu"`, `"qnn-cpu"` (Qualcomm face models on LiteRT: Hexagon NPU, 8-bit NPU, GPU, CPU) | phone |
 | algo | `"pos"`, `"chrom"` | hub |
 | win_s | 10, 15, 20 | hub |
 | master | true: the hub keeps every frame message of the session for replay (default true when absent) | hub |
@@ -251,7 +251,9 @@ the last second.
 ```
 
 `dropped` counts frames the phone dropped from its 1 s send buffer. `clock_offset_ms` is hub
-minus phone.
+minus phone. **(proposed)** `detector` (string, optional): the detector actually running,
+`"gpu"`, `"cpu"`, `"qnn-npu"`, `"qnn-npu-w8a8"`, `"qnn-gpu"` or `"qnn-cpu"`; it differs from the
+configured value when the requested one failed to start and the phone fell back to `"gpu"`.
 
 ### `rppg/ref/ppg`
 
@@ -293,3 +295,7 @@ produce the same bytes.
 5. Region outlines: look at them on your own face on the phone's preview (day 4) before the
    first master recording; changing them afterwards is a version bump.
 6. The extra `rppg/hub/hr` fields (`progress`, `regions`, `wave`, `proc_ms`) and `master` defaulting to true.
+7. **(proposed)** NPU test (bonus): `detector` also accepts `"npu"` etc., which run Qualcomm's
+   MediaPipe face models on the S23's Hexagon NPU. The frame message does not change. Keep it
+   only if the benchmark (docs/SETUP.md, "NPU test") shows a gain worth the extra libraries;
+   `"gpu"` stays the default.

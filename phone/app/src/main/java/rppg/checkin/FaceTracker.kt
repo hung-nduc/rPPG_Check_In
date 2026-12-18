@@ -53,3 +53,19 @@ class MediaPipeFaceTracker(context: Context, gpu: Boolean, private val ids: List
 
     override fun close() = landmarker.close()
 }
+
+object Trackers {
+    /**
+     * `gpu`/`cpu`: MediaPipe Tasks (the main path). `npu`: the Qualcomm models on the Hexagon NPU
+     * through the QNN delegate (`npu-w8a8`: the 8-bit variant). `qnn-gpu`/`qnn-cpu`: the same
+     * Qualcomm models on the LiteRT GPU delegate or XNNPACK, for a like-for-like comparison.
+     */
+    fun create(context: Context, detector: String, ids: List<Int>): FaceTracker = when (detector) {
+        "cpu" -> MediaPipeFaceTracker(context, false, ids)
+        "npu" -> QnnFaceTracker(context, QnnBackend.NPU, "float", ids)
+        "npu-w8a8" -> QnnFaceTracker(context, QnnBackend.NPU, "w8a8", ids)
+        "qnn-gpu" -> QnnFaceTracker(context, QnnBackend.GPU, "float", ids)
+        "qnn-cpu" -> QnnFaceTracker(context, QnnBackend.CPU, "float", ids)
+        else -> MediaPipeFaceTracker(context, true, ids)
+    }
+}

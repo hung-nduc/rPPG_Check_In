@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -68,6 +70,13 @@ class MainActivity : ComponentActivity() {
     @Volatile private var frameH = 0
 
     @Volatile private var faceFound = false
+
+    // NPU test benchmark (Benchmark.kt): 0 off, 1 collecting frames, 2 running.
+    @Volatile private var benchState = 0
+    private val benchFrames = ArrayList<Bitmap>()
+    private var benchSkip = 0
+
+    @Volatile private var benchNote = ""
     private var framesThisSecond = 0
     private var fps = 0
     private var linkState = "not connected"
@@ -139,7 +148,9 @@ class MainActivity : ComponentActivity() {
         camera = CameraController(this, this, preview, analysis, ::onFrame) { locked ->
             lockButton.text = if (locked) "Unlock" else "Lock"
         }
-        analysis.execute { tracker = MediaPipeFaceTracker(this, settings.gpu, regions.flatMap { it.points }) }
+        // `--es detector npu` on the adb start command picks the detector until the hub's config replaces it.
+        intent.getStringExtra("detector")?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
+        analysis.execute { tracker = createTracker(settings.detector) }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             camera.start()
         } else {
@@ -147,6 +158,76 @@ class MainActivity : ComponentActivity() {
         }
         if (prefs.getBoolean("autoconnect", false)) connectLinks()
         main.post(everySecond)
+        startBenchmark(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        startBenchmark(intent)
+    }
+
+    /**
+     * `--es bench 1` starts the benchmark on live camera frames; `--es image <path>` uses that
+     * picture (readable by the app, e.g. in its external files directory) instead of the camera.
+     */
+    private fun startBenchmark(intent: Intent) {
+        if (!intent.hasExtra("bench") || benchState != 0) return
+        benchFrames.clear()
+        benchSkip = 0
+        benchNote = "benchmark: collecting frames"
+        val path = intent.getStringExtra("image")
+        if (path != null) {
+            val bmp = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 })
+            if (bmp == null) {
+                benchNote = "benchmark: cannot read $path"
+                return
+            }
+            benchFrames += bmp
+        }
+        benchState = 1
+        if (path != null) analysis.execute { runBenchmark() }
+    }
+
+    /** Analysis thread, once frames are in: stop normal tracking, run the benchmark on its own thread, then resume. */
+    private fun runBenchmark() {
+        benchState = 2
+        tracker?.close()
+        tracker = null
+        val frames = ArrayList(benchFrames)
+        Thread {
+            benchNote = "benchmark running"
+            try {
+                val file = Benchmark(this, regions.flatMap { it.points }, frames).run()
+                benchNote = "benchmark done: ${file.name}"
+            } catch (e: Throwable) {
+                Log.e(Benchmark.TAG, "benchmark failed", e)
+                benchNote = "benchmark failed: ${e.message}"
+            }
+            analysis.execute {
+                tracker = createTracker(settings.detector)
+                benchState = 0
+            }
+        }.start()
+    }
+
+    private fun collectBenchFrame(frame: CameraFrame) {
+        if (benchState != 1 || benchFrames.size >= BENCH_FRAMES) return
+        if (benchSkip++ % 3 != 0) return // every third frame, so the set is not near-identical
+        benchFrames += frame.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        benchNote = "benchmark: collecting frames ${benchFrames.size}/$BENCH_FRAMES"
+        if (benchFrames.size >= BENCH_FRAMES) runBenchmark()
+    }
+
+    /** The requested detector; if it cannot start (QNN libraries, NPU), MediaPipe on the GPU instead, and a warning. */
+    private fun createTracker(detector: String): FaceTracker {
+        val ids = regions.flatMap { it.points }
+        return try {
+            Trackers.create(this, detector, ids)
+        } catch (e: Throwable) {
+            Log.e(TAG, "detector $detector failed to start", e)
+            control?.log("warn", "phone detector $detector failed (${e.javaClass.simpleName}: ${e.message}), using gpu")
+            MediaPipeFaceTracker(this, true, ids)
+        }
     }
 
     private fun toggleLock() = camera.setLock(!camera.lockWanted)
@@ -166,10 +247,11 @@ class MainActivity : ComponentActivity() {
         val old = settings
         val new = old.merge(json) { what -> control?.log("warn", "phone ignored $what") }
         settings = new
-        if (new.gpu != old.gpu) {
+        if (new.detector != old.detector) {
             analysis.execute {
                 tracker?.close()
-                tracker = MediaPipeFaceTracker(this, new.gpu, regions.flatMap { it.points })
+                tracker = null
+                tracker = createTracker(new.detector)
             }
         }
         if (new.width != old.width || new.height != old.height) {
@@ -180,6 +262,10 @@ class MainActivity : ComponentActivity() {
 
     /** Analysis thread: one camera frame. */
     private fun onFrame(frame: CameraFrame) {
+        if (benchState != 0) {
+            collectBenchFrame(frame)
+            return
+        }
         val s = settings
         // Frame rate below the camera's 30 fps: keep frames at least one period apart.
         val period = 1_000_000_000L / s.fps
@@ -216,6 +302,7 @@ class MainActivity : ComponentActivity() {
             val charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
             val s = settings
             status.text = buildString {
+                if (benchNote.isNotEmpty()) append("$benchNote\n")
                 append("$fps fps  ${frameW}x$frameH  face ${if (faceFound) "yes" else "no"}  ")
                 append("points ${"%.1f".format(detectMs)} ms (${tracker?.name})  L${s.level} q${s.jpegQuality}  ")
                 append("${"%.2f".format(rate)} Mbit/s  dropped ${link?.dropped?.get() ?: 0}\n")
@@ -235,6 +322,7 @@ class MainActivity : ComponentActivity() {
                     .put("charging", charging)
                     .put("fps", fps)
                     .put("detect_ms", "%.2f".format(detectMs).toDouble())
+                    .put("detector", tracker?.name ?: "none")
                     .put("encode_ms", "%.2f".format(packer.lastEncodeMs).toDouble())
                     .put("dropped", link?.dropped?.get() ?: 0)
                     .put("clock_offset_ms", clock?.let { it.first / 1e6 } ?: JSONObject.NULL)
@@ -257,6 +345,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val TAG = "rppg"
+        const val BENCH_FRAMES = 60
     }
 }
 

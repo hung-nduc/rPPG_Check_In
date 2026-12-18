@@ -79,3 +79,49 @@ cd analysis; uv run python scripts/00_golden.py --session ..\hub\data\sessions\<
 ```
 
 With the real broker: set `RPPG_MQTT_PASSWORD` in the environment and pass `--mqtt-host`.
+
+## NPU test (bonus, phone)
+
+Face landmarks on the S23's Hexagon NPU (HTP), as a third detector next to MediaPipe's GPU and
+CPU ones. The GPU MediaPipe path stays the default and is untouched.
+
+- **Licence.** `com.qualcomm.qti:qnn-litert-delegate:2.53.0` and `com.qualcomm.qti:qnn-runtime:2.53.0`
+  (QAIRT 2.53.0) are under the Qualcomm AI Hub Model License; the project owner accepted it for
+  these two libraries only (comment in `phone/app/build.gradle.kts`). LiteRT 1.4.2
+  (`com.google.ai.edge.litert:litert`, `litert-gpu`) is Apache-2.0. The models are Qualcomm's
+  `MediaPipe-Face-Detection` TFLite release v0.69.0 (Apache-2.0, Hugging Face
+  `qualcomm/MediaPipe-Face-Detection`), float and w8a8.
+- **Build.** The normal build: `cd phone; ./gradlew assembleDebug` (JAVA_HOME = Android Studio's
+  `jbr`). The first build downloads the two model zips into `phone/app/models-cache/` (git-ignored)
+  and packs them as assets `qnn/float/` and `qnn/w8a8/`. The APK is about 150 MB because of the
+  QNN libraries (arm64 only; they are extracted at install time, which the delegate needs).
+- **Models.** Detector: input `[1,256,256,3]` RGB, 0..1 (float32; uint8 for w8a8); outputs boxes
+  `[1,512,16]` and `[1,384,16]`, scores `[1,512,1]` and `[1,384,1]` (896 anchors; logits).
+  Landmark: input `[1,192,192,3]`, outputs score `[1]` and landmarks `[1,468,3]` (x, y as 0..1 of
+  the crop; the w8a8 outputs are uint8 with scale and zero point, which the app dequantises).
+- **Use.** The config field `detector` (`rppg/ctrl/config`) takes `"gpu"`, `"cpu"` (MediaPipe),
+  `"npu"`, `"npu-w8a8"` (Qualcomm models on the NPU), `"qnn-gpu"`, `"qnn-cpu"` (same models on
+  LiteRT GPU or XNNPACK). For a quick look without the hub:
+  `adb shell am start -n rppg.checkin/.MainActivity --es detector npu`. If a detector cannot
+  start the app logs a warning and runs MediaPipe-GPU.
+- **Benchmark.** Camera permission must already be granted. Point the phone at the scene (or pass
+  `--es image <path of a face photo readable by the app>` to use one still instead of the camera),
+  then, with the SDK adb:
+
+  ```powershell
+  $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+  & $adb shell am force-stop rppg.checkin
+  & $adb shell am start -n rppg.checkin/.MainActivity --es bench 1
+  & $adb logcat -s rppg.bench          # progress; about 90 s, 8 backends
+  & $adb pull /storage/emulated/0/Android/data/rppg.checkin/files/bench.csv
+  ```
+
+  It grabs 60 camera frames, then for each backend runs 30 warm-up and 300 timed passes over
+  them: ms per frame for the detector and the landmark model separately (whole stage, and the
+  interpreter alone), the mean battery current (`BATTERY_PROPERTY_CURRENT_NOW`, every 100 ms),
+  and the mean pixel distance of its 30 region points from MediaPipe-GPU's. The Qualcomm
+  backends run the landmark model on a fixed centre crop when no face is found, so their times
+  are real without a face; MediaPipe then runs its face detector only, so its rows are not
+  comparable until a face is in view. The distance is only meaningful with a face in view.
+  The battery current over USB is near zero (the charger carries the load): unplug the phone
+  (adb over Wi-Fi) for energy figures.
