@@ -25,3 +25,6 @@ pythonpath = ["."]
 
 [tool.ruff]
 line-length = 110
+
+[tool.ruff.lint.isort]
+known-first-party = ["rppg_ref", "tools"]

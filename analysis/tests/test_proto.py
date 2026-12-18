@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pytest
+
 from rppg_ref import proto, regions
 from tools import fake_phone
 
