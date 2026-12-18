@@ -14,6 +14,7 @@
         --axis: #474747;
         --s1: #338ced;
         --s2: #e76624;
+        --s3: #00a888;
         --good: #0aac23;
         --fair: #fbb315;
         --weak: #dc3c3d;
@@ -278,6 +279,7 @@
         <div class="legend">
           <span><i style="background: var(--s1)"></i>Camera (good or fair)</span>
           <span><i style="background: var(--s2)"></i>Finger sensor</span>
+          <span><i style="background: var(--s3)"></i>Phone only (good or fair)</span>
         </div>
         <div class="chart" id="hrChart"></div>
       </section>
@@ -346,6 +348,7 @@
             <select id="detector">
               <option>gpu</option>
               <option>cpu</option>
+              <option>npu</option>
             </select>
           </label>
           <label
@@ -360,6 +363,13 @@
             <select id="master">
               <option value="true">yes</option>
               <option value="false">no</option>
+            </select>
+          </label>
+          <label
+            >Phone HR
+            <select id="phone_hr">
+              <option value="false">off</option>
+              <option value="true">on</option>
             </select>
           </label>
           <button class="primary" id="apply">Apply</button>
@@ -607,6 +617,7 @@
         [
           { name: "Camera", color: "--s1" },
           { name: "Finger", color: "--s2", digits: 0 },
+          { name: "Phone", color: "--s3" },
         ],
         { spanMs: 300000, yMin: 50, yMax: 110, unit: "bpm" },
       );
@@ -684,6 +695,10 @@
         if (hr.proc_ms != null) $("proc").textContent = `${fmt(hr.proc_ms)} ms`;
         if (hr.regions) hrChart.add(0, hr.t, shown ? hr.bpm : null);
       });
+      mqtt.subscribe("rppg/phone/hr", (_, text) => {
+        const hr = JSON.parse(text);
+        if (hr.regions) hrChart.add(2, hr.t, hr.bpm != null && hr.quality !== "weak" ? hr.bpm : null);
+      });
       mqtt.subscribe("rppg/ref/hr", (_, text) => {
         const r = JSON.parse(text);
         $("ref").textContent = `${fmt(r.bpm, 0)} bpm`;
@@ -714,7 +729,7 @@
         "rppg/ctrl/config",
         (_, text) => {
           const c = JSON.parse(text);
-          for (const k of ["level", "jpeg_q", "res", "fps", "detector", "algo", "master"]) {
+          for (const k of ["level", "jpeg_q", "res", "fps", "detector", "algo", "master", "phone_hr"]) {
             if (c[k] != null) $(k).value = String(c[k]);
           }
           $("configState").textContent = `current: ${text}`;
@@ -778,6 +793,7 @@
           algo: $("algo").value,
           win_s: 15,
           master: $("master").value === "true",
+          phone_hr: $("phone_hr").value === "true",
         };
         send("rppg/ctrl/config", c, { qos: 1, retain: true });
       };
