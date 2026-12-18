@@ -12,6 +12,7 @@
 //!                           hub_stats.csv     rppg/hub/stats, one row a second
 //!                           phone_health.csv  rppg/phone/health, one row a second
 //!                           phone_hr.csv      rppg/phone/hr (phone-only heart rate, proposed)
+//!                           study.json        volunteer, steps and scores of a study (proposed)
 //! ```
 //!
 //! All writing happens on one thread, so the receiver never waits for the disk.
@@ -57,6 +58,8 @@ pub enum StoreMsg {
     /// `rppg/phone/hr`: the phone's own heart rate (written only while a session is open).
     PhoneHr(Value),
     Hr(Value),
+    /// `study.json` for the open session (written whole each time).
+    StudyJson(Value),
     /// Flush files to disk (sent every second).
     Flush,
 }
@@ -162,6 +165,14 @@ impl Store {
             }
             StoreMsg::PhoneHr(v) => self.with_open(|o| write_phone_hr_row(&mut o.phone_hr, &v)),
             StoreMsg::Hr(v) => self.hr(&v),
+            StoreMsg::StudyJson(v) => match self.open.as_ref() {
+                Some(o) => {
+                    let path = self.session_dir(&o.id).join("study.json");
+                    fs::write(path, serde_json::to_string_pretty(&v)? + "\n")?;
+                    Ok(())
+                }
+                None => Ok(()),
+            },
             StoreMsg::Flush => self.flush(),
         }
     }
@@ -460,7 +471,9 @@ pub fn spawn(
                     }
                     _ => None,
                 };
-                match store.handle(msg) {
+                let result = store.handle(msg);
+                *log_app.session.lock().unwrap() = store.current().map(str::to_string);
+                match result {
                     Ok(()) => {
                         if let Some(w) = what {
                             log_app.log(crate::Level::Info, w);

@@ -1855,6 +1855,7 @@ dependencies = [
  "clap",
  "futures-util",
  "jpeg-encoder",
+ "libc",
  "rumqttc",
  "rumqttd",
  "rusqlite",
