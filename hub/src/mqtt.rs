@@ -12,6 +12,7 @@ use crate::{App, Level, LogLine, now_ns};
 pub const STATUS_TOPIC: &str = "rppg/hub/status";
 pub const STATS_TOPIC: &str = "rppg/hub/stats";
 pub const LOG_TOPIC: &str = "rppg/log";
+pub const HR_TOPIC: &str = "rppg/hub/hr";
 /// Topics the hub listens to.
 pub const SUBSCRIPTIONS: &[(&str, QoS)] = &[
     ("rppg/ctrl/config", QoS::AtLeastOnce),
@@ -89,6 +90,20 @@ pub fn spawn(
                 Ok(payload) => {
                     let _ =
                         stats.try_publish(STATS_TOPIC, QoS::AtMostOnce, false, payload.to_string());
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return,
+            }
+        }
+    });
+
+    let hr = client.clone();
+    let mut estimates = app.hr.subscribe();
+    tokio::spawn(async move {
+        loop {
+            match estimates.recv().await {
+                Ok(payload) => {
+                    let _ = hr.try_publish(HR_TOPIC, QoS::AtMostOnce, false, payload.to_string());
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                 Err(_) => return,

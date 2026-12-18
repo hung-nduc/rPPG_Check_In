@@ -2,6 +2,7 @@
 //! The contract with every other part is docs/PROTOCOL.md.
 
 pub mod ingest;
+pub mod live;
 pub mod mqtt;
 pub mod proto;
 pub mod regions;
@@ -64,6 +65,8 @@ pub struct App {
     pub next_connection: AtomicU64,
     /// One `rppg/hub/stats` payload per second.
     pub stats: broadcast::Sender<serde_json::Value>,
+    /// One `rppg/hub/hr` payload per second, from the live chain.
+    pub hr: broadcast::Sender<serde_json::Value>,
     /// The latest `rppg/ctrl/config` (retained on the broker).
     pub config: Mutex<serde_json::Value>,
     log_tx: mpsc::Sender<LogLine>,
@@ -75,12 +78,14 @@ impl App {
         let (frames, _) = broadcast::channel(frame_buffer);
         let (log_tx, log_rx) = mpsc::channel(256);
         let (stats, _) = broadcast::channel(16);
+        let (hr, _) = broadcast::channel(16);
         Arc::new(Self {
             link: Mutex::new(ingest::Link::default()),
             frames,
             connection: watch::Sender::new(0),
             next_connection: AtomicU64::new(0),
             stats,
+            hr,
             config: Mutex::new(serde_json::json!({})),
             log_tx,
             log_rx: Mutex::new(Some(log_rx)),

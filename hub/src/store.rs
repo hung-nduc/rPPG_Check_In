@@ -400,7 +400,13 @@ fn csv_text(s: &str) -> String {
 }
 
 /// Runs the store on its own thread. Returns the sender; errors are logged, never fatal.
-pub fn spawn(root: PathBuf, app: Arc<crate::App>) -> Result<std_mpsc::Sender<StoreMsg>> {
+/// Frames and session starts are passed on to `live` in the order they are stored, so the live
+/// heart rate and a replay of the session see the same frames.
+pub fn spawn(
+    root: PathBuf,
+    app: Arc<crate::App>,
+    live: Option<std_mpsc::Sender<crate::live::LiveMsg>>,
+) -> Result<std_mpsc::Sender<StoreMsg>> {
     let mut store = Store::open(&root)?;
     let (tx, rx) = std_mpsc::channel::<StoreMsg>();
     let log_app = app.clone();
@@ -408,6 +414,11 @@ pub fn spawn(root: PathBuf, app: Arc<crate::App>) -> Result<std_mpsc::Sender<Sto
         .name("store".into())
         .spawn(move || {
             for msg in rx {
+                let to_live = match &msg {
+                    StoreMsg::Frame(r) => Some(crate::live::LiveMsg::Frame(r.clone())),
+                    _ => None,
+                };
+                let started = matches!(msg, StoreMsg::Start { .. });
                 let what = match &msg {
                     StoreMsg::Start { session, .. } => Some(format!("session {session} started")),
                     StoreMsg::Stop { .. } => {
@@ -422,6 +433,14 @@ pub fn spawn(root: PathBuf, app: Arc<crate::App>) -> Result<std_mpsc::Sender<Sto
                         }
                     }
                     Err(e) => log_app.log(crate::Level::Error, format!("store: {e:#}")),
+                }
+                if let Some(l) = &live {
+                    if started && store.current().is_some() {
+                        let _ = l.send(crate::live::LiveMsg::Reset);
+                    }
+                    if let Some(m) = to_live {
+                        let _ = l.send(m);
+                    }
                 }
             }
         })?;
@@ -443,6 +462,23 @@ pub fn spawn(root: PathBuf, app: Arc<crate::App>) -> Result<std_mpsc::Sender<Sto
                     crate::Level::Error,
                     format!("store fell behind: {n} frames not saved"),
                 ),
+                Err(RecvError::Closed) => return,
+            }
+        }
+    });
+    let hr_tx = tx.clone();
+    let mut hr = app.hr.subscribe();
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match hr.recv().await {
+                // Only real estimates go into hr_results; waiting seconds have no bpm.
+                Ok(v) if v.get("regions").is_some() => {
+                    if hr_tx.send(StoreMsg::Hr(v)).is_err() {
+                        return;
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             }
         }

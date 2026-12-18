@@ -37,7 +37,8 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let app = App::new(256);
     rppg_hub::spawn_stats(app.clone());
-    let store = rppg_hub::store::spawn(args.data.clone(), app.clone())?;
+    let live = rppg_hub::live::spawn(app.clone())?;
+    let store = rppg_hub::store::spawn(args.data.clone(), app.clone(), Some(live))?;
     app.log(Level::Info, format!("storing in {}", args.data.display()));
 
     if !args.no_mqtt {

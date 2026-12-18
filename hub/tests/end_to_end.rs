@@ -141,7 +141,7 @@ async fn session_commands_store_frames_and_finger_data() {
 
     let app = App::new(64);
     rppg_hub::spawn_stats(app.clone());
-    let store = rppg_hub::store::spawn(root.clone(), app.clone()).unwrap();
+    let store = rppg_hub::store::spawn(root.clone(), app.clone(), None).unwrap();
     mqtt::spawn(
         mqtt::MqttConfig {
             host: "127.0.0.1".into(),
