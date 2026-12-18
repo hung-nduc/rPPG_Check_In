@@ -1,0 +1,64 @@
+package rppg.checkin
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CommandsTest {
+    private fun parse(s: String) = PhoneCommand.parse(JSONObject(s))
+
+    @Test
+    fun lockAndUnlock() {
+        assertEquals(PhoneCommand.Lock, parse("""{"cmd":"lock"}"""))
+        assertEquals(PhoneCommand.Unlock, parse("""{"cmd":"unlock"}"""))
+    }
+
+    @Test
+    fun detectorAcceptsKnownValuesOnly() {
+        assertEquals(PhoneCommand.Detector("npu"), parse("""{"cmd":"detector","value":"npu"}"""))
+        assertTrue(parse("""{"cmd":"detector","value":"tpu"}""") is PhoneCommand.Invalid)
+        assertTrue(parse("""{"cmd":"detector"}""") is PhoneCommand.Invalid)
+    }
+
+    @Test
+    fun benchFramesOptionalAndBounded() {
+        assertEquals(PhoneCommand.Bench(null), parse("""{"cmd":"bench"}"""))
+        assertEquals(PhoneCommand.Bench(30), parse("""{"cmd":"bench","frames":30}"""))
+        assertTrue(parse("""{"cmd":"bench","frames":0}""") is PhoneCommand.Invalid)
+        assertTrue(parse("""{"cmd":"bench","frames":9999}""") is PhoneCommand.Invalid)
+    }
+
+    @Test
+    fun unknownCommandKeepsItsName() {
+        val c = parse("""{"cmd":"reboot"}""") as PhoneCommand.Invalid
+        assertEquals("reboot", c.cmd)
+    }
+
+    @Test
+    fun ackAndBenchPayloads() {
+        val a = PhoneReplies.ack(5L, "lock", true, "ok")
+        assertEquals("lock", a.getString("cmd"))
+        assertTrue(a.getBoolean("ok"))
+        val b = PhoneReplies.bench(5L, "running", 1.7)
+        assertEquals(1.0, b.getDouble("progress"), 1e-9)
+        assertFalse(b.has("rows"))
+    }
+
+    @Test
+    fun csvRowBecomesJsonWithQuotedCommas() {
+        val header = listOf("backend", "model", "init_ms", "mean_dist", "note")
+        val o = BenchCsv.toJson(header, """qnn-npu,"float, v1",12.500,,"FAILED x, y"""")
+        assertEquals("qnn-npu", o.getString("backend"))
+        assertEquals("float, v1", o.getString("model"))
+        assertEquals(12.5, o.getDouble("init_ms"), 1e-9)
+        assertTrue(o.isNull("mean_dist"))
+        assertEquals("FAILED x, y", o.getString("note"))
+    }
+
+    @Test
+    fun benchHeaderMatchesRowWidth() {
+        assertEquals(25, Benchmark.HEADER.split(",").size)
+    }
+}

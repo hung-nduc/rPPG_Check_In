@@ -151,9 +151,22 @@ pub fn spawn_stats(app: Arc<App>) {
     });
 }
 
-/// The kiosk and admin pages are compiled into the binary, so a deploy is one file.
+/// The kiosk, admin and diagnostics pages are compiled into the binary, so a deploy is one file.
 fn page(html: &'static str) -> axum::response::Html<&'static str> {
     axum::response::Html(html)
+}
+
+fn asset(
+    content_type: &'static str,
+    body: &'static str,
+) -> ([(axum::http::HeaderName, String); 1], &'static str) {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            format!("{content_type}; charset=utf-8"),
+        )],
+        body,
+    )
 }
 
 pub fn router(app: Arc<App>) -> Router {
@@ -173,16 +186,20 @@ pub fn router(app: Arc<App>) -> Router {
             get(|| async { page(include_str!("../web/admin.html")) }),
         )
         .route(
+            "/diagnostics",
+            get(|| async { page(include_str!("../web/diagnostics.html")) }),
+        )
+        .route(
             "/mqtt-lite.js",
-            get(|| async {
-                (
-                    [(
-                        axum::http::header::CONTENT_TYPE,
-                        "text/javascript; charset=utf-8",
-                    )],
-                    include_str!("../web/mqtt-lite.js"),
-                )
-            }),
+            get(|| async { asset("text/javascript", include_str!("../web/mqtt-lite.js")) }),
+        )
+        .route(
+            "/common.js",
+            get(|| async { asset("text/javascript", include_str!("../web/common.js")) }),
+        )
+        .route(
+            "/common.css",
+            get(|| async { asset("text/css", include_str!("../web/common.css")) }),
         )
         .with_state(app)
 }

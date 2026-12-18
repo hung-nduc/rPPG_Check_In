@@ -187,6 +187,8 @@ class ControlLink(
     private val onState: (String) -> Unit,
     /** rppg/ctrl/session commands (`start` restarts the phone-only heart rate). */
     private val onSession: (JSONObject) -> Unit = {},
+    /** rppg/ctrl/phone commands (lock, unlock, detector, bench), PROTOCOL.md section 8 (proposed). */
+    private val onCommand: (JSONObject) -> Unit = {},
 ) {
     private val client = MqttAsyncClient("tcp://$host:1883", "rppg-phone", MemoryPersistence())
 
@@ -199,6 +201,7 @@ class ControlLink(
                 client.publish(STATUS, "online".toByteArray(), 1, true)
                 client.subscribe("rppg/ctrl/config", 1)
                 client.subscribe("rppg/ctrl/session", 1)
+                client.subscribe("rppg/ctrl/phone", 1)
             }
 
             override fun connectionLost(cause: Throwable?) = onState("lost: ${cause?.message}")
@@ -209,6 +212,9 @@ class ControlLink(
                         .onFailure { log("warn", "config is not JSON") }
                 } else if (topic == "rppg/ctrl/session") {
                     runCatching { JSONObject(String(message.payload)) }.onSuccess(onSession)
+                } else if (topic == "rppg/ctrl/phone") {
+                    runCatching { JSONObject(String(message.payload)) }.onSuccess(onCommand)
+                        .onFailure { log("warn", "phone command is not JSON") }
                 }
             }
 
@@ -227,9 +233,9 @@ class ControlLink(
         runCatching { client.connect(opts) }.onFailure { onState("failed: ${it.message}") }
     }
 
-    fun publish(topic: String, json: JSONObject) {
+    fun publish(topic: String, json: JSONObject, qos: Int = 0) {
         if (!client.isConnected) return
-        runCatching { client.publish(topic, json.toString().toByteArray(), 0, false) }
+        runCatching { client.publish(topic, json.toString().toByteArray(), qos, false) }
             .onFailure { Log.w(TAG, "publish $topic: ${it.message}") }
     }
 

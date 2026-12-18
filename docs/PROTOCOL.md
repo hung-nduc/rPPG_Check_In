@@ -15,7 +15,7 @@ development plan's table and need an explicit yes or no.
 | --- | --- | --- |
 | Frames | `ws://<hub>:8080/ingest` (USB baseline: `adb reverse tcp:8080 tcp:8080`, then `ws://127.0.0.1:8080/ingest`) | Binary frame messages, phone to hub; text time pings both ways |
 | MQTT | `<hub>:1883` (MQTT 3.1.1), browsers on `ws://<hub>:9001` | Commands, results, health, finger sensor, status, logs |
-| Web | `http://<hub>:8080/` | Kiosk page `/kiosk`, admin page `/admin`, session downloads |
+| Web | `http://<hub>:8080/` | Kiosk page `/kiosk`, admin page `/admin`, diagnostics page `/diagnostics` **(proposed)**, session downloads |
 
 One phone connects to `/ingest` at a time. A second connection replaces the first and the hub
 logs it.
@@ -168,6 +168,9 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | --- | --- | --- | --- |
 | `rppg/ctrl/config` | laptop → phone, hub | 1, retained | Settings, below |
 | `rppg/ctrl/session` | laptop → all | 1 | Session commands, below |
+| `rppg/ctrl/phone` **(proposed)** | laptop → phone | 1 | Phone commands: lock, unlock, detector, benchmark |
+| `rppg/phone/ack` **(proposed)** | phone → laptop | 1 | One answer per phone command |
+| `rppg/phone/bench` **(proposed)** | phone → laptop | 1 | Benchmark state, progress and result table |
 | `rppg/hub/hr` | hub → kiosk, laptop | 0 | One heart rate estimate per second |
 | `rppg/hub/stats` | hub → laptop | 0 | Link and load figures, every second |
 | `rppg/phone/health` | phone → laptop, hub | 0 | Phone figures, every second |
@@ -214,6 +217,51 @@ A device that reads an unknown value keeps its current setting and publishes a w
 that session's `events.csv`, not a new session. A `{"cmd":"mark","text":"tap"}`
 command adds a free-text event, for the tap check and notes.
 
+### `rppg/ctrl/phone` **(proposed)**
+
+Commands for the phone alone, sent by the diagnostics page. Not retained: a command is acted on
+once, when it arrives. `rppg/ctrl/config` still sets the same things and a later config overrides
+a command, as before.
+
+```json
+{"cmd":"lock"}
+{"cmd":"unlock"}
+{"cmd":"detector","value":"npu"}
+{"cmd":"bench","frames":60}
+```
+
+| Command | Effect on the phone |
+| --- | --- |
+| `lock`, `unlock` | The same as the app's Lock and Unlock button: exposure and white balance locked or released at once (the button label follows). |
+| `detector` | The same path as the app's GPU/NPU button and the config `detector`: `value` is any config value; the choice is saved on the phone; if it fails to start the phone falls back to `"gpu"`. Refused while a benchmark runs. |
+| `bench` | Starts the in-app benchmark (docs/SETUP.md "NPU test") on live camera frames, as `--es bench 1` does over adb. `frames` (1 to 120, default 60) is how many camera frames it collects first. Face detection and frame sending pause until it ends (about a minute per backend). Refused while one is running. |
+
+### `rppg/phone/ack` **(proposed)**
+
+```json
+{"t":1767071234000,"cmd":"detector","ok":true,"msg":"requested npu, running qnn-npu"}
+```
+
+Sent for every command, also the ones the phone refuses (`ok` false, unknown command or value,
+benchmark running). `lock` and `unlock` are answered when the request is made; the camera reports
+the result in the next `rppg/phone/health` (`locked`). `detector` is answered after the new detector
+has started, with `ok` false if the phone fell back to another one.
+
+### `rppg/phone/bench` **(proposed)**
+
+```json
+{"t":1767071234000,"state":"running","progress":0.33}
+{"t":1767071300000,"state":"done","progress":1,"rows":[{"backend":"mediapipe-gpu","model":"face_landmarker.task (float16)","init_ms":412.1,"detector_mean_ms":null,"total_mean_ms":11.2,"total_p95_ms":14.0,"current_mean_ma":-820.5,"mean_dist_px_vs_mediapipe_gpu":null,"note":"…"}]}
+```
+
+`state` is `collecting` (camera frames, `progress` is the share collected), `running` (one message
+at the start and one after each backend), `done` or `failed` (then `msg` says why). `rows` only on
+`done`: one object per line of `bench.csv`, with the same column names (`backend`, `model`,
+`init_ms`, `detector_mean_ms`, `landmark_mean_ms`, `total_mean_ms`, `total_p95_ms`,
+`current_mean_ma`, `face_frames`, `mean_dist_px_vs_mediapipe_gpu`, and the rest of the file's
+columns). An empty cell is `null`; a backend that could not start has its reason in `note`
+(starting with `FAILED`). The first row is `idle` (battery current with nothing running).
+
 ### `rppg/hub/hr`
 
 ```json
@@ -258,7 +306,9 @@ minus phone. **(proposed)** `detector` (string, optional): the detector actually
 configured value when the requested one failed to start and the phone fell back to `"gpu"`.
 **(proposed)** `phone_hr` (bool, optional): phone-only mode is on. `current_ua` (integer, optional):
 battery current from `BATTERY_PROPERTY_CURRENT_NOW`, in µA (sign and scale depend on the phone;
-near zero while on USB power).
+near zero while on USB power). **(proposed)** `lock_requested` (bool, optional): whether the phone
+was asked to lock exposure and white balance (the app's button state), as opposed to `locked`, what
+the camera reports back; they differ for a moment after a change.
 
 ### `rppg/phone/hr` **(proposed)**
 
@@ -330,3 +380,8 @@ produce the same bytes.
    itself and publishes `rppg/phone/hr` (config `phone_hr`), so phone and hub results can be
    compared on the same video, and the phone's CPU cost measured. Keep it only if that comparison
    shows the phone can replace the hub for the heart rate; the frame message does not change.
+9. **(proposed)** Diagnostics page and phone commands: the laptop page `/diagnostics` sends
+   `rppg/ctrl/phone` commands (lock, unlock, detector, bench), reads `rppg/phone/ack` and
+   `rppg/phone/bench`, and shows live delays from the existing health, stats and hr topics.
+   `lock_requested` joins the health payload. No frame message change; keep it as a test tool
+   until the NPU and phone-only questions (7 and 8) are decided.

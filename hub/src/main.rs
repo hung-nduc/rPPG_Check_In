@@ -59,7 +59,7 @@ async fn main() -> anyhow::Result<()> {
     app.log(
         Level::Info,
         format!(
-            "hub listening on {} (/ingest, /kiosk, /admin, /health)",
+            "hub listening on {} (/ingest, /kiosk, /admin, /diagnostics, /health)",
             listener.local_addr()?
         ),
     );

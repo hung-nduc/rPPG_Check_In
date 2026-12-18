@@ -33,6 +33,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private var benchSkip = 0
 
     @Volatile private var benchNote = ""
+    private var benchTarget = BENCH_FRAMES
     private var framesThisSecond = 0
     private var fps = 0
     private var linkState = "not connected"
@@ -183,21 +185,33 @@ class MainActivity : ComponentActivity() {
      * picture (readable by the app, e.g. in its external files directory) instead of the camera.
      */
     private fun startBenchmark(intent: Intent) {
-        if (!intent.hasExtra("bench") || benchState != 0) return
+        if (!intent.hasExtra("bench")) return
+        startBenchmark(intent.getStringExtra("image"), BENCH_FRAMES)
+    }
+
+    /** Returns false when a benchmark is already running or the picture cannot be read. */
+    private fun startBenchmark(path: String?, frames: Int): Boolean {
+        if (benchState != 0) return false
         benchFrames.clear()
         benchSkip = 0
+        benchTarget = frames
         benchNote = "benchmark: collecting frames"
-        val path = intent.getStringExtra("image")
         if (path != null) {
             val bmp = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 })
             if (bmp == null) {
                 benchNote = "benchmark: cannot read $path"
-                return
+                return false
             }
             benchFrames += bmp
         }
         benchState = 1
+        publishBench("collecting", 0.0)
         if (path != null) analysis.execute { runBenchmark() }
+        return true
+    }
+
+    private fun publishBench(state: String, progress: Double, rows: JSONArray? = null, msg: String? = null) {
+        control?.publish("rppg/phone/bench", PhoneReplies.bench(System.currentTimeMillis(), state, progress, rows, msg), 1)
     }
 
     /** Analysis thread, once frames are in: stop normal tracking, run the benchmark on its own thread, then resume. */
@@ -208,12 +222,19 @@ class MainActivity : ComponentActivity() {
         val frames = ArrayList(benchFrames)
         Thread {
             benchNote = "benchmark running"
+            publishBench("running", 0.0)
             try {
-                val file = Benchmark(this, regions.flatMap { it.points }, frames).run()
+                val bench = Benchmark(this, regions.flatMap { it.points }, frames) { done, total ->
+                    benchNote = "benchmark running $done/$total"
+                    publishBench("running", done.toDouble() / total)
+                }
+                val file = bench.run()
                 benchNote = "benchmark done: ${file.name}"
+                publishBench("done", 1.0, bench.jsonRows)
             } catch (e: Throwable) {
                 Log.e(Benchmark.TAG, "benchmark failed", e)
                 benchNote = "benchmark failed: ${e.message}"
+                publishBench("failed", 0.0, msg = "${e.javaClass.simpleName}: ${e.message}".take(200))
             }
             analysis.execute {
                 tracker = createTracker(settings.detector)
@@ -223,11 +244,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun collectBenchFrame(frame: CameraFrame) {
-        if (benchState != 1 || benchFrames.size >= BENCH_FRAMES) return
+        if (benchState != 1 || benchFrames.size >= benchTarget) return
         if (benchSkip++ % 3 != 0) return // every third frame, so the set is not near-identical
         benchFrames += frame.bitmap.copy(Bitmap.Config.ARGB_8888, false)
-        benchNote = "benchmark: collecting frames ${benchFrames.size}/$BENCH_FRAMES"
-        if (benchFrames.size >= BENCH_FRAMES) runBenchmark()
+        benchNote = "benchmark: collecting frames ${benchFrames.size}/$benchTarget"
+        publishBench("collecting", benchFrames.size.toDouble() / benchTarget)
+        if (benchFrames.size >= benchTarget) runBenchmark()
     }
 
     /** The requested detector; if it cannot start (QNN libraries, NPU), MediaPipe on the GPU instead, and a warning. */
@@ -252,26 +274,55 @@ class MainActivity : ComponentActivity() {
     }
 
     /** The GPU/NPU button: the same path as the config's `detector` field, remembered in the preferences. */
-    private fun toggleDetector() {
-        val old = settings
-        val next = if (old.detector == "npu") "gpu" else "npu"
-        settings = old.copy(detector = next)
+    private fun toggleDetector() = setDetector(if (settings.detector == "npu") "gpu" else "npu", "the button")
+
+    /** The button's and the `detector` command's path: remember the choice, update the label, recreate the tracker. */
+    private fun setDetector(next: String, by: String, done: (() -> Unit)? = null) {
+        settings = settings.copy(detector = next)
         prefs.edit().putString("detector", next).apply()
-        detectorButton.text = detectorLabel(next)
-        control?.log("info", "phone detector switched to $next by the button")
-        switchTracker(next)
+        main.post { detectorButton.text = detectorLabel(next) }
+        control?.log("info", "phone detector switched to $next by $by")
+        switchTracker(next, done)
     }
 
-    /** Recreates the tracker on the analysis thread (falls back to the GPU if it cannot start). */
-    private fun switchTracker(detector: String) {
+    /** Recreates the tracker on the analysis thread (falls back to the GPU if it cannot start); `done` runs after. */
+    private fun switchTracker(detector: String, done: (() -> Unit)? = null) {
         analysis.execute {
             tracker?.close()
             tracker = null
             tracker = createTracker(detector)
+            done?.invoke()
         }
     }
 
     private fun toggleLock() = camera.setLock(!camera.lockWanted)
+
+    /** A command from rppg/ctrl/phone, on the MQTT thread; every command gets an ack on rppg/phone/ack. */
+    private fun onCommand(json: JSONObject) {
+        val cmd = PhoneCommand.parse(json)
+        fun ack(name: String, ok: Boolean, msg: String) =
+            control?.publish("rppg/phone/ack", PhoneReplies.ack(System.currentTimeMillis(), name, ok, msg), 1)
+        when (cmd) {
+            is PhoneCommand.Invalid -> ack(cmd.cmd, false, cmd.msg)
+            PhoneCommand.Lock, PhoneCommand.Unlock -> {
+                val lock = cmd == PhoneCommand.Lock
+                main.post { camera.setLock(lock) }
+                ack(if (lock) "lock" else "unlock", true, if (lock) "lock requested" else "unlock requested")
+            }
+            is PhoneCommand.Detector -> when {
+                benchState != 0 -> ack("detector", false, "benchmark running")
+                cmd.value == settings.detector -> ack("detector", true, "already ${cmd.value}, running ${tracker?.name}")
+                else -> setDetector(cmd.value, "a command") {
+                    val running = tracker?.name
+                    ack("detector", settings.detector == cmd.value, "requested ${cmd.value}, running $running")
+                }
+            }
+            is PhoneCommand.Bench -> {
+                val ok = startBenchmark(null, cmd.frames ?: BENCH_FRAMES)
+                ack("bench", ok, if (ok) "collecting ${cmd.frames ?: BENCH_FRAMES} frames" else "benchmark already running")
+            }
+        }
+    }
 
     private fun connectLinks() {
         val host = hostField.text.toString().trim()
@@ -280,9 +331,11 @@ class MainActivity : ComponentActivity() {
         frameLink?.close()
         control?.close()
         frameLink = FrameLink("ws://$host:8080/ingest") { s -> main.post { linkState = s } }.also { it.start() }
-        control = ControlLink(host, "phone", password, ::applyConfig, { s -> main.post { mqttState = s } }) { cmd ->
-            phoneHr?.onSession(cmd.optString("cmd"))
-        }
+        control = ControlLink(
+            host, "phone", password, ::applyConfig, { s -> main.post { mqttState = s } },
+            onSession = { cmd -> phoneHr?.onSession(cmd.optString("cmd")) },
+            onCommand = ::onCommand,
+        )
         Thread { control?.start() }.start()
     }
 
@@ -392,6 +445,7 @@ class MainActivity : ComponentActivity() {
                     .put("rtt_ms", clock?.let { it.second / 1e6 } ?: JSONObject.NULL)
                     .put("level", s.level)
                     .put("locked", camera.isLocked)
+                    .put("lock_requested", camera.lockWanted)
                     .put("phone_hr", s.phoneHr)
                     .apply {
                         val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager

@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rPPG diagnostics</title>
+    <link rel="stylesheet" href="/common.css" />
+    <style>
+      .state {
+        font-size: 20px;
+        font-weight: 600;
+      }
+      .ok {
+        color: var(--good);
+      }
+      .bad {
+        color: var(--weak);
+      }
+      .warn {
+        color: var(--fair);
+      }
+      progress {
+        width: 100%;
+        height: 8px;
+        accent-color: var(--s1);
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      #benchTable th,
+      #benchTable td {
+        padding: 3px 10px 3px 0;
+        white-space: nowrap;
+      }
+      #benchTable thead th {
+        border-bottom: 1px solid var(--axis);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>
+        rPPG diagnostics
+        <nav>
+          <a href="/kiosk">Kiosk</a><a href="/admin">Admin</a
+          ><a class="here" href="/diagnostics">Diagnostics</a>
+        </nav>
+        <small id="broker"></small>
+      </h1>
+
+      <section class="w4">
+        <h2>Exposure and white balance</h2>
+        <div class="state" id="lockState">--</div>
+        <p class="muted" id="lockDetail" style="margin: 2px 0 8px">requested: --, camera: --</p>
+        <div class="row">
+          <button class="primary" id="lock">Lock</button>
+          <button id="unlock">Unlock</button>
+        </div>
+        <p class="muted" id="lockAck" style="margin: 8px 0 0"></p>
+      </section>
+
+      <section class="w4">
+        <h2>Face detector</h2>
+        <div class="state" id="detRunning">--</div>
+        <p class="muted" id="detDetail" style="margin: 2px 0 8px">configured: --</p>
+        <div class="row">
+          <label
+            >Detector
+            <select id="detector">
+              <option value="gpu">gpu (MediaPipe, default)</option>
+              <option value="npu">npu (Qualcomm float, Hexagon)</option>
+              <option value="npu-w8a8">npu-w8a8</option>
+              <option value="qnn-gpu">qnn-gpu</option>
+              <option value="qnn-cpu">qnn-cpu</option>
+              <option value="cpu">cpu (MediaPipe)</option>
+            </select>
+          </label>
+          <button class="primary" id="setDetector">Switch</button>
+        </div>
+        <p class="muted" id="detAck" style="margin: 8px 0 0"></p>
+      </section>
+
+      <section class="w4">
+        <h2>Benchmark</h2>
+        <div class="state" id="benchState">idle</div>
+        <progress id="benchBar" max="1" value="0"></progress>
+        <div class="row" style="margin-top: 8px">
+          <label
+            >Frames to collect
+            <input
+              id="benchFrames"
+              type="number"
+              min="1"
+              max="120"
+              placeholder="60"
+              style="width: 5em"
+          /></label>
+          <button class="primary" id="bench">Run benchmark</button>
+        </div>
+        <p class="muted" id="benchAck" style="margin: 8px 0 0">
+          Takes about a minute for all backends; face detection pauses meanwhile.
+        </p>
+      </section>
+
+      <section class="w12">
+        <h2>
+          Benchmark result <span class="muted" id="benchWhen" style="text-transform: none"></span>
+        </h2>
+        <div class="scroll">
+          <table id="benchTable">
+            <thead>
+              <tr>
+                <th>Backend / model</th>
+                <th class="n">Init ms</th>
+                <th class="n">Detect ms</th>
+                <th class="n">Landmark ms</th>
+                <th class="n">Total mean ms</th>
+                <th class="n">Total p95 ms</th>
+                <th class="n">Mean dist px vs MediaPipe-GPU</th>
+                <th class="n">Battery mA</th>
+                <th class="n">Face frames</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody id="benchRows">
+              <tr>
+                <td colspan="10" class="muted">No result yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="w4">
+        <h2>Phone face points, ms</h2>
+        <div class="chart" id="cDetect" style="height: 160px"></div>
+      </section>
+      <section class="w4">
+        <h2>Phone JPEG encode, ms</h2>
+        <div class="chart" id="cEncode" style="height: 160px"></div>
+      </section>
+      <section class="w4">
+        <h2>Phone-only chain CPU, ms per second</h2>
+        <div class="chart" id="cCpu" style="height: 160px"></div>
+      </section>
+      <section class="w4">
+        <h2>Phone region means, ms per frame</h2>
+        <div class="chart" id="cMeans" style="height: 160px"></div>
+      </section>
+      <section class="w4">
+        <h2>
+          Network delay, ms
+          <span class="muted" style="text-transform: none"
+            >(<i style="color: var(--s1)">p50</i>, <i style="color: var(--s2)">p95</i>)</span
+          >
+        </h2>
+        <div class="chart" id="cDelay" style="height: 160px"></div>
+      </section>
+      <section class="w4">
+        <h2>Hub decode per frame, ms</h2>
+        <div class="chart" id="cDecode" style="height: 160px"></div>
+      </section>
+
+      <section class="w12">
+        <h2>Now</h2>
+        <table style="max-width: 560px">
+          <tr>
+            <th>Phone face points</th>
+            <td class="n" id="n_detect">–</td>
+            <th>Phone encode</th>
+            <td class="n" id="n_encode">–</td>
+          </tr>
+          <tr>
+            <th>Phone chain CPU</th>
+            <td class="n" id="n_cpu">–</td>
+            <th>Phone region means</th>
+            <td class="n" id="n_means">–</td>
+          </tr>
+          <tr>
+            <th>Network delay p50, p95</th>
+            <td class="n" id="n_delay">–</td>
+            <th>Hub decode per frame</th>
+            <td class="n" id="n_decode">–</td>
+          </tr>
+          <tr>
+            <th>Phone fps</th>
+            <td class="n" id="n_fps">–</td>
+            <th>Dropped</th>
+            <td class="n" id="n_dropped">–</td>
+          </tr>
+          <tr>
+            <th>Temperature</th>
+            <td class="n" id="n_temp">–</td>
+            <th>Battery</th>
+            <td class="n" id="n_battery">–</td>
+          </tr>
+          <tr>
+            <th>Battery current</th>
+            <td class="n" id="n_current">–</td>
+            <th></th>
+            <td></td>
+          </tr>
+        </table>
+      </section>
+
+      <section class="w12">
+        <h2>Broker</h2>
+        <div class="row">
+          <label>WebSocket URL <input id="url" size="28" /></label>
+          <label>User <input id="user" size="10" /></label>
+          <label>Password <input id="password" type="password" size="12" /></label>
+          <button id="saveBroker">Save and reload</button>
+        </div>
+      </section>
+    </main>
+
+    <script type="module">
+      import { $, fmt, time, LineChart, connectBroker } from "./common.js";
+
+      const { mqtt } = connectBroker();
+      const span = 120000;
+      const chart = (id, series, unit = "ms") =>
+        new LineChart($(id), series, { spanMs: span, yMin: 0, yMax: 5, unit });
+      const one = (name) => [{ name, color: "--s1", digits: 1 }];
+      const cDetect = chart("cDetect", one("face points"));
+      const cEncode = chart("cEncode", one("encode"));
+      const cCpu = chart("cCpu", one("chain CPU"));
+      const cMeans = chart("cMeans", one("means"));
+      const cDelay = chart("cDelay", [
+        { name: "p50", color: "--s1", digits: 0 },
+        { name: "p95", color: "--s2", digits: 0 },
+      ]);
+      const cDecode = chart("cDecode", one("decode"));
+      const charts = [cDetect, cEncode, cCpu, cMeans, cDelay, cDecode];
+      setInterval(() => charts.forEach((c) => c.draw()), 1000);
+
+      const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      const put = (id, v, unit, d = 1) =>
+        ($(id).textContent = v == null ? "–" : `${fmt(v, d)} ${unit}`);
+
+      // ---------------------------------------------------------------- commands and acks
+      const ackLine = { lock: "lockAck", unlock: "lockAck", detector: "detAck", bench: "benchAck" };
+      const waiting = {};
+      const send = (cmd, extra = {}) => {
+        const el = $(ackLine[cmd]);
+        if (!mqtt.publish("rppg/ctrl/phone", { cmd, ...extra }, { qos: 1 })) {
+          el.textContent = "Not connected to the broker.";
+          el.className = "bad";
+          return;
+        }
+        const sent = Date.now();
+        el.className = "muted";
+        el.textContent = `${cmd} sent, waiting for the phone…`;
+        clearTimeout(waiting[cmd]);
+        waiting[cmd] = setTimeout(() => {
+          el.className = "warn";
+          el.textContent = `${cmd}: no answer after ${Math.round((Date.now() - sent) / 1000)} s (phone offline or app not connected?)`;
+        }, 5000);
+      };
+      mqtt.subscribe(
+        "rppg/phone/ack",
+        (_, text) => {
+          const a = JSON.parse(text);
+          const el = $(ackLine[a.cmd]);
+          if (!el) return;
+          clearTimeout(waiting[a.cmd]);
+          el.className = a.ok ? "ok" : "bad";
+          el.textContent = `${a.cmd}: ${a.ok ? "ok" : "refused"}, ${a.msg} (${time(Date.now())})`;
+        },
+        1,
+      );
+      $("lock").onclick = () => send("lock");
+      $("unlock").onclick = () => send("unlock");
+      $("setDetector").onclick = () => send("detector", { value: $("detector").value });
+      $("bench").onclick = () => {
+        const n = Number($("benchFrames").value);
+        send("bench", n >= 1 ? { frames: n } : {});
+      };
+
+      // ---------------------------------------------------------------- phone health
+      const runningName = (v) => (v.startsWith("npu") ? `qnn-${v}` : v);
+      let configured = null;
+      let running = null;
+      const showDetector = () => {
+        $("detRunning").textContent = running ?? "--";
+        const mismatch = configured && running && runningName(configured) !== running;
+        $("detDetail").className = mismatch ? "warn" : "muted";
+        $("detDetail").textContent =
+          `configured: ${configured ?? "--"}` +
+          (mismatch ? ` (not running: fell back to ${running}, or switching)` : "");
+      };
+      let detectorSet = false;
+      mqtt.subscribe("rppg/phone/health", (_, text) => {
+        const v = JSON.parse(text);
+        const now = Date.now();
+        const add = (c, i, x) => num(x) != null && c.add(i, now, x);
+        add(cDetect, 0, v.detect_ms);
+        add(cEncode, 0, v.encode_ms);
+        put("n_detect", num(v.detect_ms), "ms");
+        put("n_encode", num(v.encode_ms), "ms");
+        put("n_fps", num(v.fps), "");
+        $("n_dropped").textContent = v.dropped ?? "–";
+        put("n_temp", num(v.temp_c), "°C");
+        $("n_battery").textContent =
+          v.battery_pct == null ? "–" : `${v.battery_pct} %${v.charging ? ", charging" : ""}`;
+        put("n_current", num(v.current_ua) == null ? null : v.current_ua / 1000, "mA", 0);
+        const actual = v.locked === true;
+        const asked = typeof v.lock_requested === "boolean" ? v.lock_requested : null;
+        $("lockState").textContent = actual ? "Locked" : "Unlocked (auto)";
+        $("lockState").className = `state ${actual ? "ok" : "warn"}`;
+        $("lockDetail").textContent =
+          `requested: ${asked == null ? "unknown" : asked ? "lock" : "unlock"}, camera reports: ${actual ? "locked" : "not locked"}` +
+          (asked != null && asked !== actual ? " (waiting for the camera to settle)" : "");
+        running = v.detector ?? running;
+        showDetector();
+        const opt = [...$("detector").options].find((o) => runningName(o.value) === running);
+        if (opt && !detectorSet) {
+          detectorSet = true;
+          $("detector").value = opt.value;
+        }
+      });
+      mqtt.subscribe(
+        "rppg/ctrl/config",
+        (_, text) => {
+          configured = JSON.parse(text).detector ?? configured;
+          showDetector();
+        },
+        1,
+      );
+      mqtt.subscribe("rppg/phone/hr", (_, text) => {
+        const v = JSON.parse(text);
+        const now = Date.now();
+        if (num(v.cpu_ms) != null) cCpu.add(0, now, v.cpu_ms);
+        if (num(v.means_ms) != null) cMeans.add(0, now, v.means_ms);
+        put("n_cpu", num(v.cpu_ms), "ms");
+        put("n_means", num(v.means_ms), "ms", 2);
+      });
+      mqtt.subscribe("rppg/hub/stats", (_, text) => {
+        const v = JSON.parse(text);
+        const now = Date.now();
+        if (num(v.delay_ms_p50) != null) cDelay.add(0, now, v.delay_ms_p50);
+        if (num(v.delay_ms_p95) != null) cDelay.add(1, now, v.delay_ms_p95);
+        $("n_delay").textContent =
+          num(v.delay_ms_p50) == null
+            ? "–"
+            : `${fmt(v.delay_ms_p50, 0)}, ${fmt(v.delay_ms_p95, 0)} ms`;
+      });
+      mqtt.subscribe("rppg/hub/hr", (_, text) => {
+        const v = JSON.parse(text);
+        if (num(v.proc_ms) == null) return;
+        cDecode.add(0, Date.now(), v.proc_ms);
+        put("n_decode", v.proc_ms, "ms");
+      });
+
+      // ---------------------------------------------------------------- benchmark
+      const col =
+        (k, d = 1) =>
+        (r) =>
+          r[k] == null ? "–" : fmt(r[k], d);
+      const columns = [
+        (r) => `${r.backend}${r.model ? ` / ${r.model}` : ""}`,
+        col("init_ms", 0),
+        col("detector_mean_ms"),
+        col("landmark_mean_ms"),
+        col("total_mean_ms"),
+        col("total_p95_ms"),
+        col("mean_dist_px_vs_mediapipe_gpu"),
+        col("current_mean_ma", 0),
+        col("face_frames", 0),
+        (r) => r.note ?? "",
+      ];
+      function showRows(rows, when) {
+        const body = $("benchRows");
+        body.textContent = "";
+        for (const r of rows) {
+          const tr = document.createElement("tr");
+          columns.forEach((f, i) => {
+            const td = document.createElement("td");
+            td.textContent = f(r);
+            if (i > 0 && i < 9) td.className = "n";
+            if (i === 9 && /^FAILED/.test(td.textContent)) td.className = "bad";
+            tr.append(td);
+          });
+          body.append(tr);
+        }
+        $("benchWhen").textContent = when ? `(${new Date(when).toLocaleString()})` : "";
+      }
+      try {
+        const saved = JSON.parse(localStorage.getItem("rppg-bench") || "null");
+        if (saved) showRows(saved.rows, saved.t);
+      } catch {}
+      mqtt.subscribe(
+        "rppg/phone/bench",
+        (_, text) => {
+          const b = JSON.parse(text);
+          const label =
+            {
+              collecting: "Collecting frames",
+              running: "Running",
+              done: "Done",
+              failed: "Failed",
+            }[b.state] ?? b.state;
+          $("benchState").textContent =
+            `${label}${b.state === "done" ? "" : ` ${Math.round((b.progress ?? 0) * 100)} %`}`;
+          $("benchState").className =
+            `state ${b.state === "done" ? "ok" : b.state === "failed" ? "bad" : ""}`;
+          $("benchBar").value = b.progress ?? 0;
+          const busy = b.state === "collecting" || b.state === "running";
+          $("bench").disabled = busy;
+          if (b.state === "failed") {
+            $("benchAck").className = "bad";
+            $("benchAck").textContent = b.msg ?? "benchmark failed";
+          }
+          if (b.state === "done" && Array.isArray(b.rows)) {
+            showRows(b.rows, b.t);
+            localStorage.setItem("rppg-bench", JSON.stringify({ t: b.t, rows: b.rows }));
+          }
+        },
+        1,
+      );
+    </script>
+  </body>
+</html>

@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.util.Log
 import java.io.File
+import org.json.JSONArray
 import kotlin.math.hypot
 
 /** Mean and percentiles of a list of timings. */
@@ -35,6 +36,8 @@ class Benchmark(
     private val frames: List<Bitmap>,
     private val iterations: Int = 300,
     private val warmup: Int = 30,
+    /** Called after the idle measurement and after each backend: (steps done, steps in all). */
+    private val onProgress: (Int, Int) -> Unit = { _, _ -> },
 ) {
     private class Config(val backend: String, val model: String, val make: () -> FaceTracker)
 
@@ -51,6 +54,9 @@ class Benchmark(
 
     private val battery by lazy { context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager }
     private val rows = ArrayList<String>()
+
+    /** The rows as JSON objects with the CSV's column names (filled while running, sent on rppg/phone/bench). */
+    val jsonRows = JSONArray()
     private var reference: Array<List<Pair<Int, Int>>?> = arrayOfNulls(frames.size)
 
     private fun tempC(): Double {
@@ -81,18 +87,23 @@ class Benchmark(
         }
     }
 
+    private fun addRow(line: String) {
+        rows += line
+        jsonRows.put(BenchCsv.toJson(HEADER.split(","), line))
+    }
+
     private fun f(x: Double) = if (x.isNaN()) "" else "%.3f".format(x)
 
     fun run(): File {
         val log = { s: String -> Log.i(TAG, s) }
         log("benchmark start: ${frames.size} frame(s) ${frames[0].width}x${frames[0].height}, $warmup warm-up + $iterations timed per backend")
-        rows += "backend,model,init_ms,frames,detector_mean_ms,detector_p50_ms,detector_p95_ms,landmark_mean_ms,landmark_p50_ms," +
-            "landmark_p95_ms,total_mean_ms,total_p50_ms,total_p95_ms,current_mean_ma,face_frames,mean_dist_px_vs_mediapipe_gpu,dist_frames,temp_c_end," +
-            "detector_infer_mean_ms,detector_infer_p50_ms,landmark_infer_mean_ms,landmark_infer_p50_ms,detector_max_score_mean,landmark_score_mean,note"
+        rows += HEADER
         idle()
-        for (c in configs) {
+        onProgress(1, configs.size + 1)
+        configs.forEachIndexed { k, c ->
             Thread.sleep(3000) // let the SoC settle between runs
             measure(c)
+            onProgress(k + 2, configs.size + 1)
         }
         val dir = context.getExternalFilesDir(null) ?: context.filesDir
         val file = File(dir, "bench.csv")
@@ -107,7 +118,7 @@ class Benchmark(
         Thread.sleep(8000)
         val ma = s.stopAndMean()
         Log.i(TAG, "idle (nothing running, camera on): mean current ${f(ma)} mA")
-        rows += "idle,,,,,,,,,,,,,${f(ma)},,,,${tempC()},,,,,,,nothing running; camera preview on"
+        addRow("idle,,,,,,,,,,,,,${f(ma)},,,,${tempC()},,,,,,,nothing running; camera preview on")
     }
 
     private fun measure(c: Config) {
@@ -117,7 +128,7 @@ class Benchmark(
             c.make()
         } catch (e: Throwable) {
             Log.e(TAG, "$name: failed to start", e)
-            rows += "${c.backend},\"${c.model}\",,,,,,,,,,,,,,,,,,,,,,,\"FAILED ${e.javaClass.simpleName}: ${e.message?.take(160)?.replace('"', '\'')?.replace('\n', ' ')}\""
+            addRow("${c.backend},\"${c.model}\",,,,,,,,,,,,,,,,,,,,,,,\"FAILED ${e.javaClass.simpleName}: ${e.message?.take(160)?.replace('"', '\'')?.replace('\n', ' ')}\"")
             return
         }
         try {
@@ -164,17 +175,17 @@ class Benchmark(
             val ma = sampler.stopAndMean()
             val note = if (qnn == null) "mediapipe: whole pipeline only; with no face it runs the face detector only" else "landmark model also runs on a centre crop when no face is found"
             val dist = if (c.backend == "mediapipe-gpu") "" else f(Stats.mean(dists))
-            rows += "${c.backend},\"${c.model}\",${f(initMs)},$iterations," +
+            addRow("${c.backend},\"${c.model}\",${f(initMs)},$iterations," +
                 "${f(Stats.mean(det))},${f(Stats.percentile(det, 50.0))},${f(Stats.percentile(det, 95.0))}," +
                 "${f(Stats.mean(lmk))},${f(Stats.percentile(lmk, 50.0))},${f(Stats.percentile(lmk, 95.0))}," +
                 "${f(Stats.mean(total))},${f(Stats.percentile(total, 50.0))},${f(Stats.percentile(total, 95.0))}," +
                 "${f(ma)},$faces,$dist,${dists.size},${tempC()}," +
                 "${f(Stats.mean(detInfer))},${f(Stats.percentile(detInfer, 50.0))},${f(Stats.mean(lmkInfer))},${f(Stats.percentile(lmkInfer, 50.0))}," +
-                "${f(Stats.mean(detScore))},${f(Stats.mean(lmkScore))},\"$note\""
+                "${f(Stats.mean(detScore))},${f(Stats.mean(lmkScore))},\"$note\"")
             Log.i(TAG, "$name: ${rows.last()}")
         } catch (e: Throwable) {
             Log.e(TAG, "$name: failed while running", e)
-            rows += "${c.backend},\"${c.model}\",,,,,,,,,,,,,,,,,,,,,,,\"FAILED while running ${e.javaClass.simpleName}: ${e.message?.take(160)?.replace('"', '\'')?.replace('\n', ' ')}\""
+            addRow("${c.backend},\"${c.model}\",,,,,,,,,,,,,,,,,,,,,,,\"FAILED while running ${e.javaClass.simpleName}: ${e.message?.take(160)?.replace('"', '\'')?.replace('\n', ' ')}\"")
         } finally {
             tracker.close()
         }
@@ -182,5 +193,8 @@ class Benchmark(
 
     companion object {
         const val TAG = "rppg.bench"
+        const val HEADER = "backend,model,init_ms,frames,detector_mean_ms,detector_p50_ms,detector_p95_ms,landmark_mean_ms,landmark_p50_ms," +
+            "landmark_p95_ms,total_mean_ms,total_p50_ms,total_p95_ms,current_mean_ma,face_frames,mean_dist_px_vs_mediapipe_gpu,dist_frames,temp_c_end," +
+            "detector_infer_mean_ms,detector_infer_p50_ms,landmark_infer_mean_ms,landmark_infer_p50_ms,detector_max_score_mean,landmark_score_mean,note"
     }
 }
