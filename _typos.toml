@@ -1,0 +1,5 @@
+[default.extend-words]
+# Proper names, not typos
+FPT = "FPT"
+Mosquitto = "Mosquitto"
+mosquitto = "mosquitto"
