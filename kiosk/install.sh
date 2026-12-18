@@ -70,6 +70,10 @@ visudo -cf sudoers-kiosk-mode >/dev/null
 install -m 440 -o root -g root sudoers-kiosk-mode /etc/sudoers.d/kiosk-mode
 install -d -m 755 -o root -g root /etc/systemd/system/kiosk.service.d
 install -m 644 -o root -g root kiosk.service.d/rppg.conf /etc/systemd/system/kiosk.service.d/rppg.conf
+# PC speaker for the hub's buzzer (PROTOCOL section 14): plutonium may write to that one device.
+install -m 644 -o root -g root 99-rppg-pcspkr.rules /etc/udev/rules.d/99-rppg-pcspkr.rules
+udevadm control --reload-rules
+udevadm trigger --subsystem-match=input --attr-match=name='PC Speaker' || true
 
 # --- plutonium's side --------------------------------------------------------------
 unit_dir=$home/.config/systemd/user

@@ -1,7 +1,9 @@
 # Session checklist
 
-One volunteer, about 20 minutes: 10 for consent and setup, 5½ recording, the rest to check and
-back up. Pages: `/admin` on the hub (laptop browser), `/kiosk` on the kiosk screen.
+One volunteer, about 25 minutes: 10 for consent and setup, 8 recording, the rest to check and
+back up. Pages: **Experiments** on the hub (`/experiments`, laptop browser), `/kiosk` on the kiosk
+screen. The hub runs the protocol's timer (PROTOCOL section 13), so the page can be reloaded or
+closed during a study without stopping it.
 
 ## Before
 
@@ -10,7 +12,7 @@ back up. Pages: `/admin` on the hub (laptop browser), `/kiosk` on the kiosk scre
       facing the volunteer, on its charger.
 - [ ] Admin page, Devices: hub, phone and ESP32 online.
 - [ ] Admin page, Now: phone clock offset and RTT shown, phone fps near 30, "locked" shown
-      after the lamp is on. Enough free disk on the hub (about 350 MB per 5½ min session at L1; a 60 s test took 62 MB).
+      after the lamp is on. Enough free disk on the hub (about 520 MB per 8 min study at L1; a 60 s test took 62 MB).
 - [ ] Settings: L1, JPEG q 95, 640×480, 30 fps, GPU, POS, master yes. Press Apply.
 - [ ] Finger sensor on the left index finger, forearm resting on the table. Admin page shows
       the finger heart rate.
@@ -18,20 +20,25 @@ back up. Pages: `/admin` on the hub (laptop browser), `/kiosk` on the kiosk scre
       laptop clock in the session log.
 - [ ] Room light: read lux from the phone's light sensor and note it.
 
-## During (about 5½ min)
+## During (8:00)
 
-Session name: date and code, e.g. `20261230_V03`. All buttons are on the admin page.
+Session name: date and code, e.g. `20261230_V03`. On the Experiments page fill in the volunteer
+(code, skin type, room light, Fit 3 clock note, consent), check "Before starting", press
+**Apply study settings**, then **Start study**. The hub then steps through the protocol by
+itself: it changes the condition tag, shows each step's instruction on the kiosk, beeps at each
+step, and adds the `tap`, `talk start` and `talk end` marks.
 
-1. Condition **still_lit**, press **Start**. Ask the volunteer to tap the finger sensor once
-   in front of the camera, then **Add mark** `tap`.
-2. Still, lamp on: **2:00**.
-3. Lamp off. **Change condition** to **still_dim**. Still, room light only: **1:00**.
-4. Lamp on. 30 s of squats (skip if the volunteer prefers, and note it). Sit down,
-   **Change condition** to **after_exercise**. Still: **2:00**.
-5. **Change condition** to **movement_check**, **Add mark** `talk start`. Talk and turn the
-   head: **0:30**. Check the kiosk says "hold still" or shows a weak signal. **Add mark**
-   `talk end`.
-6. **Stop**. Note anything unusual: a sneeze, someone walking behind, the lock lost.
+| # | Step | Condition | Length | Your part |
+| --- | --- | --- | --- | --- |
+| 1 | Sync tap | still_lit | 0:30 | Ask for one tap on the finger sensor in front of the camera |
+| 2 | Still, lamp on | still_lit | 2:00 | Watch the live chart |
+| 3 | Lamp off, still | still_dim | 2:00 | Switch the lamp off as the step starts |
+| 4 | Squats | exercise | 0:30 | Lamp back on; squats (skip if the volunteer prefers: **Next step now**, and note it) |
+| 5 | Still after squats | after_exercise | 2:30 | Watch that the reading follows the falling heart rate |
+| 6 | Talk and turn the head | movement_check | 0:30 | Check the kiosk says "hold still" or shows a weak signal |
+
+Use the quick marks (sneeze, someone behind, lock lost) or a note for anything unusual. **Pause**
+holds the timer while the recording goes on; **Stop and keep data** ends early.
 
 ## After
 

@@ -27,6 +27,9 @@ fi
 rm -f "$unit_dir/rppg-hub.service" "$unit_dir/magicmirror.service.d/rppg.conf"
 rmdir "$unit_dir/magicmirror.service.d" 2>/dev/null || true
 rm -f /etc/systemd/system/kiosk.service.d/rppg.conf
+rm -f /etc/udev/rules.d/99-rppg-pcspkr.rules
+udevadm control --reload-rules
+udevadm trigger --subsystem-match=input --attr-match=name='PC Speaker' || true
 rmdir /etc/systemd/system/kiosk.service.d 2>/dev/null || true
 rm -f /etc/sudoers.d/kiosk-mode /usr/local/bin/kiosk-mode /usr/local/bin/rppg-kiosk-session
 rm -f /var/lib/rppg/home-mode

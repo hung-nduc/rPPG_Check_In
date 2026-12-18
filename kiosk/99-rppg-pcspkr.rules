@@ -1,0 +1,5 @@
+# Let the rppg hub (running as plutonium) play tones on the kiosk board's PC speaker
+# (PROTOCOL section 14). The speaker is the input device named "PC Speaker" (pcspkr); the hub
+# writes EV_SND/SND_TONE events to its /dev/input/eventN. Only that one device is opened up.
+# Installed to /etc/udev/rules.d/ by install.sh; applied with `udevadm trigger`.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="PC Speaker", OWNER="plutonium", MODE="0600"

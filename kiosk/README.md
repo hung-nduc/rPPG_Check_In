@@ -90,3 +90,10 @@ and the env file stay; delete them by hand if wanted.
 - Chromium's camera: `kiosk` must be in the `video` group (it is, per its install).
 - Nothing here was run: no shellcheck on this Windows machine (only `sh -n` and `dash -n`
   syntax checks), nothing tested on the kiosk.
+
+## Buzzer
+
+`99-rppg-pcspkr.rules` gives plutonium (the hub's user) write access to the PC speaker's input
+device only, so the hub can play the chime, step beep and SOS of PROTOCOL section 14. Check after
+installing: `ls -l /dev/input/by-path/*pcspkr*` shows plutonium as owner. If the `pcspkr` module
+is not loaded the hub stays silent and reports `"buzzer":"none"` in `rppg/hub/stats`.
