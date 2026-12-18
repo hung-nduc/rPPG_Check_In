@@ -508,9 +508,12 @@ The protocol is the one of docs/session-checklist.md, 8:00 of recording:
 | 3 | Lamp off, still | `still_dim` | 2:00 | yes | Lamp off: keep still |
 | 4 | Squats | `exercise` | 0:30 | no | Stand up and do squats until the timer ends |
 | 5 | Still after squats | `after_exercise` | 2:30 | yes | Sit down and keep still |
-| 6 | Talk and turn the head | `movement_check` | 0:30 | no | Talk and turn your head slowly |
+| 6 | Talk and turn the head | `movement_check` | 0:30 | no | Read the text aloud; at each ↻ turn your head slowly left, then right |
 
-`exercise` joins the condition list of `rppg/ctrl/session`.
+`exercise` joins the condition list of `rppg/ctrl/session`. Step 6 also has `read`, a neutral
+Vietnamese passage of about 30 s read aloud (Hà Nội's seasons, transport, library hours: plain
+facts, nothing to laugh at) with three `↻` marks for the head turns; the text is `READ_VI` in
+`hub/src/study.rs`. A step in `steps` may carry its own `read`.
 
 ```json
 {"cmd":"start","session":"20261230_V03","volunteer":{"code":"V03","skin_type":"IV","lux":312,"fit3_note":"watch 09:41:05 = laptop 09:41:07","consent":true},"steps":[{"name":"Sync tap","condition":"still_lit","s":30,"scored":false,"text":"Tap the finger sensor once in front of the camera"}]}
@@ -532,7 +535,7 @@ The protocol is the one of docs/session-checklist.md, 8:00 of recording:
 - State on `rppg/hub/study`:
 
 ```json
-{"t":1767071234000,"state":"running","session":"20261230_V03","code":"V03","step":3,"steps":6,"name":"Lamp off, still","condition":"still_dim","text":"Lamp off: keep still","step_left_s":54,"elapsed_s":216,"total_s":480,"scores":{"still_lit":{"windows":8,"good":8,"mean_abs_err":0.8},"still_dim":{"windows":4,"good":3,"mean_abs_err":2.1}},"next":null}
+{"t":1767071234000,"state":"running","session":"20261230_V03","code":"V03","step":3,"steps":6,"name":"Lamp off, still","condition":"still_dim","text":"Lamp off: keep still","read":null,"step_left_s":54,"elapsed_s":216,"total_s":480,"scores":{"still_lit":{"windows":8,"good":8,"mean_abs_err":0.8},"still_dim":{"windows":4,"good":3,"mean_abs_err":2.1}},"next":null}
 ```
 
 `state` is `running`, `paused`, `done` or `stopped`. `next` names the coming step during the last 5 s of a step (`{"name":"Squats","text":"Stand up and do squats until the timer ends","in_s":4}`), else null; the kiosk shows it as a "get ready" banner. `scores` is a live check, not the report's

@@ -40,6 +40,9 @@ pub struct Step {
     pub s: u32,
     pub scored: bool,
     pub text: String,
+    /// A passage to read aloud during the step (the movement check); `↻` marks a slow head turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<String>,
 }
 
 fn step(name: &str, condition: &str, s: u32, scored: bool, text: &str) -> Step {
@@ -49,6 +52,7 @@ fn step(name: &str, condition: &str, s: u32, scored: bool, text: &str) -> Step {
         s,
         scored,
         text: text.into(),
+        read: None,
     }
 }
 
@@ -95,9 +99,25 @@ pub fn default_steps() -> Vec<Step> {
             "movement_check",
             30,
             false,
-            "Talk and turn your head slowly",
-        ),
+            "Read the text aloud; at each ↻ turn your head slowly left, then right",
+        )
+        .with_read(READ_VI),
     ]
+}
+
+/// Neutral Vietnamese passage for the movement check: plain facts, nothing to laugh or react
+/// at, about 30 s read aloud at a calm pace.
+pub const READ_VI: &str = "Hà Nội có bốn mùa rõ rệt. Mùa xuân thường có mưa phùn nhẹ và độ ẩm cao. \
+Mùa hè kéo dài từ tháng năm đến tháng tám, trời nắng và nóng. ↻ Mùa thu bắt đầu vào khoảng \
+tháng chín, trời trong và có gió nhẹ. Mùa đông lạnh và khô, ban đêm có khi dưới mười lăm độ. ↻ \
+Nhiều người đi làm bằng xe máy, một số người đi xe buýt hoặc tàu điện. Thư viện thành phố mở \
+cửa từ bảy giờ sáng đến năm giờ chiều, trừ ngày thứ hai. ↻";
+
+impl Step {
+    fn with_read(mut self, read: &str) -> Self {
+        self.read = Some(read.into());
+        self
+    }
 }
 
 /// What the caller must do after a call.
@@ -408,6 +428,7 @@ impl Study {
             "name": cur.name,
             "condition": cur.condition,
             "text": cur.text,
+            "read": cur.read,
             "step_left_s": (self.step_left_ms() + 999) / 1000,
             "elapsed_s": self.elapsed_ms / 1000,
             "total_s": total,
@@ -456,6 +477,7 @@ pub fn parse_steps(v: &Value) -> Result<Vec<Step>, String> {
             s: secs as u32,
             scored: s["scored"].as_bool().unwrap_or(false),
             text: s["text"].as_str().unwrap_or("").to_string(),
+            read: s["read"].as_str().map(str::to_string),
         });
     }
     Ok(out)
@@ -736,6 +758,19 @@ mod tests {
             assert!(CONDITIONS.contains(&s.condition.as_str()));
         }
         assert_eq!(steps[3].condition, "exercise");
+    }
+
+    #[test]
+    fn movement_step_has_the_passage_to_read() {
+        let steps = default_steps();
+        assert!(steps[..5].iter().all(|s| s.read.is_none()));
+        let r = steps[5].read.as_deref().unwrap();
+        assert_eq!(r.matches('↻').count(), 3);
+        let mut s = started();
+        run_to(&mut s, 0, 455, &Sample::none());
+        let j = s.status_json(455 * S);
+        assert_eq!(j["step"], 6);
+        assert_eq!(j["read"], r);
     }
 
     #[test]

@@ -35,7 +35,7 @@ step, and adds the `tap`, `talk start` and `talk end` marks.
 | 3 | Lamp off, still | still_dim | 2:00 | Switch the lamp off as the step starts |
 | 4 | Squats | exercise | 0:30 | Lamp back on; squats (skip if the volunteer prefers: **Next step now**, and note it) |
 | 5 | Still after squats | after_exercise | 2:30 | Watch that the reading follows the falling heart rate |
-| 6 | Talk and turn the head | movement_check | 0:30 | Check the kiosk says "hold still" or shows a weak signal |
+| 6 | Read aloud and turn the head | movement_check | 0:30 | The kiosk shows a short Vietnamese text with ↻ marks for slow head turns; check it says "hold still" or shows a weak signal |
 
 Use the quick marks (sneeze, someone behind, lock lost) or a note for anything unusual. **Pause**
 holds the timer while the recording goes on; **Stop and keep data** ends early.
