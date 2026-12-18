@@ -6,6 +6,7 @@ pub mod live;
 pub mod mqtt;
 pub mod proto;
 pub mod regions;
+pub mod replay;
 pub mod signal;
 pub mod store;
 pub mod sysload;
