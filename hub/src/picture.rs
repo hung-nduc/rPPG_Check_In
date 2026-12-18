@@ -1,0 +1,142 @@
+//! WebSocket route `/picture`: the camera picture and face points for web pages
+//! (docs/PROTOCOL.md section 11). Nothing is stored here.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, State};
+use axum::response::Response;
+use serde_json::{Value, json};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::live::hub_time;
+use crate::shown::may_see_picture;
+use crate::{App, Received, now_ns};
+
+/// At most 10 messages a second to a page.
+pub const MIN_INTERVAL: Duration = Duration::from_millis(100);
+
+pub async fn route(
+    ws: WebSocketUpgrade,
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+) -> Response {
+    ws.on_upgrade(move |socket| handle(socket, app, addr))
+}
+
+/// The text message of section 11 for one frame, and whether a JPEG binary message follows.
+/// `allowed`: this connection may see the picture right now.
+pub fn picture_message(r: &Received, allowed: bool) -> (Value, bool) {
+    let f = &r.frame;
+    let has_picture = matches!(f.level, 1 | 2) && f.face() && !f.payload.is_empty();
+    let picture = allowed && has_picture;
+    let mut v = json!({
+        "t": hub_time(r).div_euclid(1_000_000),
+        "level": f.level,
+        "width": f.width,
+        "height": f.height,
+        "face": f.face(),
+        "locked": f.locked(),
+        "points": f.points.iter().map(|(x, y)| [x, y]).collect::<Vec<_>>(),
+        "picture": picture,
+    });
+    if f.level == 2 {
+        v["crop_x"] = json!(f.crop_x);
+        v["crop_y"] = json!(f.crop_y);
+    }
+    (v, picture)
+}
+
+async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
+    let mut frames = app.frames.subscribe();
+    let mut tick = tokio::time::interval(MIN_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The newest frame since the last send; older ones are dropped.
+    let mut latest: Option<Arc<Received>> = None;
+    loop {
+        tokio::select! {
+            r = frames.recv() => match r {
+                Ok(frame) => latest = Some(frame),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            },
+            _ = tick.tick() => {
+                let Some(r) = latest.take() else { continue };
+                // Checked for every frame, so a preview that ends stops the pictures at once.
+                let allowed = may_see_picture(addr.ip(), app.preview_active(now_ns() / 1_000_000));
+                let (text, picture) = picture_message(&r, allowed);
+                if socket.send(Message::Text(text.to_string().into())).await.is_err() {
+                    return;
+                }
+                if picture
+                    && socket
+                        .send(Message::Binary(r.frame.payload.clone().into()))
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
+            }
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto;
+
+    fn received(level: u8, face: bool) -> Received {
+        let mut f = proto::parse(
+            &std::fs::read(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../test-vectors/l1.bin"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        f.level = level;
+        if !face {
+            f.flags &= !proto::FLAG_FACE;
+            f.points.clear();
+            f.payload.clear();
+        }
+        Received {
+            raw: vec![],
+            t3_recv_ns: 0,
+            offset_ns: Some(1_000_000_000),
+            frame: f,
+        }
+    }
+
+    #[test]
+    fn message_carries_points_and_picture_flag() {
+        let r = received(1, true);
+        let (v, pic) = picture_message(&r, true);
+        assert!(pic && v["picture"] == true);
+        assert_eq!(v["points"].as_array().unwrap().len(), 30);
+        assert!(v.get("crop_x").is_none());
+        assert_eq!(
+            v["t"].as_i64().unwrap(),
+            (r.frame.t0_capture_ns + 1_000_000_000).div_euclid(1_000_000)
+        );
+        let (v, pic) = picture_message(&r, false);
+        assert!(!pic && v["picture"] == false);
+        assert_eq!(v["points"].as_array().unwrap().len(), 30);
+    }
+
+    #[test]
+    fn l2_has_crop_l3_and_no_face_have_no_picture() {
+        let (v, pic) = picture_message(&received(2, true), true);
+        assert!(pic && v.get("crop_x").is_some() && v.get("crop_y").is_some());
+        assert!(!picture_message(&received(3, true), true).1);
+        let (v, pic) = picture_message(&received(1, false), true);
+        assert!(!pic && v["face"] == false && v["points"].as_array().unwrap().is_empty());
+    }
+}

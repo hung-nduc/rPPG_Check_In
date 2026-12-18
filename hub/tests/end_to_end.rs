@@ -245,3 +245,58 @@ async fn session_commands_store_frames_and_finger_data() {
             >= 2
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn picture_route_sends_text_then_jpeg_to_loopback() {
+    let app = App::new(64);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(rppg_hub::serve(listener, app.clone()));
+
+    let (mut pic, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/picture"))
+        .await
+        .unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ingest"))
+        .await
+        .unwrap();
+    let base = proto::parse(
+        &std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-vectors/l1.bin"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(base.level, 1);
+    for seq in 0..5u32 {
+        let mut f = base.clone();
+        f.seq = seq;
+        ws.send(Message::Binary(proto::pack(&f).into()))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+
+    let (text, jpeg) = tokio::time::timeout(Duration::from_secs(5), async {
+        let text = loop {
+            if let Some(Ok(Message::Text(t))) = pic.next().await {
+                break serde_json::from_str::<Value>(t.as_str()).unwrap();
+            }
+        };
+        let jpeg = loop {
+            if let Some(Ok(Message::Binary(b))) = pic.next().await {
+                break b.to_vec();
+            }
+        };
+        (text, jpeg)
+    })
+    .await
+    .expect("picture messages");
+    assert_eq!(text["level"], 1);
+    assert_eq!(text["picture"], true);
+    assert_eq!(text["face"], true);
+    assert_eq!(text["points"].as_array().unwrap().len(), 30);
+    assert_eq!(text["width"], base.width);
+    assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "a JPEG follows the text");
+    assert_eq!(jpeg, base.payload);
+}

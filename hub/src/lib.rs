@@ -4,15 +4,17 @@
 pub mod ingest;
 pub mod live;
 pub mod mqtt;
+pub mod picture;
 pub mod proto;
 pub mod regions;
 pub mod replay;
+pub mod shown;
 pub mod signal;
 pub mod store;
 pub mod sysload;
 
 use std::net::SocketAddr;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -70,6 +72,10 @@ pub struct App {
     pub hr: broadcast::Sender<serde_json::Value>,
     /// The latest `rppg/ctrl/config` (retained on the broker).
     pub config: Mutex<serde_json::Value>,
+    /// Hub time (ms) at which `config` was received; the preview limit counts from it.
+    pub config_at_ms: AtomicI64,
+    /// The newest `rppg/phone/hr` and when the hub received it.
+    pub phone_hr: Mutex<Option<shown::PhoneReading>>,
     log_tx: mpsc::Sender<LogLine>,
     log_rx: Mutex<Option<mpsc::Receiver<LogLine>>>,
 }
@@ -88,9 +94,33 @@ impl App {
             stats,
             hr,
             config: Mutex::new(serde_json::json!({})),
+            config_at_ms: AtomicI64::new(0),
+            phone_hr: Mutex::new(None),
             log_tx,
             log_rx: Mutex::new(Some(log_rx)),
         })
+    }
+
+    /// Stores a new `rppg/ctrl/config` and the time it arrived.
+    pub fn set_config(&self, config: serde_json::Value, now_ms: i64) {
+        *self.config.lock().unwrap() = config;
+        self.config_at_ms.store(now_ms, Ordering::SeqCst);
+    }
+
+    /// Whether the laptop camera preview is on (docs/PROTOCOL.md section 11).
+    pub fn preview_active(&self, now_ms: i64) -> bool {
+        shown::preview_active(
+            &self.config.lock().unwrap(),
+            self.config_at_ms.load(Ordering::SeqCst),
+            now_ms,
+        )
+    }
+
+    /// Adds `phone` and `shown` to an `rppg/hub/hr` payload.
+    pub fn decorate_hr(&self, payload: &mut serde_json::Value, now_ms: i64) {
+        let config = self.config.lock().unwrap().clone();
+        let phone = self.phone_hr.lock().unwrap().clone();
+        shown::add_phone_and_shown(payload, &config, phone.as_ref(), now_ms);
     }
 
     /// Writes to the console and queues the line for `rppg/log`.
@@ -144,9 +174,10 @@ pub fn spawn_stats(app: Arc<App>) {
                         .map_or("-".into(), |d| format!("{d:.1}")),
                 );
             }
-            let _ = app
-                .stats
-                .send(mqtt::stats_payload(&second, now_ns() / 1_000_000, cpu, rss));
+            let now_ms = now_ns() / 1_000_000;
+            let mut payload = mqtt::stats_payload(&second, now_ms, cpu, rss);
+            payload["preview"] = serde_json::json!(app.preview_active(now_ms));
+            let _ = app.stats.send(payload);
         }
     });
 }
@@ -186,9 +217,18 @@ pub fn router(app: Arc<App>) -> Router {
             get(|| async { page(include_str!("../web/admin.html")) }),
         )
         .route(
-            "/diagnostics",
-            get(|| async { page(include_str!("../web/diagnostics.html")) }),
+            "/signal",
+            get(|| async { page(include_str!("../web/signal.html")) }),
         )
+        .route(
+            "/system",
+            get(|| async { page(include_str!("../web/system.html")) }),
+        )
+        .route(
+            "/diagnostics",
+            get(|| async { axum::response::Redirect::temporary("/system") }),
+        )
+        .route("/picture", get(picture::route))
         .route(
             "/mqtt-lite.js",
             get(|| async { asset("text/javascript", include_str!("../web/mqtt-lite.js")) }),

@@ -256,6 +256,35 @@ pub struct WindowResult {
     pub halved: bool,
     /// The fused pulse of this window (divided by its std), for screens.
     pub fused: Vec<f64>,
+    /// Frequency of the chosen peak of the fused pulse (after the half-frequency check).
+    pub peak_hz: Option<f64>,
+    /// Welch spectrum of the fused pulse, [`SPECTRUM_LEN`] values from LOW to HIGH, largest = 1.
+    pub spectrum: Vec<f64>,
+    /// Per region used (same order as `regions`): own heart rate and SNR at the fused peak.
+    pub region_stats: Vec<RegionStat>,
+}
+
+/// Number of values in [`WindowResult::spectrum`].
+pub const SPECTRUM_LEN: usize = 100;
+
+/// One region's own figures in a window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RegionStat {
+    /// The region's heart rate (same Welch peak and half-frequency check as the fused pulse).
+    pub bpm: f64,
+    /// SNR at the peak of the summed spectrum, the value its weight comes from.
+    pub snr_db: f64,
+}
+
+/// Detail of one heart rate computation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HrDetail {
+    pub bpm: f64,
+    pub snr_db: f64,
+    pub halved: bool,
+    pub peak_hz: f64,
+    /// The Welch spectrum the peak was taken from (all bins).
+    pub welch: Vec<f64>,
 }
 
 impl Spectra {
@@ -329,6 +358,30 @@ impl Spectra {
     }
 
     pub fn heart_rate(&self, p: &[f64]) -> (f64, f64, bool) {
+        let d = self.heart_rate_detail(p);
+        (d.bpm, d.snr_db, d.halved)
+    }
+
+    /// The Welch spectrum cut to the band as [`SPECTRUM_LEN`] steps, each the largest bin that
+    /// falls in its step, scaled so the largest is 1 (all zeros if the spectrum is all zero).
+    pub fn spectrum(&self, welch: &[f64]) -> Vec<f64> {
+        let df = (HIGH - LOW) / (SPECTRUM_LEN - 1) as f64;
+        let mut out = vec![0.0f64; SPECTRUM_LEN];
+        for (k, &f) in self.freqs.iter().enumerate() {
+            if !self.in_band[k] {
+                continue;
+            }
+            let i = (((f - LOW) / df).round() as usize).min(SPECTRUM_LEN - 1);
+            out[i] = out[i].max(welch[k]);
+        }
+        let top = out.iter().cloned().fold(0.0, f64::max);
+        if top > 0.0 {
+            out.iter_mut().for_each(|v| *v /= top);
+        }
+        out
+    }
+
+    pub fn heart_rate_detail(&self, p: &[f64]) -> HrDetail {
         let power = self.welch(p);
         let best = self.peak(&power);
         let target = self.freqs[best] / 2.0;
@@ -346,7 +399,13 @@ impl Spectra {
             && power[half] >= power[half - 1]
             && power[half] >= power[half + 1];
         let f0 = self.freqs[if halved { half } else { best }];
-        (60.0 * f0, self.snr_db(&self.periodogram(p), f0), halved)
+        HrDetail {
+            bpm: 60.0 * f0,
+            snr_db: self.snr_db(&self.periodogram(p), f0),
+            halved,
+            peak_hz: f0,
+            welch: power,
+        }
     }
 
     /// Steps 6-9 on one window: (region name, 450 band-passed samples with NaN for missing).
@@ -367,6 +426,9 @@ impl Spectra {
                 weights: vec![],
                 halved: false,
                 fused: vec![],
+                peak_hz: None,
+                spectrum: vec![],
+                region_stats: vec![],
             };
         }
         let mut total = vec![0.0; NFFT / 2 + 1];
@@ -376,10 +438,11 @@ impl Spectra {
             }
         }
         let fc = self.freqs[self.peak(&total)];
-        let mut w: Vec<f64> = usable
+        let snrs: Vec<f64> = usable
             .iter()
-            .map(|(_, p)| 10f64.powf(self.snr_db(&self.periodogram(p), fc) / 10.0))
+            .map(|(_, p)| self.snr_db(&self.periodogram(p), fc))
             .collect();
+        let mut w: Vec<f64> = snrs.iter().map(|s| 10f64.powf(s / 10.0)).collect();
         let sum: f64 = w.iter().sum();
         w.iter_mut().for_each(|x| *x /= sum);
         let mut fused = vec![0.0; WIN];
@@ -388,10 +451,23 @@ impl Spectra {
                 *f += wi * v;
             }
         }
-        let (bpm, snr, halved) = self.heart_rate(&fused);
+        let d = self.heart_rate_detail(&fused);
+        let region_stats = usable
+            .iter()
+            .zip(&snrs)
+            .map(|((_, p), &snr_db)| RegionStat {
+                bpm: self.heart_rate(p).0,
+                snr_db,
+            })
+            .collect();
+        let (bpm, snr, halved) = (d.bpm, d.snr_db, d.halved);
+        let spectrum = self.spectrum(&d.welch);
         WindowResult {
             bpm: Some(bpm),
             snr_db: Some(snr),
+            peak_hz: Some(d.peak_hz),
+            spectrum,
+            region_stats,
             regions: usable.into_iter().map(|(n, _)| n).collect(),
             weights: w,
             halved,

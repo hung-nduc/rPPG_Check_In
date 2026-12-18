@@ -146,7 +146,7 @@ pub fn on_message(
     };
     let t_ms = now_ns() / 1_000_000;
     match topic {
-        "rppg/ctrl/config" => *app.config.lock().unwrap() = v,
+        "rppg/ctrl/config" => app.set_config(v, t_ms),
         "rppg/ctrl/session" => match v["cmd"].as_str() {
             Some("start") => {
                 let Some(session) = v["session"].as_str() else {
@@ -179,7 +179,10 @@ pub fn on_message(
         "rppg/ref/ppg" => send(StoreMsg::RefPpg(v)),
         "rppg/ref/hr" => send(StoreMsg::RefHr(v)),
         "rppg/phone/health" => send(StoreMsg::PhoneHealth(v)),
-        "rppg/phone/hr" => send(StoreMsg::PhoneHr(v)),
+        "rppg/phone/hr" => {
+            *app.phone_hr.lock().unwrap() = Some(crate::shown::PhoneReading::from_json(&v, t_ms));
+            send(StoreMsg::PhoneHr(v));
+        }
         _ => {}
     }
 }

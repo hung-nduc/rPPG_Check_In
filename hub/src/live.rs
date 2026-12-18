@@ -204,6 +204,23 @@ pub fn hr_payload(e: &signal::Estimate, live: &Live, win_s: f64, proc_ms: f64) -
         .zip(&r.weights)
         .map(|(n, w)| (n.clone(), json!((w * 100.0).round() / 100.0)))
         .collect();
+    let region_stats: serde_json::Map<String, Value> = r
+        .regions
+        .iter()
+        .zip(&r.region_stats)
+        .zip(&r.weights)
+        .map(|((n, st), w)| {
+            (
+                n.clone(),
+                json!({
+                    "bpm": (st.bpm * 10.0).round() / 10.0,
+                    "snr_db": (st.snr_db * 100.0).round() / 100.0,
+                    "weight": (w * 100.0).round() / 100.0,
+                }),
+            )
+        })
+        .collect();
+    let spectrum_df = (signal::HIGH - signal::LOW) / (signal::SPECTRUM_LEN - 1) as f64;
     json!({
         "t": e.t_end_ms,
         "bpm": r.bpm.map(|b| (b * 10.0).round() / 10.0),
@@ -216,6 +233,14 @@ pub fn hr_payload(e: &signal::Estimate, live: &Live, win_s: f64, proc_ms: f64) -
         "regions": weights,
         "wave": wave,
         "proc_ms": (proc_ms * 100.0).round() / 100.0,
+        "region_stats": region_stats,
+        "spectrum": {
+            "f0_hz": signal::LOW,
+            "df_hz": (spectrum_df * 1e5).round() / 1e5,
+            "power": r.spectrum.iter().map(|v| (v * 1e4).round() / 1e4).collect::<Vec<_>>(),
+        },
+        "peak_hz": r.peak_hz.map(|f| (f * 1e4).round() / 1e4),
+        "halved": r.halved,
     })
 }
 
@@ -306,7 +331,9 @@ fn run(app: Arc<App>, rx: Receiver<LiveMsg>) {
                             e.result.snr_db.map_or("-".into(), |s| format!("{s:.1}")),
                         );
                     }
-                    let _ = app.hr.send(hr_payload(e, &live, WIN as f64 / FS, proc_ms));
+                    let mut payload = hr_payload(e, &live, WIN as f64 / FS, proc_ms);
+                    app.decorate_hr(&mut payload, crate::now_ns() / 1_000_000);
+                    let _ = app.hr.send(payload);
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -314,9 +341,10 @@ fn run(app: Arc<App>, rx: Receiver<LiveMsg>) {
         }
         if last_emit.elapsed() >= Duration::from_secs(1) {
             last_emit = Instant::now();
-            let _ = app
-                .hr
-                .send(waiting_payload(crate::now_ns() / 1_000_000, &live));
+            let now_ms = crate::now_ns() / 1_000_000;
+            let mut payload = waiting_payload(now_ms, &live);
+            app.decorate_hr(&mut payload, now_ms);
+            let _ = app.hr.send(payload);
         }
         // Frames stopped for a second: outside a session the kiosk starts again from nothing.
         if idle && !in_session && live.frames() > 0 {
@@ -376,6 +404,36 @@ mod tests {
             assert_eq!(a.result.bpm, b.result.bpm);
             assert_eq!(a.result.snr_db, b.result.snr_db);
         }
+    }
+
+    #[test]
+    fn payload_has_region_stats_spectrum_and_peak() {
+        let mut live = Live::new(Algo::Pos);
+        let names: Vec<String> = live.region_names().to_vec();
+        for i in 0..900 {
+            let t = i as i64 * 33_333_333;
+            let ph = (i as f64 / 30.0 * 1.2 * std::f64::consts::TAU).sin();
+            let m: Vec<Option<[f64; 3]>> = (0..names.len())
+                .map(|_| Some([190.0 - ph, 135.0 + 2.0 * ph, 115.0 - ph]))
+                .collect();
+            live.push(t, Some(m.as_slice()));
+        }
+        let est = live.due();
+        let e = est.last().expect("an estimate");
+        let v = hr_payload(e, &live, 15.0, 1.0);
+        assert_eq!(v["spectrum"]["power"].as_array().unwrap().len(), 100);
+        let top = v["spectrum"]["power"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .fold(0.0, f64::max);
+        assert_eq!(top, 1.0);
+        assert_eq!(v["spectrum"]["f0_hz"], 0.7);
+        assert_eq!(v["region_stats"].as_object().unwrap().len(), 3);
+        assert!(v["region_stats"]["forehead"]["bpm"].is_number());
+        assert!((v["peak_hz"].as_f64().unwrap() - 1.2).abs() < 0.1);
+        assert_eq!(v["halved"], false);
     }
 
     #[test]

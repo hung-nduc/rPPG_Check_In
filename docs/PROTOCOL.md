@@ -431,7 +431,7 @@ copy of the frames).
 - Any other address gets only the points, at every level, unless the laptop preview is on.
 - The preview is switched on from the diagnostics page with `{"preview_until": <ms since 1970>}`
   in `rppg/ctrl/config`, at most 10 minutes ahead. The hub ignores a later time, ends the preview
-  at that time on its own, and closes picture streams to other addresses then. `null` or a past
+  at that time on its own; from then on, connections from other addresses get only the points (each frame is checked). `null` or a past
   time switches it off.
 - While it is on, `rppg/hub/stats` carries `"preview": true`, and every management page shows a
   red "Camera visible on laptop" badge.

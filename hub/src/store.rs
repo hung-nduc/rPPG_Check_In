@@ -601,15 +601,20 @@ mod tests {
             json!({"t": 4100, "bpm": 72.5, "quality": "good", "snr_db": 4.0}),
         ))
         .unwrap();
-        s.handle(StoreMsg::PhoneHr(json!({"t": 4100, "bpm": 71.9, "quality": "fair",
-            "snr_db": 1.5, "algo": "pos", "cpu_ms": 12.5, "means_ms": 2.1})))
-            .unwrap();
-        s.handle(StoreMsg::PhoneHealth(json!({"t": 4200, "fps": 30, "current_ua": -500000,
-            "device": "SM-S911U", "soc": "SM8550", "android": 34})))
-            .unwrap();
+        s.handle(StoreMsg::PhoneHr(
+            json!({"t": 4100, "bpm": 71.9, "quality": "fair",
+            "snr_db": 1.5, "algo": "pos", "cpu_ms": 12.5, "means_ms": 2.1}),
+        ))
+        .unwrap();
+        s.handle(StoreMsg::PhoneHealth(
+            json!({"t": 4200, "fps": 30, "current_ua": -500000,
+            "device": "SM-S911U", "soc": "SM8550", "android": 34}),
+        ))
+        .unwrap();
         s.handle(StoreMsg::Stop { t_ms: 5000 }).unwrap();
         // After the stop nothing is written.
-        s.handle(StoreMsg::PhoneHr(json!({"t": 6000, "bpm": 60.0}))).unwrap();
+        s.handle(StoreMsg::PhoneHr(json!({"t": 6000, "bpm": 60.0})))
+            .unwrap();
 
         let dir = root.join("sessions/20261221_T01");
         let bin = fs::read(dir.join("frames.bin")).unwrap();
