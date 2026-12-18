@@ -3,3 +3,4 @@
 *.bin binary
 *.jpg binary
 *.png binary
+kiosk/** text eol=lf
