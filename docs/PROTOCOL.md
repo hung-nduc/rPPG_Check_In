@@ -88,9 +88,12 @@ where `wall_now_ns` and `boot_now_ns` are read together, just before the convers
 answers at once:
 
 ```json
-{"type":"ping","t_phone_send":1766059200000000000}
+{"type":"ping","t_phone_send":1766059200000000000,"offset_ns":-12300000,"rtt_ns":8400000}
 {"type":"pong","t_phone_send":1766059200000000000,"t_hub_recv":1766059200004000000,"t_hub_send":1766059200004100000}
 ```
+
+`offset_ns` and `rtt_ns` in the ping are the phone's current best estimate (below), or absent
+until the first pong has come back.
 
 All four times are `i64` nanoseconds (JSON integers; Kotlin, Rust and Python read them
 exactly). With `t_phone_recv` the phone's wall time when the pong arrives:
@@ -101,9 +104,11 @@ round_trip_ns = (t_phone_recv − t_phone_send) − (t_hub_send − t_hub_recv)
 hub time      = phone time + offset_ns
 ```
 
-The phone keeps the estimate with the shortest round trip in the last 60 s and publishes it in
-`rppg/phone/health`. The hub keeps its own copy from the same pings (it sees the next ping's
-fields too) and stores, for every frame, both the phone's `t0` and `t0 + offset`.
+The phone keeps the estimate with the shortest round trip in the last 60 s, sends it in each
+ping and publishes it in `rppg/phone/health`. The hub cannot compute the offset alone (it
+never sees `t_phone_recv`), so it takes the latest `offset_ns` from the pings and stores, for
+every frame, both the phone's `t0` and `t0 + offset_ns`. Until the first estimate arrives it
+uses 0 and marks the frames as uncorrected.
 
 The hub is the time server for the ESP32 (SNTP) and the laptop.
 

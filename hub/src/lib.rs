@@ -1,0 +1,139 @@
+//! rppg-hub: receives frames from the phone, turns them into heart rate, stores and publishes.
+//! The contract with every other part is docs/PROTOCOL.md.
+
+pub mod ingest;
+pub mod mqtt;
+pub mod proto;
+pub mod sysload;
+
+use std::net::SocketAddr;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::Router;
+use axum::routing::get;
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, mpsc, watch};
+
+/// Nanoseconds since 1970 on the hub clock.
+pub fn now_ns() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0)
+}
+
+/// A frame as the hub received it.
+#[derive(Debug)]
+pub struct Received {
+    pub frame: proto::Frame,
+    /// The message exactly as it arrived, for the master recording.
+    pub raw: Vec<u8>,
+    /// Receive time on the hub clock (t3).
+    pub t3_recv_ns: i64,
+    /// Phone-to-hub clock offset applied (hub time = phone time + offset); None before the first ping.
+    pub offset_ns: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct LogLine {
+    pub t_ms: i64,
+    pub level: Level,
+    pub msg: String,
+}
+
+/// State shared by the receiver, MQTT and (later) storage and signal tasks.
+pub struct App {
+    pub link: Mutex<ingest::Link>,
+    /// Every good frame, for storage and the signal chain to subscribe to.
+    pub frames: broadcast::Sender<Arc<Received>>,
+    /// Which phone connection is current; older ones close when it changes.
+    pub connection: watch::Sender<u64>,
+    pub next_connection: AtomicU64,
+    /// One `rppg/hub/stats` payload per second.
+    pub stats: broadcast::Sender<serde_json::Value>,
+    log_tx: mpsc::Sender<LogLine>,
+    log_rx: Mutex<Option<mpsc::Receiver<LogLine>>>,
+}
+
+impl App {
+    pub fn new(frame_buffer: usize) -> Arc<Self> {
+        let (frames, _) = broadcast::channel(frame_buffer);
+        let (log_tx, log_rx) = mpsc::channel(256);
+        let (stats, _) = broadcast::channel(16);
+        Arc::new(Self {
+            link: Mutex::new(ingest::Link::default()),
+            frames,
+            connection: watch::Sender::new(0),
+            next_connection: AtomicU64::new(0),
+            stats,
+            log_tx,
+            log_rx: Mutex::new(Some(log_rx)),
+        })
+    }
+
+    /// Writes to the console and queues the line for `rppg/log`.
+    pub fn log(&self, level: Level, msg: impl Into<String>) {
+        let msg = msg.into();
+        match level {
+            Level::Info => tracing::info!("{msg}"),
+            Level::Warn => tracing::warn!("{msg}"),
+            Level::Error => tracing::error!("{msg}"),
+        }
+        let _ = self.log_tx.try_send(LogLine { t_ms: now_ns() / 1_000_000, level, msg });
+    }
+
+    /// The receiving end of the log queue; the MQTT task takes it once.
+    pub fn take_log(&self) -> Option<mpsc::Receiver<LogLine>> {
+        self.log_rx.lock().unwrap().take()
+    }
+}
+
+/// Every second: turns the link counters into a stats payload, logs a summary every 10 s while
+/// a phone is connected, and hands the payload to whoever publishes it.
+pub fn spawn_stats(app: Arc<App>) {
+    tokio::spawn(async move {
+        let mut load = sysload::SysLoad::default();
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut n: u64 = 0;
+        loop {
+            tick.tick().await;
+            n += 1;
+            let second = app.link.lock().unwrap().tick();
+            let (cpu, rss) = load.sample();
+            if second.phone_connected && n % 10 == 0 {
+                tracing::info!(
+                    "{} fps, {:.2} Mbit/s, frames {}, gaps {}, late {}, parse errors {}, delay p50 {} ms, offset {} ms",
+                    second.fps_in,
+                    second.bytes_per_s as f64 * 8.0 / 1e6,
+                    second.frames,
+                    second.gaps,
+                    second.late,
+                    second.parse_errors,
+                    second.delay_ms_p50.map_or("-".into(), |d| format!("{d:.1}")),
+                    second.clock_offset_ms.map_or("-".into(), |d| format!("{d:.1}")),
+                );
+            }
+            let _ = app.stats.send(mqtt::stats_payload(&second, now_ns() / 1_000_000, cpu, rss));
+        }
+    });
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/ingest", get(ingest::route))
+        .route("/health", get(|| async { "ok" }))
+        .with_state(app)
+}
+
+/// Serves the web routes until the future is dropped.
+pub async fn serve(listener: TcpListener, app: Arc<App>) -> std::io::Result<()> {
+    axum::serve(listener, router(app).into_make_service_with_connect_info::<SocketAddr>()).await
+}
