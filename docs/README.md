@@ -21,5 +21,6 @@ Written here:
 | [SIGNAL.md](SIGNAL.md) | The signal chain step by step, which the Rust hub matches window by window |
 | [SETUP.md](SETUP.md) | Confirmed facts, hub and router steps waiting for approval, how to run things on the laptop |
 | [regions.json](regions.json) | The three face regions as MediaPipe point numbers |
+| [session-checklist.md](session-checklist.md) | What to do before, during and after each volunteer, and the session log |
+| [consent-form.md](consent-form.md) | One-page consent form; blanks for names and the deletion date |
 
-Still to come, per the development plan: `session-checklist.md`, `consent-form.md`.
