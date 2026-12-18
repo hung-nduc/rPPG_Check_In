@@ -32,8 +32,8 @@ The hub runs `rppg-hub --listen 0.0.0.0:8080 --mqtt-host/--mqtt-port/--mqtt-user
 env file and `--data ~plutonium/rppg-hub-data`. The password is passed only through the
 environment.
 
-Chromium in heart mode gets `--use-fake-ui-for-media-stream`: nobody can click "Allow" on
-the kiosk, and incognito forgets the answer. Without it the kiosk page cannot use the camera.
+Chromium in heart mode gets no camera permission flag: the kiosk page never uses the browser's
+camera. The phone is the camera, and the hub sends its picture to the page over `/picture`.
 
 ## Install
 
