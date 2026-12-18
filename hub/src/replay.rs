@@ -21,6 +21,9 @@ use crate::signal::{self, Algo, RegionMeans};
 
 pub const L2_MARGIN: usize = 8;
 
+/// A frame's region means (None without a face) and the bytes it would have carried.
+type FrameResult = (Option<Vec<Option<[f64; 3]>>>, usize);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
     pub name: String,
@@ -159,11 +162,7 @@ pub fn crop_box(
 }
 
 /// What one frame would have given at this setting: region means and the bytes it would carry.
-fn frame_at(
-    setting: &Setting,
-    f: &Frame,
-    sizes: &[usize],
-) -> Result<(Option<Vec<Option<[f64; 3]>>>, usize)> {
+fn frame_at(setting: &Setting, f: &Frame, sizes: &[usize]) -> Result<FrameResult> {
     let untouched = setting.quality.is_none() && !setting.l2 && !setting.l3;
     if untouched || !f.face() || f.level == 3 {
         if !untouched && f.level == 3 {
@@ -361,7 +360,9 @@ mod tests {
             ];
             let data = img
                 .data
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|p| {
                     (0..3).map(move |c| (p[c] as f64 * gain[c]).round().clamp(0.0, 255.0) as u8)
                 })
