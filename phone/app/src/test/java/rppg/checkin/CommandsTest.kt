@@ -31,6 +31,29 @@ class CommandsTest {
     }
 
     @Test
+    fun standaloneNeedsABoolean() {
+        assertEquals(PhoneCommand.Standalone(true), parse("""{"cmd":"standalone","on":true}"""))
+        assertEquals(PhoneCommand.Standalone(false), parse("""{"cmd":"standalone","on":false}"""))
+        assertTrue(parse("""{"cmd":"standalone"}""") is PhoneCommand.Invalid)
+        assertTrue(parse("""{"cmd":"standalone","on":"yes"}""") is PhoneCommand.Invalid)
+        assertTrue(parse("""{"cmd":"standalone","on":1}""") is PhoneCommand.Invalid)
+    }
+
+    @Test
+    fun standaloneAckPayload() {
+        val a = PhoneReplies.ack(7L, "standalone", true, "standalone forced")
+        assertEquals("standalone", a.getString("cmd"))
+        assertTrue(a.getBoolean("ok"))
+        assertEquals(7L, a.getLong("t"))
+    }
+
+    @Test
+    fun detectorRulesNpuIsQualcommOnly() {
+        // CPU and GPU run MediaPipe or Qualcomm; the NPU runs Qualcomm only.
+        assertEquals(listOf("gpu", "cpu", "npu", "npu-w8a8", "qnn-gpu", "qnn-cpu"), DETECTORS)
+    }
+
+    @Test
     fun unknownCommandKeepsItsName() {
         val c = parse("""{"cmd":"reboot"}""") as PhoneCommand.Invalid
         assertEquals("reboot", c.cmd)

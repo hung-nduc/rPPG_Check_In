@@ -53,6 +53,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var passwordField: EditText
     private lateinit var lockButton: Button
     private lateinit var detectorButton: Button
+    private lateinit var standaloneButton: Button
+    private lateinit var standalonePanel: LinearLayout
+    private lateinit var bigBpm: TextView
+    private lateinit var bigQuality: TextView
+    private lateinit var bigMode: TextView
+
+    /** PROTOCOL.md section 12: off, auto (hub lost) or forced. */
+    private val standaloneState = StandaloneState(monoMs())
+
+    @Volatile private var standaloneMode = "off"
 
     // Touched on the analysis thread only, except where marked @Volatile.
     private var tracker: FaceTracker? = null
@@ -136,6 +146,45 @@ class MainActivity : ComponentActivity() {
             text = "Front/back"
             setOnClickListener { camera.rebind(front = !camera.useFront) }
         }
+        standaloneButton = Button(this).apply {
+            text = "Standalone: off"
+            setOnClickListener { setForcedStandalone(!standaloneState.forced) }
+        }
+        hostField.setOnEditorActionListener { _, _, _ ->
+            connectLinks()
+            true
+        }
+        bigBpm = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 96f
+            gravity = Gravity.CENTER
+        }
+        bigQuality = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 26f
+            gravity = Gravity.CENTER
+        }
+        bigMode = TextView(this).apply {
+            setTextColor(Color.YELLOW)
+            textSize = 22f
+            gravity = Gravity.CENTER
+        }
+        val disclaimer = TextView(this).apply {
+            text = "Debugging only, not medical"
+            setTextColor(Color.rgb(255, 160, 160))
+            textSize = 18f
+            gravity = Gravity.CENTER
+        }
+        standalonePanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xAA000000.toInt())
+            setPadding(16, 8, 16, 8)
+            visibility = View.GONE
+            addView(bigBpm, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(bigQuality, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(bigMode, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(disclaimer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0x88000000.toInt())
@@ -145,6 +194,7 @@ class MainActivity : ComponentActivity() {
             addView(lockButton)
             addView(detectorButton)
             addView(flip)
+            addView(standaloneButton)
         }
         setContentView(
             FrameLayout(this).apply {
@@ -152,6 +202,12 @@ class MainActivity : ComponentActivity() {
                 addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 addView(regionOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+                addView(
+                    standalonePanel,
+                    FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+                        bottomMargin = (resources.displayMetrics.density * 110).toInt()
+                    },
+                )
                 addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
             },
         )
@@ -170,14 +226,84 @@ class MainActivity : ComponentActivity() {
         } else {
             askCamera.launch(Manifest.permission.CAMERA)
         }
-        if (prefs.getBoolean("autoconnect", false)) connectLinks()
+        val hubExtra = applyHubExtra(intent)
+        if (hubExtra || prefs.getBoolean("autoconnect", false)) connectLinks()
         main.post(everySecond)
         startBenchmark(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (applyHubExtra(intent)) connectLinks()
         startBenchmark(intent)
+    }
+
+    /** `--es hub 192.168.1.10` on the adb start command sets the hub address (host or IPv4); true if it was valid and used. */
+    private fun applyHubExtra(intent: Intent): Boolean {
+        if (!intent.hasExtra("hub")) return false
+        val hub = HubAddress.validate(intent.getStringExtra("hub"))
+        if (hub == null) {
+            Log.w(TAG, "ignored invalid hub extra '${intent.getStringExtra("hub")}'")
+            return false
+        }
+        hostField.setText(hub)
+        return true
+    }
+
+    private fun monoMs() = System.nanoTime() / 1_000_000
+
+    /** The app's switch and the `standalone` command: force standalone mode on or off. */
+    private fun setForcedStandalone(on: Boolean) {
+        standaloneState.forced = on
+        updateStandalone()
+    }
+
+    /** Recomputes the mode; creates or closes the on-phone chain and refreshes the screen. Any thread. */
+    private fun updateStandalone() {
+        val link = frameLink
+        standaloneState.observe(monoMs(), link?.connected ?: false, link?.lastPongMs ?: 0L)
+        val mode = standaloneState.mode(monoMs())
+        standaloneMode = mode
+        ensurePhoneHr()
+        main.post { showStandalone(mode) }
+    }
+
+    /** The on-phone chain runs when `phone_hr` is on or the phone is standalone. */
+    @Synchronized
+    private fun ensurePhoneHr() {
+        val want = settings.phoneHr || standaloneMode != "off"
+        if (want && phoneHr == null) {
+            phoneHr = PhoneHr(
+                regions.map { it.name },
+                packer,
+                { j -> control?.publish("rppg/phone/hr", j) },
+                { System.currentTimeMillis() + (frameLink?.clock?.best()?.first ?: 0L) / 1_000_000 },
+            ).also { it.setAlgo(settings.algo) }
+        } else if (!want) {
+            phoneHr?.close()
+            phoneHr = null
+        }
+    }
+
+    private fun showStandalone(mode: String) {
+        standaloneButton.text = if (standaloneState.forced) "Standalone: ON" else "Standalone: off"
+        standalonePanel.visibility = if (mode == "off") View.GONE else View.VISIBLE
+        if (mode == "off") return
+        bigMode.text = StandaloneState.label(mode)
+        val j = phoneHr?.last
+        val bpm = if (j == null || j.isNull("bpm")) null else j.getDouble("bpm")
+        val quality = j?.optString("quality", "weak") ?: "weak"
+        if (bpm == null || quality == "weak") {
+            bigBpm.text = "--"
+            bigQuality.text = if (bpm == null) {
+                "waiting ${"%.0f".format((j?.optDouble("progress", 0.0) ?: 0.0) * 100)}%"
+            } else {
+                "weak signal"
+            }
+        } else {
+            bigBpm.text = "%.0f".format(bpm)
+            bigQuality.text = "bpm, $quality quality"
+        }
     }
 
     /**
@@ -317,6 +443,10 @@ class MainActivity : ComponentActivity() {
                     ack("detector", settings.detector == cmd.value, "requested ${cmd.value}, running $running")
                 }
             }
+            is PhoneCommand.Standalone -> {
+                setForcedStandalone(cmd.on)
+                ack("standalone", true, if (cmd.on) "standalone forced" else "standalone forcing off, now $standaloneMode")
+            }
             is PhoneCommand.Bench -> {
                 val ok = startBenchmark(null, cmd.frames ?: BENCH_FRAMES)
                 ack("bench", ok, if (ok) "collecting ${cmd.frames ?: BENCH_FRAMES} frames" else "benchmark already running")
@@ -325,7 +455,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectLinks() {
-        val host = hostField.text.toString().trim()
+        val host = HubAddress.validate(hostField.text.toString())
+        if (host == null) {
+            status.text = "Invalid hub address: use a host name or IPv4 address, no http:// or port"
+            return
+        }
+        hostField.setText(host)
         val password = passwordField.text.toString()
         prefs.edit().putString("host", host).putString("mqtt_password", password).putBoolean("autoconnect", true).apply()
         frameLink?.close()
@@ -347,17 +482,7 @@ class MainActivity : ComponentActivity() {
             main.post { detectorButton.text = detectorLabel(new.detector) }
             switchTracker(new.detector)
         }
-        if (new.phoneHr && phoneHr == null) {
-            phoneHr = PhoneHr(
-                regions.map { it.name },
-                packer,
-                { j -> control?.publish("rppg/phone/hr", j) },
-                { System.currentTimeMillis() + (frameLink?.clock?.best()?.first ?: 0L) / 1_000_000 },
-            ).also { it.setAlgo(new.algo) }
-        } else if (!new.phoneHr) {
-            phoneHr?.close()
-            phoneHr = null
-        }
+        ensurePhoneHr()
         if (new.algo != old.algo) phoneHr?.setAlgo(new.algo)
         if (new.width != old.width || new.height != old.height) {
             main.post { camera.rebind(newSize = Size(new.width, new.height)) }
@@ -396,6 +521,7 @@ class MainActivity : ComponentActivity() {
         override fun run() {
             fps = framesThisSecond
             framesThisSecond = 0
+            updateStandalone()
             val link = frameLink
             val sent = link?.sentBytes?.get() ?: 0
             val rate = (sent - lastSentBytes) * 8 / 1e6
@@ -447,6 +573,7 @@ class MainActivity : ComponentActivity() {
                     .put("locked", camera.isLocked)
                     .put("lock_requested", camera.lockWanted)
                     .put("phone_hr", s.phoneHr)
+                    .put("standalone", standaloneMode)
                     .put("device", DeviceInfo.device)
                     .put("soc", DeviceInfo.soc)
                     .put("android", DeviceInfo.sdk)

@@ -64,8 +64,37 @@ adb reverse tcp:8080 tcp:8080; adb reverse tcp:1883 tcp:1883
 ```
 
 Pages: <http://127.0.0.1:8080/kiosk> and <http://127.0.0.1:8080/admin> (sessions, settings,
-live charts). Use the SDK's adb (`%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`):
-the scrcpy one first on PATH is older.
+live charts), <http://127.0.0.1:8080/signal> and <http://127.0.0.1:8080/system>
+(diagnostics; `/diagnostics` still works).
+
+### Over the Wi-Fi AP (hub still on the laptop)
+
+The same three programs, but the phone reaches the laptop over Wi-Fi instead of `adb reverse`.
+Nothing here changes the kiosk or the hEX.
+
+1. Join the laptop and the phone to the AP. Set that network to **Private** in Windows
+   (Settings, Network, the AP's properties), then note the laptop's address on it:
+   `ipconfig` (the Wi-Fi adapter's IPv4 address, below called `<laptop>`).
+2. Let the phone in through the Windows firewall, private networks only. This changes a laptop
+   setting, so run it yourself in an administrator PowerShell:
+   `New-NetFirewallRule -DisplayName "rPPG hub (AP)" -Direction Inbound -Protocol TCP -LocalPort 8080,1883,9001 -Profile Private -Action Allow`
+   (remove it later with `Remove-NetFirewallRule -DisplayName "rPPG hub (AP)"`).
+3. Start the broker for the network and the hub on every address:
+   `cd hub; cargo run --release --example dev_broker -- --lan` and
+   `cd hub; cargo run --release -- --listen 0.0.0.0:8080`.
+4. On the phone: hub address `<laptop>` in the app, then Connect. `adb reverse` is not needed;
+   adb over Wi-Fi still works for installs and logs.
+5. Check from the phone's browser: `http://<laptop>:8080/health` answers `ok`; the Session page
+   on the laptop shows the phone's health within a few seconds.
+6. Expected: `/kiosk` opened on the laptop shows the camera picture (it counts as the kiosk while
+   the hub runs there). The same page opened from any other device shows only the face points,
+   unless the preview on the System page is on (PROTOCOL section 11).
+
+The clocks need nothing extra: the time pings measure the phone-to-laptop offset over Wi-Fi as
+they did over USB (PROTOCOL section 5).
+
+Use the SDK's adb (`%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`): the scrcpy one first
+on PATH is older.
 
 After a session:
 

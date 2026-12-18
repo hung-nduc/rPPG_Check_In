@@ -14,6 +14,9 @@ sealed class PhoneCommand {
     /** `frames`: how many camera frames the benchmark collects first (null: the default). */
     data class Bench(val frames: Int?) : PhoneCommand()
 
+    /** `on` true forces standalone mode (PROTOCOL.md section 12); false ends the forcing. */
+    data class Standalone(val on: Boolean) : PhoneCommand()
+
     /** Anything the phone cannot act on; `msg` goes back in the ack. */
     data class Invalid(val cmd: String, val msg: String) : PhoneCommand()
 
@@ -36,6 +39,10 @@ sealed class PhoneCommand {
                         val n = json.optInt("frames", -1)
                         if (n in 1..MAX_BENCH_FRAMES) Bench(n) else Invalid(cmd, "frames must be 1..$MAX_BENCH_FRAMES")
                     }
+                }
+                "standalone" -> {
+                    val on = json.opt("on")
+                    if (on is Boolean) Standalone(on) else Invalid(cmd, "on must be true or false")
                 }
                 else -> Invalid(cmd, "unknown command '$cmd'")
             }

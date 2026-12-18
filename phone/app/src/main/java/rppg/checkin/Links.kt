@@ -100,6 +100,10 @@ class FrameLink(private val url: String, private val onState: (String) -> Unit) 
     @Volatile private var open = false
 
     @Volatile private var closed = false
+
+    /** Monotonic ms (System.nanoTime based) of the last pong from the hub; 0 before the first. */
+    @Volatile var lastPongMs = 0L
+        private set
     private var backoffMs = 500L
     private var recentSizes = LongArray(30)
     private var recentIndex = 0
@@ -129,6 +133,7 @@ class FrameLink(private val url: String, private val onState: (String) -> Unit) 
             val j = runCatching { JSONObject(text) }.getOrNull() ?: return
             if (j.optString("type") == "pong") {
                 clock.pong(j.getLong("t_phone_send"), j.getLong("t_hub_recv"), j.getLong("t_hub_send"), tRecv)
+                lastPongMs = System.nanoTime() / 1_000_000
             }
         }
 

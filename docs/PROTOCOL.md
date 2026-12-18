@@ -455,9 +455,14 @@ For debugging without a hub, not for medical use. The phone finds the face and i
 out the heart rate with the chain of docs/SIGNAL.md (as in `phone_hr`), and shows the reading,
 its quality and the face outline on its own screen.
 
-- **Auto:** the phone switches to standalone when it has heard nothing from the hub on the frame
-  link (no time ping reply, or the connection is down) for 5 s, and back when the link works
-  again. Its `standalone` reads `"auto"`.
+- **Auto:** the phone switches to standalone 5 s after it last had contact with the hub on the
+  frame link, and back as soon as contact returns. Its `standalone` reads `"auto"`. An open
+  connection counts as contact while time ping replies keep coming (one is due every 5 s); after
+  15 s without a reply it no longer does, so a hub that hangs with the socket open is noticed
+  after about 20 s. A closed connection counts from the moment it closed. The app counts as
+  having no contact from its start, so it shows standalone 5 s after opening if no hub is found.
+- In standalone the phone runs the same chain as `phone_hr` and, if the broker is reachable,
+  publishes `rppg/phone/hr` as in that mode.
 - **Forced:** the app's Standalone switch, or `{"cmd":"standalone","on":true}` on
   `rppg/ctrl/phone`. Frames keep going to the hub if it is there. Its `standalone` reads
   `"forced"` until switched off.
