@@ -203,6 +203,7 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | phone_hr | **(proposed)** true: phone-only heart rate mode, below (default false when absent) | phone |
 | kiosk_source | **(proposed)** which heart rate the kiosk shows: `"hub"` (default when absent), `"phone"`, `"quality"` (weighted by each side's SNR) or `"custom"` (weighted by `hub_share`); rules under `rppg/hub/hr`, `shown` | hub |
 | hub_share | **(proposed)** 0 to 1, the hub's share for `"custom"`; the phone gets the rest (default 0.5, the plain average) | hub |
+| buzzer | **(proposed)** the kiosk buzzer (section 14): `{"on":true,"ready":true,"step":true,"sos":true,"quiet":"22:00-07:00","mute_until":null}`; absent fields keep these defaults | hub |
 | preview_until | **(proposed)** ms since 1970 until which other devices may see the camera picture (section 11); null or absent: off | hub |
 
 A device that reads an unknown value keeps its current setting and publishes a warning on
@@ -350,6 +351,27 @@ the region means. The hub writes the messages to `phone_hr.csv` of the open sess
 `hr_results` rows). The phone may drop frames from this path when it falls behind (the hub still
 receives them), so its windows can differ slightly from the hub's.
 
+### `rppg/ctrl/study` and `rppg/hub/study` **(proposed)**
+
+The study runner of section 13. Commands on `rppg/ctrl/study` (not retained), state on
+`rppg/hub/study` (retained, once a second while a study runs and once when it ends).
+
+### `rppg/ctrl/hub` and `rppg/hub/replay` **(proposed)**
+
+Commands for the hub itself, from the management pages (not retained); answers on `rppg/hub/ack`
+with the shape of `rppg/phone/ack`.
+
+```json
+{"cmd":"beep","sound":"chime"}
+{"cmd":"replay","session":"20261230_V03","settings":["base","q70","q50","l2","l3","fps15"]}
+```
+
+`beep` plays `chime`, `step` or `sos` once on the buzzer (section 14), also in quiet hours, as a
+test. `replay` queues the replays of a stored master, the same as the `replay` binary; one runs
+at a time, after any queued before it, and progress goes to `rppg/hub/replay`:
+`{"session":"20261230_V03","setting":"q70","state":"running","done":1,"total":6}` (`state`
+`queued`, `running`, `done` or `failed` with `msg`). Results go where the binary puts them.
+
 ### `rppg/ref/ppg`
 
 ```json
@@ -411,6 +433,8 @@ produce the same bytes.
 12. **(proposed)** Modes from the approved mockups (2026-12-19): `kiosk_source` and `hub_share`;
     `region_stats`, `spectrum`, `peak_hz`, `halved`, `phone` and `shown` in `rppg/hub/hr`; the
     `standalone` command and health field (section 12).
+13. **(proposed)** Study runner and kiosk buzzer (sections 13 and 14), `rppg/ctrl/hub` commands
+    (`beep`, `replay`) and `rppg/hub/replay`, the `exercise` condition.
 
 ## 11. Camera picture on screens **(proposed)**
 
@@ -468,3 +492,65 @@ its quality and the face outline on its own screen.
   `"forced"` until switched off.
 - While standalone, the phone keeps trying to reconnect, as always. The kiosk shows its "Camera
   not connected" state when no frames have arrived for 5 s.
+
+## 13. Study runner **(proposed)**
+
+The hub runs a volunteer's study by itself, so closing or reloading a page does not disturb it.
+The protocol is the one of docs/session-checklist.md, 8:00 of recording:
+
+| # | Step | Condition tag | Length | Scored | Kiosk text |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Sync tap | `still_lit` | 0:30 | no | Tap the finger sensor once in front of the camera |
+| 2 | Still, lamp on | `still_lit` | 2:00 | yes | Keep still and look at the camera view |
+| 3 | Lamp off, still | `still_dim` | 2:00 | yes | Lamp off: keep still |
+| 4 | Squats | `exercise` | 0:30 | no | Stand up and do squats until the timer ends |
+| 5 | Still after squats | `after_exercise` | 2:30 | yes | Sit down and keep still |
+| 6 | Talk and turn the head | `movement_check` | 0:30 | no | Talk and turn your head slowly |
+
+`exercise` joins the condition list of `rppg/ctrl/session`.
+
+```json
+{"cmd":"start","session":"20261230_V03","volunteer":{"code":"V03","skin_type":"IV","lux":312,"fit3_note":"watch 09:41:05 = laptop 09:41:07","consent":true},"steps":[{"name":"Sync tap","condition":"still_lit","s":30,"scored":false,"text":"Tap the finger sensor once in front of the camera"}]}
+{"cmd":"pause"}
+{"cmd":"resume"}
+{"cmd":"next"}
+{"cmd":"stop"}
+```
+
+- `start` is refused without `consent` true or while a study or session runs. `steps` is
+  optional; without it the table above is used. The hub starts the session as
+  `rppg/ctrl/session` `start` would, with the first step's condition, writes `volunteer` and the
+  steps to `study.json` in the session folder, and adds a `tap` mark when step 1 starts.
+- At each step's end the hub changes the condition (an event, as before) and starts the next
+  step; it adds the marks `talk start` and `talk end` around the movement step. After the last
+  step it stops the session. `next` ends the current step early; `pause` holds the timer (the
+  recording goes on and a `pause` mark is added); `stop` ends the study and the session at once,
+  keeping the data.
+- State on `rppg/hub/study`:
+
+```json
+{"t":1767071234000,"state":"running","session":"20261230_V03","code":"V03","step":3,"steps":6,"name":"Lamp off, still","condition":"still_dim","text":"Lamp off: keep still","step_left_s":54,"elapsed_s":216,"total_s":480,"scores":{"still_lit":{"windows":8,"good":8,"mean_abs_err":0.8},"still_dim":{"windows":4,"good":3,"mean_abs_err":2.1}}}
+```
+
+`state` is `running`, `paused`, `done` or `stopped`. `scores` is a live check, not the report's
+figures: every 15 s of a scored step the hub takes its newest estimate (`shown.bpm`); `good`
+counts those whose quality is not `weak`, and `mean_abs_err` compares them with the newest
+`rppg/ref/hr` if it is under 3 s old. While a study runs the kiosk shows its study screen.
+
+## 14. Kiosk buzzer **(proposed)**
+
+The kiosk board's PC speaker (Linux `pcspkr`, the input device "PC Speaker"). The hub plays tones
+by writing `EV_SND`/`SND_TONE` events to that device; where there is none (the laptop, or no
+write permission) it logs once and stays silent.
+
+| Sound | When | Pattern |
+| --- | --- | --- |
+| `chime` | `ready`: the first estimate of a check-in or study whose quality is not `weak` | 880 Hz 120 ms, 60 ms gap, 1320 Hz 180 ms |
+| `step` | `step`: a study step starts | 1000 Hz 150 ms |
+| `sos` | `sos`: no phone connected to `/ingest` for 30 s while the hub runs; again every 2 min until a phone connects | Morse SOS at 1000 Hz: dot 120 ms, dash 360 ms, 120 ms between signs, 360 ms between letters |
+
+Nothing sounds while `on` is false, during `quiet` hours (hub local time; an empty string means
+none) or before `mute_until` (ms since 1970), except a `beep` test command. The hub reports
+`"buzzer":"ok"`, `"none"` (no device) or `"denied"` in `rppg/hub/stats`, and `"sos": true` there
+while the SOS alarm is active (sounding or muted).
+
