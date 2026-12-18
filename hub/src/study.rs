@@ -389,6 +389,15 @@ impl Study {
     pub fn status_json(&self, t_ms: i64) -> Value {
         let cur = &self.steps[self.idx];
         let total: i64 = self.steps.iter().map(|s| i64::from(s.s)).sum();
+        let left_s = (self.step_left_ms() + 999) / 1000;
+        let active = matches!(self.state.name(), "running" | "paused");
+        // The "get ready" warning: the next step, during the last GET_READY_S of this one.
+        let next = match self.steps.get(self.idx + 1) {
+            Some(n) if active && left_s <= GET_READY_S => {
+                json!({"name": n.name, "text": n.text, "in_s": left_s})
+            }
+            _ => Value::Null,
+        };
         json!({
             "t": t_ms,
             "state": self.state.name(),
@@ -403,6 +412,7 @@ impl Study {
             "elapsed_s": self.elapsed_ms / 1000,
             "total_s": total,
             "scores": self.scores_json(),
+            "next": next,
         })
     }
 }
@@ -415,6 +425,9 @@ pub struct StartSpec {
     pub volunteer: Value,
     pub steps: Vec<Step>,
 }
+
+/// Seconds before a step change when `rppg/hub/study` names the next step (PROTOCOL section 13).
+pub const GET_READY_S: i64 = 5;
 
 pub fn parse_steps(v: &Value) -> Result<Vec<Step>, String> {
     let arr = v.as_array().ok_or("steps must be a list")?;
@@ -723,6 +736,22 @@ mod tests {
             assert!(CONDITIONS.contains(&s.condition.as_str()));
         }
         assert_eq!(steps[3].condition, "exercise");
+    }
+
+    #[test]
+    fn next_step_is_named_only_in_the_last_five_seconds() {
+        let mut s = started();
+        let w = Sample::none();
+        run_to(&mut s, 0, 24, &w);
+        assert!(s.status_json(24 * S)["next"].is_null());
+        run_to(&mut s, 24, 25, &w);
+        let j = s.status_json(25 * S);
+        assert_eq!(j["next"]["name"], "Still, lamp on");
+        assert_eq!(j["next"]["in_s"], 5);
+        // The last step has no next one.
+        run_to(&mut s, 25, 475, &w);
+        assert_eq!(s.status_json(475 * S)["step"], 6);
+        assert!(s.status_json(475 * S)["next"].is_null());
     }
 
     #[test]

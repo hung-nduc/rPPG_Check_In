@@ -532,10 +532,10 @@ The protocol is the one of docs/session-checklist.md, 8:00 of recording:
 - State on `rppg/hub/study`:
 
 ```json
-{"t":1767071234000,"state":"running","session":"20261230_V03","code":"V03","step":3,"steps":6,"name":"Lamp off, still","condition":"still_dim","text":"Lamp off: keep still","step_left_s":54,"elapsed_s":216,"total_s":480,"scores":{"still_lit":{"windows":8,"good":8,"mean_abs_err":0.8},"still_dim":{"windows":4,"good":3,"mean_abs_err":2.1}}}
+{"t":1767071234000,"state":"running","session":"20261230_V03","code":"V03","step":3,"steps":6,"name":"Lamp off, still","condition":"still_dim","text":"Lamp off: keep still","step_left_s":54,"elapsed_s":216,"total_s":480,"scores":{"still_lit":{"windows":8,"good":8,"mean_abs_err":0.8},"still_dim":{"windows":4,"good":3,"mean_abs_err":2.1}},"next":null}
 ```
 
-`state` is `running`, `paused`, `done` or `stopped`. `scores` is a live check, not the report's
+`state` is `running`, `paused`, `done` or `stopped`. `next` names the coming step during the last 5 s of a step (`{"name":"Squats","text":"Stand up and do squats until the timer ends","in_s":4}`), else null; the kiosk shows it as a "get ready" banner. `scores` is a live check, not the report's
 figures: every 15 s of a scored step the hub takes its newest estimate (`shown.bpm`); `good`
 counts those whose quality is not `weak`, and `mean_abs_err` compares them with the newest
 `rppg/ref/hr` if it is under 3 s old. While a study runs the kiosk shows its study screen.
