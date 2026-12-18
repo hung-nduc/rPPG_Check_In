@@ -14,6 +14,9 @@ interface FaceTracker : AutoCloseable {
     val name: String
 
     fun points(frame: Bitmap, timestampMs: Long): List<Pair<Int, Int>>?
+
+    /** Forget any tracked face (the frame's shape changed, e.g. the screen turned); the next frame detects afresh. */
+    fun reset() {}
 }
 
 /**

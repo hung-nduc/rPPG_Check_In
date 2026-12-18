@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.hardware.display.DisplayManager
 import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
@@ -27,6 +28,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -54,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var lockButton: Button
     private lateinit var detectorButton: Button
     private lateinit var standaloneButton: Button
+    private lateinit var rotationButton: Button
     private lateinit var standalonePanel: LinearLayout
     private lateinit var bigBpm: TextView
     private lateinit var bigQuality: TextView
@@ -70,6 +73,20 @@ class MainActivity : ComponentActivity() {
     private var lastKeptSensorNs = 0L
 
     @Volatile private var settings = Settings()
+
+    /** The screen orientation setting; changed on the main thread only. */
+    @Volatile private var screenRotation = ScreenRotation.DEFAULT
+
+    /** Keeps the camera's target rotation in step with the display (rotation by the sensor or by the setting). */
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+
+        override fun onDisplayRemoved(displayId: Int) {}
+
+        override fun onDisplayChanged(displayId: Int) {
+            if (::camera.isInitialized) camera.setTargetRotation(currentDisplayRotation())
+        }
+    }
 
     @Volatile private var frameLink: FrameLink? = null
 
@@ -146,6 +163,7 @@ class MainActivity : ComponentActivity() {
             text = "Front/back"
             setOnClickListener { camera.rebind(front = !camera.useFront) }
         }
+        rotationButton = Button(this).apply { setOnClickListener { setRotation(screenRotation.next(), "the button") } }
         standaloneButton = Button(this).apply {
             text = "Standalone: off"
             setOnClickListener { setForcedStandalone(!standaloneState.forced) }
@@ -188,20 +206,27 @@ class MainActivity : ComponentActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0x88000000.toInt())
-            addView(hostField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f))
-            addView(passwordField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.5f))
+            val dp = resources.displayMetrics.density
+            addView(hostField, LinearLayout.LayoutParams((170 * dp).toInt(), WRAP_CONTENT))
+            addView(passwordField, LinearLayout.LayoutParams((130 * dp).toInt(), WRAP_CONTENT))
             addView(connect)
             addView(lockButton)
             addView(detectorButton)
             addView(flip)
+            addView(rotationButton)
             addView(standaloneButton)
+        }
+        // The bar is wider than a portrait screen, so it scrolls sideways there.
+        val barScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(bar, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
         setContentView(
             FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
                 addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 addView(regionOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+                addView(barScroll, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
                 addView(
                     standalonePanel,
                     FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
@@ -221,6 +246,11 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra("detector")?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
         detectorButton.text = detectorLabel(settings.detector)
         analysis.execute { tracker = createTracker(settings.detector) }
+        // Saved choice first, then the adb extra; requestedOrientation turns the screen without recreating the activity (configChanges).
+        ScreenRotation.parse(prefs.getString("rotation", null))?.let { screenRotation = it }
+        applyRotationExtra(intent)
+        setRotation(screenRotation, "start-up", save = false)
+        (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(displayListener, main)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             camera.start()
         } else {
@@ -235,7 +265,33 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (applyHubExtra(intent)) connectLinks()
+        if (applyRotationExtra(intent)) setRotation(screenRotation, "adb")
         startBenchmark(intent)
+    }
+
+    /** `--es rotation portrait` on the adb start command; true if it was valid (the choice is then in [screenRotation]). */
+    private fun applyRotationExtra(intent: Intent): Boolean {
+        if (!intent.hasExtra("rotation")) return false
+        val r = ScreenRotation.parse(intent.getStringExtra("rotation"))
+        if (r == null) {
+            Log.w(TAG, "ignored invalid rotation extra '${intent.getStringExtra("rotation")}'")
+            return false
+        }
+        screenRotation = r
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentDisplayRotation(): Int = windowManager.defaultDisplay.rotation
+
+    /** Main thread: apply, show and (unless it is the start-up replay) remember the orientation setting. */
+    private fun setRotation(next: ScreenRotation, by: String, save: Boolean = true) {
+        screenRotation = next
+        if (save) prefs.edit().putString("rotation", next.value).apply()
+        requestedOrientation = next.orientation
+        rotationButton.text = "Rotate: ${next.label}"
+        if (save) control?.log("info", "phone rotation set to ${next.value} by $by")
+        if (::camera.isInitialized) camera.setTargetRotation(currentDisplayRotation())
     }
 
     /** `--es hub 192.168.1.10` on the adb start command sets the hub address (host or IPv4); true if it was valid and used. */
@@ -443,6 +499,10 @@ class MainActivity : ComponentActivity() {
                     ack("detector", settings.detector == cmd.value, "requested ${cmd.value}, running $running")
                 }
             }
+            is PhoneCommand.Rotation -> {
+                main.post { setRotation(cmd.value, "a command") }
+                ack("rotation", true, "rotation ${cmd.value.value}")
+            }
             is PhoneCommand.Standalone -> {
                 setForcedStandalone(cmd.on)
                 ack("standalone", true, if (cmd.on) "standalone forced" else "standalone forcing off, now $standaloneMode")
@@ -502,6 +562,8 @@ class MainActivity : ComponentActivity() {
         if (s.fps < 30 && frame.sensorNs - lastKeptSensorNs < period * 9 / 10) return
         lastKeptSensorNs = frame.sensorNs
         val t = tracker ?: return
+        // The screen turned: the frame changed shape (640x480 to 480x640), so start the face search afresh.
+        if (frame.bitmap.width != frameW || frame.bitmap.height != frameH) t.reset()
         val start = System.nanoTime()
         val points = t.points(frame.bitmap, frame.sensorNs / 1_000_000)
         detectMs = (System.nanoTime() - start) / 1e6
@@ -569,6 +631,7 @@ class MainActivity : ComponentActivity() {
                     .put("dropped", link?.dropped?.get() ?: 0)
                     .put("clock_offset_ms", clock?.let { it.first / 1e6 } ?: JSONObject.NULL)
                     .put("rtt_ms", clock?.let { it.second / 1e6 } ?: JSONObject.NULL)
+                    .put("rotation", screenRotation.value)
                     .put("level", s.level)
                     .put("locked", camera.isLocked)
                     .put("lock_requested", camera.lockWanted)
@@ -588,6 +651,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener)
         main.removeCallbacksAndMessages(null)
         frameLink?.close()
         control?.close()

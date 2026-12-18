@@ -17,6 +17,9 @@ sealed class PhoneCommand {
     /** `on` true forces standalone mode (PROTOCOL.md section 12); false ends the forcing. */
     data class Standalone(val on: Boolean) : PhoneCommand()
 
+    /** The screen orientation setting (see ScreenRotation). */
+    data class Rotation(val value: ScreenRotation) : PhoneCommand()
+
     /** Anything the phone cannot act on; `msg` goes back in the ack. */
     data class Invalid(val cmd: String, val msg: String) : PhoneCommand()
 
@@ -43,6 +46,11 @@ sealed class PhoneCommand {
                 "standalone" -> {
                     val on = json.opt("on")
                     if (on is Boolean) Standalone(on) else Invalid(cmd, "on must be true or false")
+                }
+                "rotation" -> {
+                    val v = json.optString("value")
+                    ScreenRotation.parse(v)?.let { Rotation(it) }
+                        ?: Invalid(cmd, "unknown rotation '$v', use landscape, portrait, reverse_landscape, reverse_portrait or auto")
                 }
                 else -> Invalid(cmd, "unknown command '$cmd'")
             }

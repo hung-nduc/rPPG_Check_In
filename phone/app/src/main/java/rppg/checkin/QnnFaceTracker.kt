@@ -283,6 +283,10 @@ class QnnFaceTracker(
         return regionPoints(result.xy, frame)
     }
 
+    override fun reset() {
+        tracked = null
+    }
+
     override fun close() {
         detector.close()
         landmarker.close()

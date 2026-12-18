@@ -58,6 +58,12 @@ class CameraController(
         private set
     var useFront = false
     var size = Size(640, 480)
+    private var preview: Preview? = null
+    private var analysis: ImageAnalysis? = null
+
+    /** Surface.ROTATION_* of the screen; both use cases follow it so frames stay upright as the screen shows them. */
+    @Volatile var targetRotation = RotationMath.targetRotation(previewView.display?.rotation ?: 0)
+        private set
     private var fps = 30
     var lockWanted = false
         private set
@@ -101,7 +107,9 @@ class CameraController(
         Camera2Interop.Extender(previewBuilder)
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(fps, fps))
             .setSessionCaptureCallback(captureCallback)
+        previewBuilder.setTargetRotation(targetRotation)
         val preview = previewBuilder.build().also { it.surfaceProvider = previewView.surfaceProvider }
+        this.preview = preview
 
         val analysisBuilder = ImageAnalysis.Builder()
             .setResolutionSelector(selector)
@@ -109,7 +117,9 @@ class CameraController(
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
         Camera2Interop.Extender(analysisBuilder)
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(fps, fps))
+        analysisBuilder.setTargetRotation(targetRotation)
         val analysis = analysisBuilder.build()
+        this.analysis = analysis
         analysis.setAnalyzer(analysisExecutor, ::analyze)
 
         val cameraSelector = if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
@@ -123,6 +133,17 @@ class CameraController(
         mainHandler.removeCallbacks(autoLock)
         setLock(false)
         mainHandler.postDelayed(autoLock, AUTO_LOCK_MS)
+    }
+
+    /**
+     * The screen turned: tell both use cases (main thread). The camera keeps running; from the
+     * next frame on `rotationDegrees` yields an image that is upright for the new orientation.
+     */
+    fun setTargetRotation(surfaceRotation: Int) {
+        val r = RotationMath.targetRotation(surfaceRotation)
+        targetRotation = r
+        preview?.targetRotation = r
+        analysis?.targetRotation = r
     }
 
     /** Lock (true) or release (false) exposure and white balance at their current values. */
