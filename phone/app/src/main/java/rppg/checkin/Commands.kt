@@ -56,6 +56,16 @@ object PhoneReplies {
         }
 }
 
+/** Which phone this is, so results from different phones can be compared. */
+object DeviceInfo {
+    val device: String = android.os.Build.MODEL
+
+    val soc: String =
+        if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE
+
+    val sdk: Int = android.os.Build.VERSION.SDK_INT
+}
+
 /** bench.csv lines as JSON rows with the same column names. */
 object BenchCsv {
     /** Splits one CSV line (double quotes around fields that hold commas; no escaped quotes). */

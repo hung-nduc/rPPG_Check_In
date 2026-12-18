@@ -88,8 +88,9 @@ class Benchmark(
     }
 
     private fun addRow(line: String) {
-        rows += line
-        jsonRows.put(BenchCsv.toJson(HEADER.split(","), line))
+        val full = "$line,${DeviceInfo.device},${DeviceInfo.soc}"
+        rows += full
+        jsonRows.put(BenchCsv.toJson(HEADER.split(","), full))
     }
 
     private fun f(x: Double) = if (x.isNaN()) "" else "%.3f".format(x)
@@ -195,6 +196,6 @@ class Benchmark(
         const val TAG = "rppg.bench"
         const val HEADER = "backend,model,init_ms,frames,detector_mean_ms,detector_p50_ms,detector_p95_ms,landmark_mean_ms,landmark_p50_ms," +
             "landmark_p95_ms,total_mean_ms,total_p50_ms,total_p95_ms,current_mean_ma,face_frames,mean_dist_px_vs_mediapipe_gpu,dist_frames,temp_c_end," +
-            "detector_infer_mean_ms,detector_infer_p50_ms,landmark_infer_mean_ms,landmark_infer_p50_ms,detector_max_score_mean,landmark_score_mean,note"
+            "detector_infer_mean_ms,detector_infer_p50_ms,landmark_infer_mean_ms,landmark_infer_p50_ms,detector_max_score_mean,landmark_score_mean,note,device,soc"
     }
 }

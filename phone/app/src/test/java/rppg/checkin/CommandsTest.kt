@@ -59,6 +59,16 @@ class CommandsTest {
 
     @Test
     fun benchHeaderMatchesRowWidth() {
-        assertEquals(25, Benchmark.HEADER.split(",").size)
+        assertEquals(27, Benchmark.HEADER.split(",").size)
+    }
+
+    @Test
+    fun benchRowCarriesDeviceAndSoc() {
+        val header = Benchmark.HEADER.split(",")
+        assertEquals("device", header[header.size - 2])
+        assertEquals("soc", header.last())
+        val o = BenchCsv.toJson(listOf("backend", "note", "device", "soc"), "gpu,ok,SM-S911U,SM8550")
+        assertEquals("SM-S911U", o.getString("device"))
+        assertEquals("SM8550", o.getString("soc"))
     }
 }

@@ -447,6 +447,9 @@ class MainActivity : ComponentActivity() {
                     .put("locked", camera.isLocked)
                     .put("lock_requested", camera.lockWanted)
                     .put("phone_hr", s.phoneHr)
+                    .put("device", DeviceInfo.device)
+                    .put("soc", DeviceInfo.soc)
+                    .put("android", DeviceInfo.sdk)
                     .apply {
                         val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
                         val ua = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)

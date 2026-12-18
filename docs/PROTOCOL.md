@@ -261,6 +261,8 @@ at the start and one after each backend), `done` or `failed` (then `msg` says wh
 `current_mean_ma`, `face_frames`, `mean_dist_px_vs_mediapipe_gpu`, and the rest of the file's
 columns). An empty cell is `null`; a backend that could not start has its reason in `note`
 (starting with `FAILED`). The first row is `idle` (battery current with nothing running).
+**(proposed)** The last two columns of `bench.csv`, and so the last two keys of every row, are
+`device` and `soc` (the same strings as in `rppg/phone/health`).
 
 ### `rppg/hub/hr`
 
@@ -309,6 +311,10 @@ battery current from `BATTERY_PROPERTY_CURRENT_NOW`, in µA (sign and scale depe
 near zero while on USB power). **(proposed)** `lock_requested` (bool, optional): whether the phone
 was asked to lock exposure and white balance (the app's button state), as opposed to `locked`, what
 the camera reports back; they differ for a moment after a change.
+**(proposed)** `device` (string), `soc` (string) and `android` (integer), optional: which phone this
+is, `Build.MODEL` (for example `"SM-S911U"`), `Build.SOC_MODEL` (`"SM8550"`; `Build.HARDWARE` below
+Android 12) and the API level (`Build.VERSION.SDK_INT`), so results of different phones can be
+compared. The hub appends `device` and `soc` to the end of `phone_health.csv`.
 
 ### `rppg/phone/hr` **(proposed)**
 
@@ -385,3 +391,6 @@ produce the same bytes.
    `rppg/phone/bench`, and shows live delays from the existing health, stats and hr topics.
    `lock_requested` joins the health payload. No frame message change; keep it as a test tool
    until the NPU and phone-only questions (7 and 8) are decided.
+10. **(proposed)** Phone identity: `device`, `soc` and `android` in `rppg/phone/health`, and
+    `device`, `soc` columns in `bench.csv` and `phone_health.csv`, so S23 and S25 results can be
+    compared; the hub does not yet copy them into a session's `config.json`.

@@ -106,6 +106,7 @@
         <h2>
           Benchmark result <span class="muted" id="benchWhen" style="text-transform: none"></span>
         </h2>
+        <p class="muted" id="benchDevice" style="margin: 0 0 6px"></p>
         <div class="scroll">
           <table id="benchTable">
             <thead>
@@ -197,8 +198,8 @@
           <tr>
             <th>Battery current</th>
             <td class="n" id="n_current">–</td>
-            <th></th>
-            <td></td>
+            <th>Phone model</th>
+            <td class="n" id="n_device">–</td>
           </tr>
         </table>
       </section>
@@ -290,6 +291,13 @@
           (mismatch ? ` (not running: fell back to ${running}, or switching)` : "");
       };
       let detectorSet = false;
+      let phone = null; // device, soc and android of the phone that sends health
+      const deviceLabel = (d) =>
+        d && d.device
+          ? [d.device, d.soc, d.android != null ? `Android ${d.android}` : null]
+              .filter(Boolean)
+              .join(" · ")
+          : "";
       mqtt.subscribe("rppg/phone/health", (_, text) => {
         const v = JSON.parse(text);
         const now = Date.now();
@@ -299,6 +307,10 @@
         put("n_detect", num(v.detect_ms), "ms");
         put("n_encode", num(v.encode_ms), "ms");
         put("n_fps", num(v.fps), "");
+        if (v.device) {
+          phone = { device: v.device, soc: v.soc, android: v.android };
+          $("n_device").textContent = deviceLabel(phone);
+        }
         $("n_dropped").textContent = v.dropped ?? "–";
         put("n_temp", num(v.temp_c), "°C");
         $("n_battery").textContent =
@@ -369,7 +381,10 @@
         col("face_frames", 0),
         (r) => r.note ?? "",
       ];
-      function showRows(rows, when) {
+      function showRows(rows, when, dev) {
+        const first = rows.find((r) => r.device) ?? {};
+        const d = dev ?? { device: first.device, soc: first.soc };
+        $("benchDevice").textContent = deviceLabel(d) || "phone model not recorded";
         const body = $("benchRows");
         body.textContent = "";
         for (const r of rows) {
@@ -387,7 +402,7 @@
       }
       try {
         const saved = JSON.parse(localStorage.getItem("rppg-bench") || "null");
-        if (saved) showRows(saved.rows, saved.t);
+        if (saved) showRows(saved.rows, saved.t, saved.phone);
       } catch {}
       mqtt.subscribe(
         "rppg/phone/bench",
@@ -412,8 +427,18 @@
             $("benchAck").textContent = b.msg ?? "benchmark failed";
           }
           if (b.state === "done" && Array.isArray(b.rows)) {
-            showRows(b.rows, b.t);
-            localStorage.setItem("rppg-bench", JSON.stringify({ t: b.t, rows: b.rows }));
+            const first = b.rows.find((r) => r.device) ?? {};
+            // The Android version comes from health, only if it is the same phone.
+            const dev = {
+              device: first.device,
+              soc: first.soc,
+              android: phone && phone.device === first.device ? phone.android : null,
+            };
+            showRows(b.rows, b.t, dev);
+            localStorage.setItem(
+              "rppg-bench",
+              JSON.stringify({ t: b.t, rows: b.rows, phone: dev }),
+            );
           }
         },
         1,

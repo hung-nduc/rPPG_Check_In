@@ -384,6 +384,8 @@ const PHONE_HEALTH: &[&str] = &[
     "locked",
     "phone_hr",
     "current_ua",
+    "device",
+    "soc",
 ];
 const PHONE_HR: &[&str] = &[
     "t_ms", "bpm", "quality", "snr_db", "algo", "cpu_ms", "means_ms", "raw",
@@ -602,6 +604,9 @@ mod tests {
         s.handle(StoreMsg::PhoneHr(json!({"t": 4100, "bpm": 71.9, "quality": "fair",
             "snr_db": 1.5, "algo": "pos", "cpu_ms": 12.5, "means_ms": 2.1})))
             .unwrap();
+        s.handle(StoreMsg::PhoneHealth(json!({"t": 4200, "fps": 30, "current_ua": -500000,
+            "device": "SM-S911U", "soc": "SM8550", "android": 34})))
+            .unwrap();
         s.handle(StoreMsg::Stop { t_ms: 5000 }).unwrap();
         // After the stop nothing is written.
         s.handle(StoreMsg::PhoneHr(json!({"t": 6000, "bpm": 60.0}))).unwrap();
@@ -649,6 +654,12 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0], "t_ms,bpm,quality,snr_db,algo,cpu_ms,means_ms,raw");
         assert!(rows[1].starts_with("4100,71.9,fair,1.5,pos,12.5,2.1,\"{"));
+
+        let health = fs::read_to_string(dir.join("phone_health.csv")).unwrap();
+        let hl: Vec<&str> = health.lines().collect();
+        assert!(hl[0].ends_with(",current_ua,device,soc"));
+        assert!(hl[1].starts_with("4200,,,,30,"));
+        assert!(hl[1].ends_with(",-500000,SM-S911U,SM8550"));
 
         let (frames, stopped): (i64, i64) =
             s.db.query_row(

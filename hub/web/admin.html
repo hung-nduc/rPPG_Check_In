@@ -347,6 +347,16 @@
         $("p_temp").textContent =
           `${fmt(v.temp_c)} °C, ${v.battery_pct} %${v.charging ? " charging" : ""}`;
         $("p_level").textContent = `L${v.level}, ${v.locked ? "locked" : "NOT locked"}`;
+        const dev = devices.phone?.querySelector("span:last-child");
+        if (dev && v.device) {
+          let tag = dev.querySelector(".model");
+          if (!tag) {
+            tag = document.createElement("span");
+            tag.className = "muted model";
+            dev.append(" ", tag);
+          }
+          tag.textContent = `${v.device} · ${v.soc ?? ""}`;
+        }
       });
       mqtt.subscribe(
         "rppg/ctrl/config",
