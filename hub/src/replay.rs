@@ -303,13 +303,19 @@ pub fn replay(
     });
     let mut written = Vec::new();
     for o in outcomes {
-        let dir = out.join(&o.setting.name);
-        fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("{name}.csv"));
-        fs::write(&path, estimates_csv(&o.estimates))?;
+        let path = write_outcome(&o, &name, out)?;
         written.push((o, path));
     }
     Ok(written)
+}
+
+/// Writes one setting's estimates to `<out>/<setting>/<session>.csv` and returns the path.
+pub fn write_outcome(o: &Outcome, session_name: &str, out: &Path) -> Result<PathBuf> {
+    let dir = out.join(&o.setting.name);
+    fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{session_name}.csv"));
+    fs::write(&path, estimates_csv(&o.estimates))?;
+    Ok(path)
 }
 
 #[cfg(test)]

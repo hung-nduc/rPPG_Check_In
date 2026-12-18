@@ -20,6 +20,10 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 zune-core = "0.5.5"
 zune-jpeg = "0.5.17"
 
+# Local time for the buzzer's quiet hours, and the size of the input_event timeval.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 rumqttd = "0.20.0"
 tokio-tungstenite = "0.30.0"

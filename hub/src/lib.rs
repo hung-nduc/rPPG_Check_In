@@ -1,6 +1,8 @@
 //! rppg-hub: receives frames from the phone, turns them into heart rate, stores and publishes.
 //! The contract with every other part is docs/PROTOCOL.md.
 
+pub mod buzzer;
+pub mod hubcmd;
 pub mod ingest;
 pub mod live;
 pub mod mqtt;
@@ -11,10 +13,11 @@ pub mod replay;
 pub mod shown;
 pub mod signal;
 pub mod store;
+pub mod study;
 pub mod sysload;
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,6 +25,8 @@ use axum::Router;
 use axum::routing::get;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, mpsc, watch};
+
+type Rx = Mutex<Option<mpsc::UnboundedReceiver<serde_json::Value>>>;
 
 /// Nanoseconds since 1970 on the hub clock.
 pub fn now_ns() -> i64 {
@@ -76,6 +81,28 @@ pub struct App {
     pub config_at_ms: AtomicI64,
     /// The newest `rppg/phone/hr` and when the hub received it.
     pub phone_hr: Mutex<Option<shown::PhoneReading>>,
+    /// The session the store has open (set by the store thread after every message).
+    pub session: Mutex<Option<String>>,
+    /// The newest `rppg/ref/hr`: bpm and the hub time (ms) it arrived.
+    pub ref_hr: Mutex<Option<(f64, i64)>>,
+    /// `rppg/ctrl/study` and `rppg/ctrl/hub` commands, for the study and hub command tasks.
+    pub study_cmd: mpsc::UnboundedSender<serde_json::Value>,
+    study_cmd_rx: Rx,
+    pub hub_cmd: mpsc::UnboundedSender<serde_json::Value>,
+    hub_cmd_rx: Rx,
+    /// `rppg/hub/study` payloads (published retained) and the last one, for (re)connects.
+    pub study_state: broadcast::Sender<serde_json::Value>,
+    pub study_last: Mutex<serde_json::Value>,
+    /// `rppg/hub/replay` progress payloads.
+    pub replay_state: broadcast::Sender<serde_json::Value>,
+    /// `rppg/hub/ack` payloads.
+    pub acks: broadcast::Sender<serde_json::Value>,
+    /// Sounds requested by the study runner and the `beep` command.
+    pub buzz: mpsc::UnboundedSender<buzzer::Event>,
+    buzz_rx: Mutex<Option<mpsc::UnboundedReceiver<buzzer::Event>>>,
+    /// `"ok"`, `"none"` or `"denied"` (see buzzer), and whether the SOS alarm is active.
+    pub buzzer_status: Mutex<&'static str>,
+    pub sos: AtomicBool,
     log_tx: mpsc::Sender<LogLine>,
     log_rx: Mutex<Option<mpsc::Receiver<LogLine>>>,
 }
@@ -86,6 +113,12 @@ impl App {
         let (log_tx, log_rx) = mpsc::channel(256);
         let (stats, _) = broadcast::channel(16);
         let (hr, _) = broadcast::channel(16);
+        let (study_cmd, study_cmd_rx) = mpsc::unbounded_channel();
+        let (hub_cmd, hub_cmd_rx) = mpsc::unbounded_channel();
+        let (buzz, buzz_rx) = mpsc::unbounded_channel();
+        let (study_state, _) = broadcast::channel(16);
+        let (replay_state, _) = broadcast::channel(64);
+        let (acks, _) = broadcast::channel(64);
         Arc::new(Self {
             link: Mutex::new(ingest::Link::default()),
             frames,
@@ -96,6 +129,20 @@ impl App {
             config: Mutex::new(serde_json::json!({})),
             config_at_ms: AtomicI64::new(0),
             phone_hr: Mutex::new(None),
+            session: Mutex::new(None),
+            ref_hr: Mutex::new(None),
+            study_cmd,
+            study_cmd_rx: Mutex::new(Some(study_cmd_rx)),
+            hub_cmd,
+            hub_cmd_rx: Mutex::new(Some(hub_cmd_rx)),
+            study_state,
+            study_last: Mutex::new(serde_json::json!({"state": "idle"})),
+            replay_state,
+            acks,
+            buzz,
+            buzz_rx: Mutex::new(Some(buzz_rx)),
+            buzzer_status: Mutex::new("none"),
+            sos: AtomicBool::new(false),
             log_tx,
             log_rx: Mutex::new(Some(log_rx)),
         })
@@ -138,6 +185,26 @@ impl App {
         });
     }
 
+    /// Publishes one answer on `rppg/hub/ack`: `{"t","cmd","ok","msg"}`.
+    pub fn ack(&self, cmd: &str, ok: bool, msg: impl Into<String>) {
+        let _ = self.acks.send(serde_json::json!({
+            "t": now_ns() / 1_000_000, "cmd": cmd, "ok": ok, "msg": msg.into()
+        }));
+    }
+
+    /// The receiving ends below are taken once by the task that owns them.
+    pub fn take_study_cmd(&self) -> Option<mpsc::UnboundedReceiver<serde_json::Value>> {
+        self.study_cmd_rx.lock().unwrap().take()
+    }
+
+    pub fn take_hub_cmd(&self) -> Option<mpsc::UnboundedReceiver<serde_json::Value>> {
+        self.hub_cmd_rx.lock().unwrap().take()
+    }
+
+    pub fn take_buzz(&self) -> Option<mpsc::UnboundedReceiver<buzzer::Event>> {
+        self.buzz_rx.lock().unwrap().take()
+    }
+
     /// The receiving end of the log queue; the MQTT task takes it once.
     pub fn take_log(&self) -> Option<mpsc::Receiver<LogLine>> {
         self.log_rx.lock().unwrap().take()
@@ -177,6 +244,8 @@ pub fn spawn_stats(app: Arc<App>) {
             let now_ms = now_ns() / 1_000_000;
             let mut payload = mqtt::stats_payload(&second, now_ms, cpu, rss);
             payload["preview"] = serde_json::json!(app.preview_active(now_ms));
+            payload["buzzer"] = serde_json::json!(*app.buzzer_status.lock().unwrap());
+            payload["sos"] = serde_json::json!(app.sos.load(Ordering::SeqCst));
             let _ = app.stats.send(payload);
         }
     });

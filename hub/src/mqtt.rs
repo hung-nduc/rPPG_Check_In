@@ -1,4 +1,5 @@
-//! MQTT: online status with an "offline" last will, `rppg/hub/stats` every second, `rppg/log`.
+//! MQTT: online status with an "offline" last will, `rppg/hub/stats` every second, `rppg/log`,
+//! the study, replay and ack topics, and the incoming `rppg/ctrl/*` commands.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,10 +14,15 @@ pub const STATUS_TOPIC: &str = "rppg/hub/status";
 pub const STATS_TOPIC: &str = "rppg/hub/stats";
 pub const LOG_TOPIC: &str = "rppg/log";
 pub const HR_TOPIC: &str = "rppg/hub/hr";
+pub const STUDY_TOPIC: &str = "rppg/hub/study";
+pub const REPLAY_TOPIC: &str = "rppg/hub/replay";
+pub const ACK_TOPIC: &str = "rppg/hub/ack";
 /// Topics the hub listens to.
 pub const SUBSCRIPTIONS: &[(&str, QoS)] = &[
     ("rppg/ctrl/config", QoS::AtLeastOnce),
     ("rppg/ctrl/session", QoS::AtLeastOnce),
+    ("rppg/ctrl/study", QoS::AtLeastOnce),
+    ("rppg/ctrl/hub", QoS::AtLeastOnce),
     ("rppg/ref/ppg", QoS::AtLeastOnce),
     ("rppg/ref/hr", QoS::AtMostOnce),
     ("rppg/phone/health", QoS::AtMostOnce),
@@ -67,6 +73,10 @@ pub fn spawn(
                     for (topic, qos) in SUBSCRIPTIONS {
                         let _ = status.try_subscribe(*topic, *qos);
                     }
+                    // The retained study state follows the hub: a restart clears a stale one.
+                    let last = in_app.study_last.lock().unwrap().clone();
+                    let _ =
+                        status.try_publish(STUDY_TOPIC, QoS::AtLeastOnce, true, last.to_string());
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     on_message(&in_app, store.as_ref(), &p.topic, &p.payload);
@@ -111,6 +121,36 @@ pub fn spawn(
             }
         }
     });
+
+    for (topic, qos, retain, rx) in [
+        (
+            STUDY_TOPIC,
+            QoS::AtLeastOnce,
+            true,
+            app.study_state.subscribe(),
+        ),
+        (
+            REPLAY_TOPIC,
+            QoS::AtMostOnce,
+            false,
+            app.replay_state.subscribe(),
+        ),
+        (ACK_TOPIC, QoS::AtLeastOnce, false, app.acks.subscribe()),
+    ] {
+        let out = client.clone();
+        let mut rx = rx;
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(payload) => {
+                        let _ = out.try_publish(topic, qos, retain, payload.to_string());
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return,
+                }
+            }
+        });
+    }
 
     if let Some(mut logs) = app.take_log() {
         let log = client.clone();
@@ -177,7 +217,18 @@ pub fn on_message(
             other => app.log(Level::Warn, format!("unknown session command {other:?}")),
         },
         "rppg/ref/ppg" => send(StoreMsg::RefPpg(v)),
-        "rppg/ref/hr" => send(StoreMsg::RefHr(v)),
+        "rppg/ctrl/study" => {
+            let _ = app.study_cmd.send(v);
+        }
+        "rppg/ctrl/hub" => {
+            let _ = app.hub_cmd.send(v);
+        }
+        "rppg/ref/hr" => {
+            if let Some(bpm) = v["bpm"].as_f64() {
+                *app.ref_hr.lock().unwrap() = Some((bpm, t_ms));
+            }
+            send(StoreMsg::RefHr(v));
+        }
         "rppg/phone/health" => send(StoreMsg::PhoneHealth(v)),
         "rppg/phone/hr" => {
             *app.phone_hr.lock().unwrap() = Some(crate::shown::PhoneReading::from_json(&v, t_ms));
