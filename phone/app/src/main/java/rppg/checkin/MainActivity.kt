@@ -28,7 +28,6 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -174,7 +173,7 @@ class MainActivity : ComponentActivity() {
         }
         bigBpm = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 96f
+            textSize = 72f
             gravity = Gravity.CENTER
         }
         bigQuality = TextView(this).apply {
@@ -203,30 +202,37 @@ class MainActivity : ComponentActivity() {
             addView(bigMode, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(disclaimer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        val bar = LinearLayout(this).apply {
+        // Two rows so every button stays on screen in portrait and landscape: the connection
+        // first, then the buttons sharing the width equally.
+        val dp = resources.displayMetrics.density
+        val connRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0x88000000.toInt())
-            val dp = resources.displayMetrics.density
-            addView(hostField, LinearLayout.LayoutParams((170 * dp).toInt(), WRAP_CONTENT))
-            addView(passwordField, LinearLayout.LayoutParams((130 * dp).toInt(), WRAP_CONTENT))
-            addView(connect)
-            addView(lockButton)
-            addView(detectorButton)
-            addView(flip)
-            addView(rotationButton)
-            addView(standaloneButton)
+            addView(hostField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
+            addView(passwordField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f))
+            addView(connect, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
-        // The bar is wider than a portrait screen, so it scrolls sideways there.
-        val barScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(bar, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        val buttonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            for (b in listOf(lockButton, detectorButton, flip, rotationButton, standaloneButton)) {
+                b.isAllCaps = false
+                b.setTextColor(Color.WHITE)
+                b.minWidth = 0
+                b.minimumWidth = 0
+                b.setPadding((4 * dp).toInt(), b.paddingTop, (4 * dp).toInt(), b.paddingBottom)
+                addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+        }
+        val barScroll = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0x88000000.toInt())
+            addView(connRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(buttonRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(
             FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
                 addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 addView(regionOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(barScroll, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
                 addView(
                     standalonePanel,
                     FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
@@ -234,6 +240,8 @@ class MainActivity : ComponentActivity() {
                     },
                 )
                 addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+                // Last, so the buttons are drawn above the standalone panel when space is short.
+                addView(barScroll, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
             },
         )
 

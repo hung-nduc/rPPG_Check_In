@@ -16,6 +16,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:launchMode="singleTop"
             android:screenOrientation="landscape">
             <!-- landscape is only the start-up default; MainActivity applies the saved choice with requestedOrientation. -->
             <intent-filter>
