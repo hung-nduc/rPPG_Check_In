@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rPPG admin</title>
+    <style>
+      :root {
+        --page: #0b0b0b;
+        --surface: #191919;
+        --ink: #efefef;
+        --ink-2: #9c9c9c;
+        --grid: #303030;
+        --axis: #474747;
+        --s1: #338ced;
+        --s2: #e76624;
+        --good: #0aac23;
+        --fair: #fbb315;
+        --weak: #dc3c3d;
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font:
+          14px/1.4 system-ui,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+      }
+      main {
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 16px;
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(12, 1fr);
+      }
+      section {
+        background: var(--surface);
+        border-radius: 10px;
+        padding: 12px 14px;
+        min-width: 0;
+      }
+      h1 {
+        grid-column: 1 / -1;
+        margin: 4px 0;
+        font-size: 18px;
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+      }
+      h1 small {
+        color: var(--ink-2);
+        font-weight: 400;
+        font-size: 13px;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ink-2);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .w3 {
+        grid-column: span 3;
+      }
+      .w4 {
+        grid-column: span 4;
+      }
+      .w5 {
+        grid-column: span 5;
+      }
+      .w6 {
+        grid-column: span 6;
+      }
+      .w7 {
+        grid-column: span 7;
+      }
+      .w8 {
+        grid-column: span 8;
+      }
+      .w12 {
+        grid-column: 1 / -1;
+      }
+      @media (max-width: 900px) {
+        main > section {
+          grid-column: 1 / -1;
+        }
+      }
+      .devices {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+      }
+      .dev {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--ink-2);
+        flex: none;
+      }
+      .dot.on {
+        background: var(--good);
+      }
+      .dot.off {
+        background: var(--weak);
+      }
+      label {
+        display: grid;
+        gap: 3px;
+        color: var(--ink-2);
+        font-size: 12px;
+      }
+      input,
+      select,
+      button {
+        font: inherit;
+        color: var(--ink);
+        background: #232323;
+        border: 1px solid var(--axis);
+        border-radius: 6px;
+        padding: 5px 8px;
+      }
+      button {
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--s1);
+        border-color: var(--s1);
+        color: #fff;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: end;
+      }
+      .big {
+        font-size: 40px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.1;
+      }
+      .muted {
+        color: var(--ink-2);
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+      td,
+      th {
+        text-align: left;
+        padding: 2px 6px 2px 0;
+        vertical-align: top;
+      }
+      th {
+        white-space: nowrap;
+      }
+      th {
+        color: var(--ink-2);
+        font-weight: 400;
+      }
+      td.n {
+        text-align: right;
+      }
+      .chart {
+        position: relative;
+        height: 220px;
+      }
+      .chart canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .legend {
+        display: flex;
+        gap: 14px;
+        color: var(--ink-2);
+        font-size: 12px;
+        margin-bottom: 4px;
+      }
+      .legend i {
+        display: inline-block;
+        width: 14px;
+        height: 2px;
+        vertical-align: middle;
+        margin-right: 5px;
+      }
+      .tip {
+        position: absolute;
+        pointer-events: none;
+        background: #262626;
+        border: 1px solid var(--axis);
+        border-radius: 6px;
+        padding: 4px 8px;
+        font-size: 12px;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      #log {
+        height: 180px;
+        overflow: auto;
+        font:
+          12px/1.45 ui-monospace,
+          Consolas,
+          monospace;
+      }
+      #log .warn {
+        color: var(--fair);
+      }
+      #log .error {
+        color: var(--weak);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>rPPG admin <small id="broker"></small></h1>
+
+      <section class="w12">
+        <h2>Devices</h2>
+        <div class="devices" id="devices"></div>
+      </section>
+
+      <section class="w4">
+        <h2>Heart rate</h2>
+        <div class="big" id="bpm">--</div>
+        <div class="chip">
+          <span class="dot" id="qdot"></span><span id="qtext">no reading</span>
+        </div>
+        <table style="margin-top: 8px">
+          <tr>
+            <th>Finger sensor</th>
+            <td class="n" id="ref">--</td>
+          </tr>
+          <tr>
+            <th>SNR</th>
+            <td class="n" id="snr">--</td>
+          </tr>
+          <tr>
+            <th>Regions</th>
+            <td class="n" id="regions">--</td>
+          </tr>
+          <tr>
+            <th>Decode per frame</th>
+            <td class="n" id="proc">--</td>
+          </tr>
+        </table>
+      </section>
+
+      <section class="w8">
+        <h2>Heart rate, last 5 minutes</h2>
+        <div class="legend">
+          <span><i style="background: var(--s1)"></i>Camera (good or fair)</span>
+          <span><i style="background: var(--s2)"></i>Finger sensor</span>
+        </div>
+        <div class="chart" id="hrChart"></div>
+      </section>
+
+      <section class="w6">
+        <h2>Session</h2>
+        <div class="row">
+          <label>Session <input id="session" placeholder="20261230_V03" size="14" /></label>
+          <label
+            >Condition
+            <select id="condition">
+              <option>still_lit</option>
+              <option>still_dim</option>
+              <option>after_exercise</option>
+              <option>movement_check</option>
+              <option>test</option>
+            </select>
+          </label>
+          <button class="primary" id="start">Start</button>
+          <button id="setCondition">Change condition</button>
+          <button id="stop">Stop</button>
+        </div>
+        <div class="row" style="margin-top: 8px">
+          <label style="flex: 1">Mark <input id="markText" placeholder="tap, note…" /></label>
+          <button id="mark">Add mark</button>
+        </div>
+        <p class="muted" id="sessionState" style="margin: 8px 0 0"></p>
+      </section>
+
+      <section class="w6">
+        <h2>
+          Settings
+          <span class="muted" style="text-transform: none">(rppg/ctrl/config, retained)</span>
+        </h2>
+        <div class="row">
+          <label
+            >Level
+            <select id="level">
+              <option value="1">L1 full</option>
+              <option value="2">L2 crop</option>
+              <option value="3">L3 means</option>
+            </select>
+          </label>
+          <label
+            >JPEG q
+            <input id="jpeg_q" type="number" min="1" max="100" value="95" style="width: 5em"
+          /></label>
+          <label
+            >Resolution
+            <select id="res">
+              <option>640x480</option>
+              <option>1280x720</option>
+              <option>320x240</option>
+            </select>
+          </label>
+          <label
+            >fps
+            <select id="fps">
+              <option>30</option>
+              <option>15</option>
+              <option>10</option>
+            </select>
+          </label>
+          <label
+            >Detector
+            <select id="detector">
+              <option>gpu</option>
+              <option>cpu</option>
+            </select>
+          </label>
+          <label
+            >Method
+            <select id="algo">
+              <option>pos</option>
+              <option>chrom</option>
+            </select>
+          </label>
+          <label
+            >Master
+            <select id="master">
+              <option value="true">yes</option>
+              <option value="false">no</option>
+            </select>
+          </label>
+          <button class="primary" id="apply">Apply</button>
+        </div>
+        <p class="muted" id="configState" style="margin: 8px 0 0"></p>
+      </section>
+
+      <section class="w7">
+        <h2>Link</h2>
+        <div class="legend">
+          <span><i style="background: var(--s1)"></i>Delay p50, ms</span>
+          <span><i style="background: var(--s2)"></i>Delay p95, ms</span>
+        </div>
+        <div class="chart" id="linkChart" style="height: 160px"></div>
+      </section>
+
+      <section class="w5">
+        <h2>Now</h2>
+        <table>
+          <tr>
+            <th></th>
+            <th>Hub</th>
+            <th>Phone</th>
+          </tr>
+          <tr>
+            <th>fps</th>
+            <td id="h_fps"></td>
+            <td id="p_fps"></td>
+          </tr>
+          <tr>
+            <th>Mbit/s</th>
+            <td id="h_mbit"></td>
+            <td></td>
+          </tr>
+          <tr>
+            <th>Frames, gaps, late</th>
+            <td id="h_frames"></td>
+            <td id="p_dropped"></td>
+          </tr>
+          <tr>
+            <th>Parse errors</th>
+            <td id="h_parse"></td>
+            <td></td>
+          </tr>
+          <tr>
+            <th>Clock offset, RTT</th>
+            <td id="h_clock"></td>
+            <td id="p_clock"></td>
+          </tr>
+          <tr>
+            <th>CPU, memory</th>
+            <td id="h_cpu"></td>
+            <td></td>
+          </tr>
+          <tr>
+            <th>Detect, encode</th>
+            <td></td>
+            <td id="p_ms"></td>
+          </tr>
+          <tr>
+            <th>Temp, battery</th>
+            <td></td>
+            <td id="p_temp"></td>
+          </tr>
+          <tr>
+            <th>Level, locked</th>
+            <td></td>
+            <td id="p_level"></td>
+          </tr>
+        </table>
+      </section>
+
+      <section class="w12">
+        <h2>Log</h2>
+        <div id="log"></div>
+      </section>
+
+      <section class="w12">
+        <h2>Broker</h2>
+        <div class="row">
+          <label>WebSocket URL <input id="url" size="28" /></label>
+          <label>User <input id="user" size="10" /></label>
+          <label>Password <input id="password" type="password" size="12" /></label>
+          <button id="saveBroker">Save and reload</button>
+        </div>
+      </section>
+    </main>
+
+    <script type="module">
+      import { Mqtt, brokerSettings, saveBrokerSettings } from "./mqtt-lite.js";
+
+      const $ = (id) => document.getElementById(id);
+      const css = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
+      const fmt = (v, d = 1) => (v == null || Number.isNaN(v) ? "–" : Number(v).toFixed(d));
+      const time = (ms) => new Date(ms).toLocaleTimeString();
+
+      // ------------------------------------------------------------ line chart with hover
+      class LineChart {
+        constructor(el, series, { spanMs, yMin, yMax, unit }) {
+          Object.assign(this, { el, series, spanMs, yMin, yMax, unit });
+          this.cv = document.createElement("canvas");
+          this.tip = document.createElement("div");
+          this.tip.className = "tip";
+          this.tip.hidden = true;
+          el.append(this.cv, this.tip);
+          this.data = series.map(() => []);
+          this.hover = null;
+          this.cv.addEventListener("mousemove", (e) => {
+            const r = this.cv.getBoundingClientRect();
+            this.hover = e.clientX - r.left;
+            this.draw();
+          });
+          this.cv.addEventListener("mouseleave", () => {
+            this.hover = null;
+            this.draw();
+          });
+          new ResizeObserver(() => this.draw()).observe(el);
+        }
+        add(i, t, v) {
+          const d = this.data[i];
+          d.push([t, v]);
+          while (d.length && d[0][0] < t - this.spanMs * 1.2) d.shift();
+        }
+        draw() {
+          const { cv } = this;
+          const dpr = devicePixelRatio || 1;
+          const w = this.el.clientWidth;
+          const h = this.el.clientHeight;
+          cv.width = w * dpr;
+          cv.height = h * dpr;
+          const g = cv.getContext("2d");
+          g.scale(dpr, dpr);
+          const L = 40,
+            Rr = 8,
+            T = 6,
+            B = 20;
+          const now = Date.now();
+          const t0 = now - this.spanMs;
+          const vals = this.data
+            .flat()
+            .filter(([t, v]) => t >= t0 && v != null)
+            .map(([, v]) => v);
+          let lo = this.yMin ?? Math.min(...vals);
+          let hi = this.yMax ?? Math.max(...vals);
+          if (vals.length) {
+            lo = Math.min(lo, ...vals);
+            hi = Math.max(hi, ...vals);
+          }
+          if (!Number.isFinite(lo) || !Number.isFinite(hi)) [lo, hi] = [0, 1];
+          if (hi - lo < 1e-9) hi = lo + 1;
+          const step = niceStep((hi - lo) / 4);
+          lo = Math.floor(lo / step) * step;
+          hi = Math.ceil(hi / step) * step;
+          const X = (t) => L + ((t - t0) / this.spanMs) * (w - L - Rr);
+          const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (h - T - B);
+          g.font = "11px system-ui, sans-serif";
+          g.fillStyle = css("--ink-2");
+          g.textAlign = "right";
+          g.textBaseline = "middle";
+          for (let v = lo; v <= hi + step / 2; v += step) {
+            g.strokeStyle = css("--grid");
+            g.lineWidth = 1;
+            g.beginPath();
+            g.moveTo(L, Y(v));
+            g.lineTo(w - Rr, Y(v));
+            g.stroke();
+            g.fillText(fmtTick(v, step), L - 6, Y(v));
+          }
+          g.textAlign = "center";
+          g.textBaseline = "top";
+          for (let k = 0; k <= 4; k++) {
+            const t = t0 + (k * this.spanMs) / 4;
+            g.fillText(k === 4 ? "now" : `-${Math.round((now - t) / 1000)} s`, X(t), h - B + 5);
+          }
+          this.series.forEach((s, i) => {
+            g.strokeStyle = css(s.color);
+            g.lineWidth = 2;
+            g.lineJoin = "round";
+            g.beginPath();
+            let pen = false;
+            let prevT = null;
+            for (const [t, v] of this.data[i]) {
+              if (t < t0) continue;
+              if (v == null || (prevT != null && t - prevT > (s.gapMs ?? 3000))) pen = false;
+              if (v != null) {
+                pen ? g.lineTo(X(t), Y(v)) : g.moveTo(X(t), Y(v));
+                pen = true;
+              }
+              prevT = t;
+            }
+            g.stroke();
+          });
+          // hover: crosshair and the nearest value of each series
+          if (this.hover == null || this.hover < L) {
+            this.tip.hidden = true;
+            return;
+          }
+          const tH = t0 + ((this.hover - L) / (w - L - Rr)) * this.spanMs;
+          g.strokeStyle = css("--axis");
+          g.lineWidth = 1;
+          g.beginPath();
+          g.moveTo(this.hover, T);
+          g.lineTo(this.hover, h - B);
+          g.stroke();
+          const lines = [time(tH)];
+          this.series.forEach((s, i) => {
+            let best = null;
+            for (const p of this.data[i])
+              if (!best || Math.abs(p[0] - tH) < Math.abs(best[0] - tH)) best = p;
+            if (best && Math.abs(best[0] - tH) < 3000 && best[1] != null) {
+              lines.push(`${s.name}: ${fmt(best[1], s.digits ?? 1)} ${this.unit}`);
+              g.fillStyle = css(s.color);
+              g.strokeStyle = css("--surface");
+              g.lineWidth = 2;
+              g.beginPath();
+              g.arc(X(best[0]), Y(best[1]), 4, 0, 2 * Math.PI);
+              g.fill();
+              g.stroke();
+            }
+          });
+          this.tip.textContent = "";
+          lines.forEach((l, k) => {
+            const d = document.createElement("div");
+            d.textContent = l;
+            if (k === 0) d.className = "muted";
+            this.tip.append(d);
+          });
+          this.tip.hidden = false;
+          const left = this.hover + 12 + 160 > w ? this.hover - 172 : this.hover + 12;
+          this.tip.style.left = `${left}px`;
+          this.tip.style.top = "8px";
+        }
+      }
+      function niceStep(x) {
+        const p = 10 ** Math.floor(Math.log10(x));
+        const m = x / p;
+        return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+      }
+      function fmtTick(v, step) {
+        return step >= 1 ? Math.round(v).toString() : v.toFixed(1);
+      }
+
+      const hrChart = new LineChart(
+        $("hrChart"),
+        [
+          { name: "Camera", color: "--s1" },
+          { name: "Finger", color: "--s2", digits: 0 },
+        ],
+        { spanMs: 300000, yMin: 50, yMax: 110, unit: "bpm" },
+      );
+      const linkChart = new LineChart(
+        $("linkChart"),
+        [
+          { name: "p50", color: "--s1", digits: 0 },
+          { name: "p95", color: "--s2", digits: 0 },
+        ],
+        { spanMs: 120000, yMin: 0, yMax: 100, unit: "ms" },
+      );
+      setInterval(() => {
+        hrChart.draw();
+        linkChart.draw();
+      }, 1000);
+
+      // ------------------------------------------------------------ MQTT
+      const s = brokerSettings();
+      $("url").value = s.url;
+      $("user").value = s.user;
+      $("password").value = s.password;
+      $("saveBroker").onclick = () => {
+        saveBrokerSettings({
+          url: $("url").value,
+          user: $("user").value,
+          password: $("password").value,
+        });
+        location.reload();
+      };
+      const mqtt = new Mqtt(s.url, {
+        user: s.user,
+        password: s.password,
+        onStatus: (text, up) => {
+          $("broker").textContent = text;
+          if (!up) addLog({ t: Date.now(), src: "page", level: "warn", msg: text });
+        },
+      });
+
+      const devices = {};
+      for (const d of ["hub", "phone", "esp32", "laptop"]) {
+        const el = document.createElement("div");
+        el.className = "dev";
+        el.innerHTML = `<span class="dot"></span><span><b>${d}</b> <span class="muted">unknown</span></span>`;
+        $("devices").append(el);
+        devices[d] = el;
+      }
+      mqtt.subscribe(
+        "rppg/+/status",
+        (topic, text) => {
+          const el = devices[topic.split("/")[1]];
+          if (!el) return;
+          el.querySelector(".dot").className = `dot ${text === "online" ? "on" : "off"}`;
+          el.querySelector(".muted").textContent = text;
+        },
+        1,
+      );
+
+      const Q = { good: ["--good", "good"], fair: ["--fair", "fair"], weak: ["--weak", "weak"] };
+      mqtt.subscribe("rppg/hub/hr", (_, text) => {
+        const hr = JSON.parse(text);
+        const shown = hr.bpm != null && hr.quality !== "weak";
+        $("bpm").textContent = shown ? fmt(hr.bpm) : "--";
+        const [c, label] = Q[hr.quality] || Q.weak;
+        $("qdot").style.background = css(c);
+        $("qtext").textContent =
+          hr.bpm == null && hr.progress != null && hr.progress < 1
+            ? `measuring, ${Math.round(hr.progress * 100)} %`
+            : `${label}${hr.bpm != null && !shown ? ` (${fmt(hr.bpm)} hidden)` : ""}`;
+        $("snr").textContent = hr.snr_db == null ? "--" : `${fmt(hr.snr_db)} dB`;
+        $("regions").textContent = hr.regions
+          ? Object.entries(hr.regions)
+              .map(([k, w]) => `${k.replace("cheek_", "")} ${Math.round(w * 100)} %`)
+              .join(", ")
+          : "--";
+        if (hr.proc_ms != null) $("proc").textContent = `${fmt(hr.proc_ms)} ms`;
+        if (hr.regions) hrChart.add(0, hr.t, shown ? hr.bpm : null);
+      });
+      mqtt.subscribe("rppg/ref/hr", (_, text) => {
+        const r = JSON.parse(text);
+        $("ref").textContent = `${fmt(r.bpm, 0)} bpm`;
+        hrChart.add(1, r.t, r.bpm);
+      });
+      mqtt.subscribe("rppg/hub/stats", (_, text) => {
+        const v = JSON.parse(text);
+        $("h_fps").textContent = fmt(v.fps_in);
+        $("h_mbit").textContent = fmt((v.bytes_per_s * 8) / 1e6, 2);
+        $("h_frames").textContent = `${v.frames}, ${v.gaps}, ${v.late}`;
+        $("h_parse").textContent = v.parse_errors;
+        $("h_clock").textContent = `${fmt(v.clock_offset_ms)} ms, ${fmt(v.rtt_ms)} ms`;
+        $("h_cpu").textContent = `${fmt(v.cpu_pct)} %, ${fmt(v.rss_mb, 0)} MB`;
+        linkChart.add(0, v.t, v.delay_ms_p50);
+        linkChart.add(1, v.t, v.delay_ms_p95);
+      });
+      mqtt.subscribe("rppg/phone/health", (_, text) => {
+        const v = JSON.parse(text);
+        $("p_fps").textContent = fmt(v.fps);
+        $("p_dropped").textContent = `dropped ${v.dropped}`;
+        $("p_clock").textContent = `${fmt(v.clock_offset_ms)} ms, ${fmt(v.rtt_ms)} ms`;
+        $("p_ms").textContent = `${fmt(v.detect_ms)} ms, ${fmt(v.encode_ms)} ms`;
+        $("p_temp").textContent =
+          `${fmt(v.temp_c)} °C, ${v.battery_pct} %${v.charging ? " charging" : ""}`;
+        $("p_level").textContent = `L${v.level}, ${v.locked ? "locked" : "NOT locked"}`;
+      });
+      mqtt.subscribe(
+        "rppg/ctrl/config",
+        (_, text) => {
+          const c = JSON.parse(text);
+          for (const k of ["level", "jpeg_q", "res", "fps", "detector", "algo", "master"]) {
+            if (c[k] != null) $(k).value = String(c[k]);
+          }
+          $("configState").textContent = `current: ${text}`;
+        },
+        1,
+      );
+
+      function addLog(v) {
+        const d = document.createElement("div");
+        d.className = v.level;
+        d.textContent = `${time(v.t)}  ${v.src ?? ""}  ${v.level}  ${v.msg}`;
+        const log = $("log");
+        const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+        log.append(d);
+        while (log.childElementCount > 500) log.firstChild.remove();
+        if (atEnd) log.scrollTop = log.scrollHeight;
+      }
+      mqtt.subscribe("rppg/log", (_, text) => addLog(JSON.parse(text)));
+
+      // ------------------------------------------------------------ controls
+      const send = (topic, msg, opts) => {
+        if (!mqtt.publish(topic, msg, opts)) alert("Not connected to the broker.");
+      };
+      $("start").onclick = () => {
+        const name = $("session").value.trim();
+        if (!/^[A-Za-z0-9_-]+$/.test(name))
+          return alert("Session name: letters, digits, _ and - only.");
+        send(
+          "rppg/ctrl/session",
+          { cmd: "start", session: name, condition: $("condition").value },
+          { qos: 1 },
+        );
+        $("sessionState").textContent =
+          `started ${name} (${$("condition").value}) at ${time(Date.now())}`;
+      };
+      $("setCondition").onclick = () => {
+        send(
+          "rppg/ctrl/session",
+          { cmd: "condition", condition: $("condition").value },
+          { qos: 1 },
+        );
+        $("sessionState").textContent = `condition ${$("condition").value} at ${time(Date.now())}`;
+      };
+      $("stop").onclick = () => {
+        if (!confirm("Stop the session?")) return;
+        send("rppg/ctrl/session", { cmd: "stop" }, { qos: 1 });
+        $("sessionState").textContent = `stopped at ${time(Date.now())}`;
+      };
+      $("mark").onclick = () => {
+        const text = $("markText").value.trim() || "mark";
+        send("rppg/ctrl/session", { cmd: "mark", text }, { qos: 1 });
+        $("markText").value = "";
+      };
+      $("apply").onclick = () => {
+        const c = {
+          level: Number($("level").value),
+          jpeg_q: Number($("jpeg_q").value),
+          res: $("res").value,
+          fps: Number($("fps").value),
+          detector: $("detector").value,
+          algo: $("algo").value,
+          win_s: 15,
+          master: $("master").value === "true",
+        };
+        send("rppg/ctrl/config", c, { qos: 1, retain: true });
+      };
+    </script>
+  </body>
+</html>

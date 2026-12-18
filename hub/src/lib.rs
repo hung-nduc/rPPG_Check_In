@@ -150,10 +150,39 @@ pub fn spawn_stats(app: Arc<App>) {
     });
 }
 
+/// The kiosk and admin pages are compiled into the binary, so a deploy is one file.
+fn page(html: &'static str) -> axum::response::Html<&'static str> {
+    axum::response::Html(html)
+}
+
 pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/ingest", get(ingest::route))
         .route("/health", get(|| async { "ok" }))
+        .route(
+            "/",
+            get(|| async { axum::response::Redirect::temporary("/kiosk") }),
+        )
+        .route(
+            "/kiosk",
+            get(|| async { page(include_str!("../web/kiosk.html")) }),
+        )
+        .route(
+            "/admin",
+            get(|| async { page(include_str!("../web/admin.html")) }),
+        )
+        .route(
+            "/mqtt-lite.js",
+            get(|| async {
+                (
+                    [(
+                        axum::http::header::CONTENT_TYPE,
+                        "text/javascript; charset=utf-8",
+                    )],
+                    include_str!("../web/mqtt-lite.js"),
+                )
+            }),
+        )
         .with_state(app)
 }
 

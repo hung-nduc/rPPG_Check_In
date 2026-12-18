@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Heart rate check-in</title>
+    <style>
+      :root {
+        --page: #0b0b0b;
+        --surface: #191919;
+        --ink: #efefef;
+        --ink-2: #9c9c9c;
+        --grid: #303030;
+        --wave: #338ced;
+        --good: #0aac23;
+        --fair: #fbb315;
+        --weak: #dc3c3d;
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--page);
+        color: var(--ink);
+        font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        height: 100%;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        padding: 3vh 4vw;
+        gap: 2vh;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        color: var(--ink-2);
+        font-size: clamp(14px, 2.2vh, 22px);
+      }
+      header h1 {
+        margin: 0;
+        font-weight: 600;
+        font-size: clamp(18px, 3vh, 30px);
+        color: var(--ink);
+      }
+      .centre {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        align-items: center;
+        gap: 5vw;
+      }
+      .ring {
+        position: relative;
+        width: min(52vh, 40vw);
+        aspect-ratio: 1;
+      }
+      .ring svg {
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+      }
+      .ring circle {
+        fill: none;
+        stroke-width: 6;
+      }
+      .ring .track {
+        stroke: var(--grid);
+      }
+      .ring .fill {
+        stroke: var(--wave);
+        stroke-linecap: round;
+        transition:
+          stroke-dashoffset 0.8s linear,
+          stroke 0.4s;
+      }
+      .reading {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        text-align: center;
+      }
+      #bpm {
+        font-size: min(17vh, 13vw);
+        font-weight: 600;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.02em;
+      }
+      #unit {
+        font-size: clamp(16px, 3vh, 30px);
+        color: var(--ink-2);
+        margin-top: 1vh;
+      }
+      .side {
+        display: grid;
+        gap: 3vh;
+      }
+      #message {
+        font-size: clamp(22px, 5vh, 52px);
+        font-weight: 600;
+        line-height: 1.15;
+      }
+      #hint {
+        font-size: clamp(16px, 2.6vh, 26px);
+        color: var(--ink-2);
+        line-height: 1.4;
+        max-width: 34ch;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5em;
+        width: fit-content;
+        padding: 0.35em 0.9em;
+        border-radius: 999px;
+        background: var(--surface);
+        font-size: clamp(16px, 2.6vh, 26px);
+      }
+      .chip i {
+        width: 0.75em;
+        height: 0.75em;
+        border-radius: 50%;
+        background: var(--ink-2);
+      }
+      .wave {
+        height: 18vh;
+        background: var(--surface);
+        border-radius: 12px;
+        position: relative;
+      }
+      .wave canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .wave span {
+        position: absolute;
+        left: 16px;
+        top: 10px;
+        color: var(--ink-2);
+        font-size: 14px;
+      }
+      footer {
+        color: var(--ink-2);
+        font-size: 14px;
+        display: flex;
+        justify-content: space-between;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Heart rate check-in</h1>
+        <span id="clock"></span>
+      </header>
+      <section class="centre">
+        <div class="ring" aria-hidden="true">
+          <svg viewBox="0 0 100 100">
+            <circle class="track" cx="50" cy="50" r="46" />
+            <circle class="fill" id="arc" cx="50" cy="50" r="46" />
+          </svg>
+          <div class="reading">
+            <div id="bpm">--</div>
+            <div id="unit">beats per minute</div>
+          </div>
+        </div>
+        <div class="side">
+          <div id="message" role="status" aria-live="polite">Starting…</div>
+          <div class="chip" id="quality" hidden><i></i><span></span></div>
+          <div id="hint"></div>
+        </div>
+      </section>
+      <div>
+        <div class="wave">
+          <canvas id="wave" aria-label="Pulse wave, last 10 seconds"></canvas>
+          <span>Pulse, last 10 s</span>
+        </div>
+      </div>
+      <footer>
+        <span id="link"></span>
+        <span>Camera reading for a check-in, not a medical measurement</span>
+      </footer>
+    </main>
+    <script type="module">
+      import { Mqtt, brokerSettings } from "./mqtt-lite.js";
+
+      const $ = (id) => document.getElementById(id);
+      const arc = $("arc");
+      const R = 46;
+      const C = 2 * Math.PI * R;
+      arc.style.strokeDasharray = C;
+      arc.style.strokeDashoffset = C;
+
+      const QUALITY = {
+        good: ["var(--good)", "Good signal"],
+        fair: ["var(--fair)", "Fair signal"],
+        weak: ["var(--weak)", "Weak signal"],
+      };
+      let last = 0; // ms of the last hr message
+      let phone = false;
+      let wave = [];
+
+      function setRing(share, colour) {
+        arc.style.strokeDashoffset = C * (1 - Math.max(0, Math.min(1, share)));
+        arc.style.stroke = colour;
+      }
+
+      function show(hr) {
+        last = Date.now();
+        const q = $("quality");
+        if (hr.bpm != null && hr.quality !== "weak") {
+          const [colour, label] = QUALITY[hr.quality];
+          $("bpm").textContent = Math.round(hr.bpm);
+          $("message").textContent = "Your heart rate";
+          $("hint").textContent =
+            hr.quality === "good"
+              ? "Keep still for a steady reading."
+              : "Reading is fair: keep still and face the light.";
+          q.hidden = false;
+          q.querySelector("i").style.background = colour;
+          q.querySelector("span").textContent = label;
+          setRing(1, colour);
+        } else if (hr.progress != null && hr.progress < 1 && hr.bpm == null) {
+          $("bpm").textContent = "--";
+          $("message").textContent = hr.progress > 0 ? "Measuring…" : "Look at the camera";
+          $("hint").textContent =
+            hr.progress > 0
+              ? `Hold still, about ${Math.ceil((1 - hr.progress) * 17)} s to go.`
+              : "Sit in front of the phone with your face in the frame.";
+          q.hidden = true;
+          setRing(hr.progress, "var(--wave)");
+        } else {
+          $("bpm").textContent = "--";
+          $("message").textContent = "Hold still";
+          $("hint").textContent = "The signal is too weak. Keep your head still and face the lamp.";
+          const [colour, label] = QUALITY.weak;
+          q.hidden = false;
+          q.querySelector("i").style.background = colour;
+          q.querySelector("span").textContent = label;
+          setRing(1, colour);
+        }
+        if (Array.isArray(hr.wave) && hr.quality !== "weak") wave = hr.wave;
+        else if (hr.bpm == null) wave = [];
+        draw();
+      }
+
+      function draw() {
+        const cv = $("wave");
+        const dpr = window.devicePixelRatio || 1;
+        const w = cv.clientWidth;
+        const h = cv.clientHeight;
+        cv.width = w * dpr;
+        cv.height = h * dpr;
+        const g = cv.getContext("2d");
+        g.scale(dpr, dpr);
+        g.clearRect(0, 0, w, h);
+        g.strokeStyle = getComputedStyle(document.body).getPropertyValue("--grid");
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(16, h / 2 + 8);
+        g.lineTo(w - 16, h / 2 + 8);
+        g.stroke();
+        if (wave.length < 2) return;
+        const peak = Math.max(...wave.map(Math.abs)) || 1;
+        g.strokeStyle = getComputedStyle(document.body).getPropertyValue("--wave");
+        g.lineWidth = 2;
+        g.lineJoin = "round";
+        g.beginPath();
+        wave.forEach((v, i) => {
+          const x = 16 + (i / (wave.length - 1)) * (w - 32);
+          const y = h / 2 + 8 - (v / peak) * (h * 0.3);
+          i ? g.lineTo(x, y) : g.moveTo(x, y);
+        });
+        g.stroke();
+      }
+
+      setInterval(() => {
+        $("clock").textContent = new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        if (Date.now() - last > 3000) {
+          $("bpm").textContent = "--";
+          $("message").textContent = phone ? "Waiting for the hub…" : "Camera not connected";
+          $("hint").textContent = phone ? "" : "Ask the staff to start the phone.";
+          $("quality").hidden = true;
+          setRing(0, "var(--wave)");
+          wave = [];
+          draw();
+        }
+      }, 1000);
+      window.addEventListener("resize", draw);
+
+      const s = brokerSettings();
+      const mqtt = new Mqtt(s.url, {
+        user: s.user,
+        password: s.password,
+        onStatus: (text) => ($("link").textContent = text),
+      });
+      mqtt.subscribe("rppg/hub/hr", (_, text) => show(JSON.parse(text)));
+      mqtt.subscribe("rppg/hub/stats", (_, text) => (phone = !!JSON.parse(text).phone_connected));
+    </script>
+  </body>
+</html>

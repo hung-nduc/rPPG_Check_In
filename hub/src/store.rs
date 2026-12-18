@@ -180,7 +180,8 @@ impl Store {
             self.stop(t_ms)?;
         }
         fs::create_dir_all(&dir)?;
-        let master = config["master"].as_bool().unwrap_or(false);
+        // No config yet means record: a lost master cannot be redone, disk space can.
+        let master = config["master"].as_bool().unwrap_or(true);
         fs::write(
             dir.join("config.json"),
             serde_json::to_string_pretty(config)? + "\n",

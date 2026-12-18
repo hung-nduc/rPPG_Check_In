@@ -182,7 +182,7 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | detector | `"gpu"`, `"cpu"` (`"npu"` later, if built) | phone |
 | algo | `"pos"`, `"chrom"` | hub |
 | win_s | 10, 15, 20 | hub |
-| master | true: the hub keeps every frame message of the session for replay | hub |
+| master | true: the hub keeps every frame message of the session for replay (default true when absent) | hub |
 
 A device that reads an unknown value keeps its current setting and publishes a warning on
 `rppg/log`.
@@ -209,6 +209,18 @@ command adds a free-text event, for the tap check and notes.
 `t` is the hub-clock time of the newest frame in the window. `quality` is `good` (SNR ≥ 3 dB),
 `fair` (≥ 0 dB) or `weak`; a weak reading still carries its `bpm` but screens do not show it as
 a number. `bpm` is `null` only when the window has too little signal to compute anything.
+
+**(proposed)** Extra fields, for the screens:
+
+| Field | Meaning |
+| --- | --- |
+| `progress` | 0 to 1: how much of a window the current run of face frames covers; 1 on estimates. When no window is ready yet the hub still sends one message a second with `bpm` null and this field, so the kiosk can draw its ring. |
+| `regions` | Weight of each region used, e.g. `{"forehead":0.36,"cheek_left":0.38,"cheek_right":0.26}`. Present only on real estimates. |
+| `wave` | The last 10 s of the fused pulse at 15 Hz (150 numbers, unitless), for the kiosk. |
+| `proc_ms` | Mean hub time per frame to decode the JPEG and average the regions. |
+
+`t` lags the newest frame by about 2.1 s: a window is computed only when later frames can no
+longer change it, so the live value equals a replay of the session (docs/SIGNAL.md).
 
 ### `rppg/hub/stats`
 
@@ -270,3 +282,4 @@ produce the same bytes.
    volunteer. The format is the same either way, because frames are never mirrored.
 5. Region outlines: look at them on your own face on the phone's preview (day 4) before the
    first master recording; changing them afterwards is a version bump.
+6. The extra `rppg/hub/hr` fields (`progress`, `regions`, `wave`, `proc_ms`) and `master` defaulting to true.
