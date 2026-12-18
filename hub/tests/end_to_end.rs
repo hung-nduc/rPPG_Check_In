@@ -10,7 +10,11 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 fn start_broker(port: u16) {
@@ -33,7 +37,8 @@ async fn frames_in_stats_out() {
     start_broker(mqtt_port);
 
     // Watcher subscribed before the hub starts, so it sees the retained status and the stats.
-    let (watch, mut watch_events) = AsyncClient::new(MqttOptions::new("watcher", "127.0.0.1", mqtt_port), 64);
+    let (watch, mut watch_events) =
+        AsyncClient::new(MqttOptions::new("watcher", "127.0.0.1", mqtt_port), 64);
     watch.subscribe("rppg/#", QoS::AtLeastOnce).await.unwrap();
 
     let app = App::new(64);
@@ -48,23 +53,40 @@ async fn frames_in_stats_out() {
             client_id: "hub-test".into(),
         },
         app.clone(),
+        None,
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(rppg_hub::serve(listener, app.clone()));
 
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ingest")).await.unwrap();
-    let base = proto::parse(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../test-vectors/l1.bin")).unwrap())
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ingest"))
+        .await
         .unwrap();
+    let base = proto::parse(
+        &std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-vectors/l1.bin"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
     for seq in [0u32, 1, 2, 5, 6] {
         // seq 3 and 4 "lost"
         let mut f = base.clone();
         f.seq = seq;
         f.t0_capture_ns = rppg_hub::now_ns() - 20_000_000;
-        ws.send(Message::Binary(proto::pack(&f).into())).await.unwrap();
+        ws.send(Message::Binary(proto::pack(&f).into()))
+            .await
+            .unwrap();
     }
-    ws.send(Message::Binary(b"garbage".to_vec().into())).await.unwrap();
-    ws.send(Message::Text(r#"{"type":"ping","t_phone_send":42,"offset_ns":0,"rtt_ns":1000}"#.into())).await.unwrap();
+    ws.send(Message::Binary(b"garbage".to_vec().into()))
+        .await
+        .unwrap();
+    ws.send(Message::Text(
+        r#"{"type":"ping","t_phone_send":42,"offset_ns":0,"rtt_ns":1000}"#.into(),
+    ))
+    .await
+    .unwrap();
 
     let pong = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -108,4 +130,118 @@ async fn frames_in_stats_out() {
     assert_eq!(s["phone_connected"], true);
     let p50 = s["delay_ms_p50"].as_f64().unwrap();
     assert!((15.0..1000.0).contains(&p50), "delay {p50}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn session_commands_store_frames_and_finger_data() {
+    let mqtt_port = free_port();
+    start_broker(mqtt_port);
+    let root = std::env::temp_dir().join(format!("rppg-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+
+    let app = App::new(64);
+    rppg_hub::spawn_stats(app.clone());
+    let store = rppg_hub::store::spawn(root.clone(), app.clone()).unwrap();
+    mqtt::spawn(
+        mqtt::MqttConfig {
+            host: "127.0.0.1".into(),
+            port: mqtt_port,
+            user: None,
+            password: None,
+            client_id: "hub-e2e".into(),
+        },
+        app.clone(),
+        Some(store),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(rppg_hub::serve(listener, app.clone()));
+
+    // The "laptop" and the "ESP32" are one MQTT client here.
+    let (ctl, mut ctl_events) =
+        AsyncClient::new(MqttOptions::new("laptop", "127.0.0.1", mqtt_port), 64);
+    tokio::spawn(async move { while ctl_events.poll().await.is_ok() {} });
+    tokio::time::sleep(Duration::from_millis(800)).await; // hub subscribed
+    ctl.publish(
+        "rppg/ctrl/config",
+        QoS::AtLeastOnce,
+        true,
+        r#"{"level":1,"master":true}"#,
+    )
+    .await
+    .unwrap();
+    ctl.publish(
+        "rppg/ctrl/session",
+        QoS::AtLeastOnce,
+        false,
+        r#"{"cmd":"start","session":"E2E_01","condition":"still_lit"}"#,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ingest"))
+        .await
+        .unwrap();
+    let base = proto::parse(
+        &std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-vectors/l1.bin"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    for seq in 0..10u32 {
+        let mut f = base.clone();
+        f.seq = seq;
+        ws.send(Message::Binary(proto::pack(&f).into()))
+            .await
+            .unwrap();
+    }
+    let red: Vec<u32> = (0..25).collect();
+    let ppg = serde_json::json!({"t_first": 1000, "fs": 100, "red": red, "ir": red}).to_string();
+    ctl.publish("rppg/ref/ppg", QoS::AtLeastOnce, false, ppg)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    ctl.publish(
+        "rppg/ctrl/session",
+        QoS::AtLeastOnce,
+        false,
+        r#"{"cmd":"stop"}"#,
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+
+    let dir = root.join("sessions/E2E_01");
+    let meta = std::fs::read_to_string(dir.join("frames_meta.csv")).unwrap();
+    assert_eq!(meta.lines().count(), 11, "header + 10 frames");
+    let bin = std::fs::metadata(dir.join("frames.bin")).unwrap().len() as usize;
+    assert_eq!(bin, 10 * (4 + proto::pack(&base).len()));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("ref_ppg.csv"))
+            .unwrap()
+            .lines()
+            .count(),
+        26
+    );
+    let events = std::fs::read_to_string(dir.join("events.csv")).unwrap();
+    assert!(
+        events.contains(",start,E2E_01")
+            && events.contains(",condition,still_lit")
+            && events.contains(",stop,")
+    );
+    assert!(
+        std::fs::read_to_string(dir.join("config.json"))
+            .unwrap()
+            .contains("\"master\": true")
+    );
+    assert!(
+        std::fs::read_to_string(dir.join("hub_stats.csv"))
+            .unwrap()
+            .lines()
+            .count()
+            >= 2
+    );
 }

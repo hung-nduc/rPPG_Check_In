@@ -1,0 +1,60 @@
+# Setup
+
+Addresses, where passwords live, and facts confirmed so far. Passwords themselves never go in
+this file: they live in KeePassXC.
+
+## Confirmed facts
+
+| Item | Value | Source, date |
+| --- | --- | --- |
+| Hub CPU | Intel Core i5-7200U, 2 cores / 4 threads | home-server `docs/hardware.md`, 2026-12-09 |
+| Hub network port | 100 Mbit/s (onboard RTL810xE, Fast Ethernet); hEX S ports are gigabit | same |
+| Hub address | `192.168.88.253` (static lease on the hEX), user `plutonium` | home-server `docs/network.md` |
+| Network path | FPT router `192.168.1.1` (Wi-Fi, internet) → hEX S `ether1` (WAN, NAT) → bridge `192.168.88.0/24` → hub | same |
+| Hub time sync | systemd-timesyncd today; chrony would replace it | home-server `docs/server.md` |
+| Hub MQTT today | Mosquitto in a Podman container, anonymous, 1883 and 9001 on 127.0.0.1, tailnet only | home-server `mosquitto/mosquitto.conf` |
+| Phone | Galaxy S23 SM-S911U, Android 14 (API 34), serial: see `adb devices` | adb, 2026-12-18 |
+| Laptop build tools | Android Studio 2026.2.3 with JDK 25.0.4; SDK in `%LOCALAPPDATA%\Android\Sdk` (platform 37, build-tools 36.0.0, adb 37.0.3); Rust 1.100; uv | 2026-12-18 |
+| Phone app build | AGP 9.5.3, Gradle 9.9.4 (wrapper), built-in Kotlin, minSdk 29 | `phone/` |
+
+Still open: which Wi-Fi the phone joins for the experiment (the FPT Wi-Fi reaches the hub only
+through the hEX's NAT and has internet, so it is not the closed LAN of the scope); the Galaxy
+Fit 3 export format; the report and talk dates.
+
+## Addresses (fill in)
+
+| Device | Address | MQTT user |
+| --- | --- | --- |
+| Hub | 192.168.88.253 | `hub` |
+| Laptop | | `laptop` |
+| Phone | | `phone` |
+| ESP32 | | `esp32` |
+
+## Hub and router steps waiting for approval
+
+Nothing below has been done. Each changes the hub or the router, so Hung decides when and how.
+
+1. **Mosquitto for the project.** The running Mosquitto is a container for the home dashboard
+   (anonymous, localhost and tailnet only). The plan needs a broker the phone, ESP32 and laptop
+   reach on the LAN, with one password per device. Options: a second listener in the existing
+   container with a password file, or the plan's Debian `mosquitto` package on other ports.
+2. **chrony** as the LAN time server (`allow 192.168.88.0/24`, `local stratum 8`). Installing it
+   removes systemd-timesyncd.
+3. **hEX S:** backup (`/export file=before-rppg`), static leases, a FastTrack exception for the
+   phone, a disabled test queue (development plan, "One-time setup").
+4. **Phone network:** decide between the FPT Wi-Fi with a port forward on the hEX (traffic
+   crosses the hEX CPU, so queues work) and an access point on a hEX LAN port (closed network,
+   but bridged traffic may skip the queues).
+5. **Hub program:** copy the `rppg-hub` binary or build it on the hub, run it as a user service,
+   data in `/srv/rppg`.
+
+## Running on the laptop
+
+```powershell
+# hub, no broker, data in hub\data
+cd hub; cargo run --release -- --no-mqtt --listen 127.0.0.1:8080
+# fake phone: synthetic face, or --source 0 for the webcam
+cd analysis; uv run python tools/fake_phone.py --synthetic --seconds 60
+```
+
+With a broker: set `RPPG_MQTT_PASSWORD` in the environment and pass `--mqtt-host`.

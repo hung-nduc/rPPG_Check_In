@@ -4,6 +4,7 @@
 pub mod ingest;
 pub mod mqtt;
 pub mod proto;
+pub mod store;
 pub mod sysload;
 
 use std::net::SocketAddr;
@@ -18,7 +19,10 @@ use tokio::sync::{broadcast, mpsc, watch};
 
 /// Nanoseconds since 1970 on the hub clock.
 pub fn now_ns() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0)
 }
 
 /// A frame as the hub received it.
@@ -58,6 +62,8 @@ pub struct App {
     pub next_connection: AtomicU64,
     /// One `rppg/hub/stats` payload per second.
     pub stats: broadcast::Sender<serde_json::Value>,
+    /// The latest `rppg/ctrl/config` (retained on the broker).
+    pub config: Mutex<serde_json::Value>,
     log_tx: mpsc::Sender<LogLine>,
     log_rx: Mutex<Option<mpsc::Receiver<LogLine>>>,
 }
@@ -73,6 +79,7 @@ impl App {
             connection: watch::Sender::new(0),
             next_connection: AtomicU64::new(0),
             stats,
+            config: Mutex::new(serde_json::json!({})),
             log_tx,
             log_rx: Mutex::new(Some(log_rx)),
         })
@@ -86,7 +93,11 @@ impl App {
             Level::Warn => tracing::warn!("{msg}"),
             Level::Error => tracing::error!("{msg}"),
         }
-        let _ = self.log_tx.try_send(LogLine { t_ms: now_ns() / 1_000_000, level, msg });
+        let _ = self.log_tx.try_send(LogLine {
+            t_ms: now_ns() / 1_000_000,
+            level,
+            msg,
+        });
     }
 
     /// The receiving end of the log queue; the MQTT task takes it once.
@@ -108,7 +119,7 @@ pub fn spawn_stats(app: Arc<App>) {
             n += 1;
             let second = app.link.lock().unwrap().tick();
             let (cpu, rss) = load.sample();
-            if second.phone_connected && n % 10 == 0 {
+            if second.phone_connected && n.is_multiple_of(10) {
                 tracing::info!(
                     "{} fps, {:.2} Mbit/s, frames {}, gaps {}, late {}, parse errors {}, delay p50 {} ms, offset {} ms",
                     second.fps_in,
@@ -117,11 +128,17 @@ pub fn spawn_stats(app: Arc<App>) {
                     second.gaps,
                     second.late,
                     second.parse_errors,
-                    second.delay_ms_p50.map_or("-".into(), |d| format!("{d:.1}")),
-                    second.clock_offset_ms.map_or("-".into(), |d| format!("{d:.1}")),
+                    second
+                        .delay_ms_p50
+                        .map_or("-".into(), |d| format!("{d:.1}")),
+                    second
+                        .clock_offset_ms
+                        .map_or("-".into(), |d| format!("{d:.1}")),
                 );
             }
-            let _ = app.stats.send(mqtt::stats_payload(&second, now_ns() / 1_000_000, cpu, rss));
+            let _ = app
+                .stats
+                .send(mqtt::stats_payload(&second, now_ns() / 1_000_000, cpu, rss));
         }
     });
 }
@@ -135,5 +152,9 @@ pub fn router(app: Arc<App>) -> Router {
 
 /// Serves the web routes until the future is dropped.
 pub async fn serve(listener: TcpListener, app: Arc<App>) -> std::io::Result<()> {
-    axum::serve(listener, router(app).into_make_service_with_connect_info::<SocketAddr>()).await
+    axum::serve(
+        listener,
+        router(app).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
 }

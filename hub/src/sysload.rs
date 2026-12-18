@@ -35,7 +35,9 @@ impl SysLoad {
             .and_then(|s| s.split_whitespace().nth(1)?.parse::<f64>().ok())
             .map(|pages| pages * PAGE / 1e6);
         let now = std::time::Instant::now();
-        let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f64;
+        let cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1) as f64;
         let cpu = match (ticks, self.last) {
             (Some(t), Some((then, t_then))) => {
                 let secs = now.duration_since(then).as_secs_f64();

@@ -21,12 +21,16 @@ pub async fn route(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Response {
-    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| handle(socket, app, addr))
+    ws.max_message_size(MAX_MESSAGE)
+        .on_upgrade(move |socket| handle(socket, app, addr))
 }
 
 async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
     // One phone at a time: a new connection takes over and the older one closes.
-    let generation = app.next_connection.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let generation = app
+        .next_connection
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        + 1;
     app.connection.send_replace(generation);
     let mut current = app.connection.subscribe();
     app.link.lock().unwrap().connected(addr);
@@ -47,11 +51,10 @@ async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
                     Message::Binary(bytes) => on_frame(&app, bytes.to_vec()),
                     Message::Text(text) => {
                         let t_hub_recv = now_ns();
-                        if let Some(reply) = on_text(&app, text.as_str(), t_hub_recv) {
-                            if socket.send(Message::Text(reply.into())).await.is_err() {
+                        if let Some(reply) = on_text(&app, text.as_str(), t_hub_recv)
+                            && socket.send(Message::Text(reply.into())).await.is_err() {
                                 break;
                             }
-                        }
                     }
                     Message::Close(_) => break,
                     Message::Ping(_) | Message::Pong(_) => {}
@@ -70,7 +73,12 @@ fn on_frame(app: &App, raw: Vec<u8>) {
     match proto::parse(&raw) {
         Ok(frame) => {
             let offset = app.link.lock().unwrap().record(&frame, raw.len(), t3);
-            let _ = app.frames.send(Arc::new(Received { frame, raw, t3_recv_ns: t3, offset_ns: offset }));
+            let _ = app.frames.send(Arc::new(Received {
+                frame,
+                raw,
+                t3_recv_ns: t3,
+                offset_ns: offset,
+            }));
         }
         Err(e) => {
             let first = app.link.lock().unwrap().parse_error();
@@ -149,7 +157,7 @@ impl Link {
     /// Returns true for the first parse error of a second, so the log is not flooded.
     fn parse_error(&mut self) -> bool {
         self.parse_errors += 1;
-        self.parse_errors == 1 || self.parse_errors % 30 == 0
+        self.parse_errors == 1 || self.parse_errors.is_multiple_of(30)
     }
 
     /// Counts one good frame; returns the clock offset applied to it.
@@ -240,7 +248,10 @@ mod tests {
         l.record(&frame(1, t3 + 100_000_000 - 70_000_000), 92, t3); // 70 ms
         l.record(&frame(4, t3 + 100_000_000 - 900_000_000), 92, t3); // 2 lost, late
         let s = l.tick();
-        assert_eq!((s.fps_in, s.frames, s.gaps, s.late, s.bytes_per_s), (3, 3, 2, 1, 276));
+        assert_eq!(
+            (s.fps_in, s.frames, s.gaps, s.late, s.bytes_per_s),
+            (3, 3, 2, 1, 276)
+        );
         assert_eq!(s.delay_ms_p50, Some(70.0));
         assert_eq!(s.clock_offset_ms, Some(-100.0));
         let s = l.tick();
@@ -260,9 +271,21 @@ mod tests {
     #[test]
     fn ping_gets_a_pong_and_sets_the_clock() {
         let app = App::new(16);
-        let reply = on_text(&app, r#"{"type":"ping","t_phone_send":123,"offset_ns":-5,"rtt_ns":9}"#, 200).unwrap();
+        let reply = on_text(
+            &app,
+            r#"{"type":"ping","t_phone_send":123,"offset_ns":-5,"rtt_ns":9}"#,
+            200,
+        )
+        .unwrap();
         let v: Value = serde_json::from_str(&reply).unwrap();
-        assert_eq!((v["type"].as_str(), v["t_phone_send"].as_i64(), v["t_hub_recv"].as_i64()), (Some("pong"), Some(123), Some(200)));
+        assert_eq!(
+            (
+                v["type"].as_str(),
+                v["t_phone_send"].as_i64(),
+                v["t_hub_recv"].as_i64()
+            ),
+            (Some("pong"), Some(123), Some(200))
+        );
         assert!(v["t_hub_send"].as_i64().unwrap() >= 200);
         assert_eq!(app.link.lock().unwrap().offset_ns, Some(-5));
         assert!(on_text(&app, r#"{"type":"hello"}"#, 0).is_none());
