@@ -1,0 +1,142 @@
+figures:
+  fig-fig-bench:
+    path: figures/fig-bench.png
+    px:
+    - 3200
+    - 876
+    source: own
+    caption: The bench seen from above; the lamp and distance stay the same for every volunteer.
+    alt: Top view of the bench. The volunteer sits 0.6 m from the phone on a stand, an LED lamp gives
+      front light at about 45 degrees, the finger sensor and watch are on the left hand, the kiosk PC
+      screen faces the volunteer and the operator's laptop is out of camera view.
+  fig-fig-checkin:
+    path: figures/fig-checkin.png
+    px:
+    - 3200
+    - 636
+    source: own
+    caption: One check-in. Steps 2 to 4 are what the experiment measures.
+    alt: 'Five steps in a row: sit down, face found, hold still 30 to 45 s, reading shown with a quality
+      label, saved and shown to staff.'
+  fig-fig-dataflow:
+    path: figures/fig-dataflow.png
+    px:
+    - 3200
+    - 988
+    source: own
+    caption: Each step stamps its time (t0 to t6), so the delay of every stage can be measured.
+    alt: 'Per-frame pipeline. On the phone: capture, face points, pack by level, sent over WebSocket.
+      On the hub: receive, region averages, resample to 30 Hz, POS or CHROM, heart rate and quality.'
+  fig-fig-system:
+    path: figures/fig-system.png
+    px:
+    - 3200
+    - 1744
+    source: own
+    caption: Frames over WebSocket (blue), everything else over MQTT (teal), web pages over HTTP (purple);
+      one closed network.
+    alt: 'System overview: a Galaxy S23 Kotlin app sends frames through the Wi-Fi access point and MikroTik
+      hEX S to the kiosk PC hub running Rust and Mosquitto; the finger sensor publishes over MQTT; the
+      laptop opens the admin page and runs the Python analysis.'
+  fig-dia-accuracy-eval:
+    path: figures/dia-accuracy-eval.png
+    px:
+    - 2802
+    - 938
+    source: own
+    caption: One camera reading and one finger-sensor reading are paired every 15 s.
+    alt: Camera heart rate and the finger sensor reference feed paired readings every 15 s; the watch
+      is a dashed second check that flags windows more than 5 bpm apart; pairs give MAE, RMSE, share within
+      5 bpm, Bland-Altman and coverage.
+  fig-dia-clock-sync:
+    path: figures/dia-clock-sync.png
+    px:
+    - 2481
+    - 698
+    source: own
+    caption: The hub is the time master; the phone measures its offset instead of setting its clock.
+    alt: The hub runs chrony as time master. The ESP32 syncs by SNTP at start and every 10 minutes. The
+      phone pings the hub every 5 s over WebSocket and keeps the offset from the shortest round trip.
+  fig-dia-experiment-flow:
+    path: figures/dia-experiment-flow.png
+    px:
+    - 3601
+    - 770
+    source: own
+    caption: Every setting is tested on the same recorded heartbeats.
+    alt: 'Five steps: record once per volunteer, store an L1 master at JPEG 95 with the finger pulse wave,
+      replay on the hub one setting at a time, compare with the finger sensor every 15 s, report the cost
+      of each setting.'
+  fig-dia-mqtt-topics:
+    path: figures/dia-mqtt-topics.png
+    px:
+    - 3419
+    - 1178
+    source: own
+    caption: Frames go straight to the hub over WebSocket; all small messages pass through the broker.
+    alt: Phone sends frames to the hub program over WebSocket. Phone health, finger sensor data and laptop
+      commands go to the Mosquitto broker; the broker passes results to the kiosk screen and the laptop.
+  fig-dia-rppg-steps:
+    path: figures/dia-rppg-steps.png
+    px:
+    - 2482
+    - 747
+    source: own
+    caption: The five steps every rPPG system runs.
+    alt: Face video, then find skin with face points, average R G B per region, combine with POS or CHROM
+      into one pulse trace, band-pass 0.7 to 4 Hz, take the strongest frequency over 15 s as heart rate.
+  fig-fig-levels:
+    path: figures/fig-levels.png
+    px:
+    - 2200
+    - 310
+    source: own
+    caption: Rough data rates at 30 fps, log scale; plan estimates, to be measured.
+    alt: 'Bars on a log scale: L1 whole frame about 6 to 14 Mbit/s, L2 skin crop about 1 to 2.5 Mbit/s,
+      L3 colour means only about 0.03 Mbit/s.'
+  fig-fig-timeline:
+    path: figures/fig-timeline.png
+    px:
+    - 2800
+    - 730
+    source: own
+    caption: Three weeks, 19 December to 8 January; all recording done before exams start.
+    alt: 'Gantt chart: phone app and hub skeleton in week 1; signal chain, screens and volunteers in week
+      2; replay sweeps, live runs, analysis and report in week 3.'
+  fig-dia-checkin:
+    path: figures/dia-checkin.png
+    px:
+    - 2705
+    - 719
+    source: own
+    caption: One check-in. Steps 2 to 4 are what the experiment measures.
+    alt: 'Five steps in a row: sit down, face found, hold still 30 to 45 s, reading shown with a quality
+      label, saved and shown to staff.'
+  fig-dia-pos-step1:
+    path: figures/dia-pos-step1.png
+    px:
+    - 3482
+    - 472
+    source: own
+    caption: From skin colour to S1 and S2.
+    alt: 'Flow: skin colour per frame (R, G, B averaged over forehead and cheeks), normalise by each colour''s
+      own mean over 1.6 s, then S1 = Gn minus Bn and S2 = Gn plus Bn minus 2Rn, both with weights summing
+      to zero; what is left in S1 and S2 is the pulse plus skin shine.'
+  fig-dia-pos-step2:
+    path: figures/dia-pos-step2.png
+    px:
+    - 2578
+    - 689
+    source: own
+    caption: From S1 and S2 to heart rate.
+    alt: 'Flow in two rows: S1 and S2, weight with alpha and add to get h, overlap-add 1.6 s windows into
+      one pulse trace, band-pass 0.7 to 4 Hz, find the spectrum peak f over the last 15 s every second,
+      heart rate equals 60 times f, for example 1.2 Hz gives 72 bpm.'
+data:
+  method-snr:
+    path: data/method-snr.csv
+    columns:
+    - method
+    - snr_db
+    rows: 4
+documents: {}

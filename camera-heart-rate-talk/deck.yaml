@@ -1,0 +1,512 @@
+deck:
+  title: rPPG measurement system
+  subtitle: Heart rate from a face camera, as a small closed IoT system
+  language: en
+  theme: hust
+  variant: red
+  aspect: "16:9"
+  presenters: [{ name: Member 1 }, { name: Member 2 }, { name: Member 3 }]
+  course: IoT in Healthcare
+  affiliation: auto
+  date: 2026-12-18
+  duration_min: 15
+  bibliography: default
+  formats: [pptx, html]
+  sections: inline
+
+slides:
+  - layout: title
+    id: title
+    notes: >-
+      (draft) Member 1. Good morning. Our project measures heart rate from an ordinary
+      phone camera pointed at a face, with no contact, and builds it as a small closed IoT
+      system: phone, hub PC and a management laptop on one local network.
+    minutes: 0.25
+
+  - layout: agenda
+    id: agenda
+    notes: >-
+      (draft) Member 1. Seven parts: what the literature says, the use case, our stack,
+      the system design, the experiment, how we evaluate it, and the timeline.
+    minutes: 0.25
+
+  # ---------------- Introduction ----------------
+  - layout: section
+    id: sec-intro
+    title: Introduction
+    kicker: Part 1
+
+  - layout: comparison
+    id: what-is-rppg
+    title: rPPG reads the pulse from skin colour, with no contact
+    columns:
+      - heading: Contact PPG (finger clip, watch)
+        bullets:
+          - Touches the skin; own LED light
+          - Strong signal, like our MAX30102
+          - Must be worn
+      - heading: Remote PPG (camera)
+        bullets:
+          - "Ordinary camera, 0.5–0.8 m away"
+          - Colour change under 1% per beat
+          - Nothing to wear; motion-sensitive
+    notes: >-
+      (draft) Member 1. Photoplethysmography, PPG, means measuring the pulse from light
+      reflected by the skin. You already know the contact version: the clip on your finger
+      at the hospital, or the green light under a smartwatch. It touches the skin and has
+      its own light, so the signal is strong; our MAX30102 finger sensor is one of these and
+      is our reference. Remote PPG, rPPG, does the same with an ordinary camera at a
+      distance. Nothing touches the person, but the colour change is well under one percent,
+      so motion and lighting matter much more.
+    minutes: 0.75
+
+  - layout: table
+    id: rppg-uses
+    title: rPPG is used or studied wherever touching the person is hard
+    table:
+      header: [Where, Why a camera, Product or study]
+      rows:
+        - [
+            "Hospital rooms, secure settings",
+            Spot checks of a still person,
+            "Cleared: Oxehealth, FDA DEN200019",
+          ]
+        - [Newborn intensive care, Sensors harm fragile skin, Villarroel et al. 2019]
+        - [Telehealth calls, Only a webcam is needed, Poh et al. 2011]
+        - [Driver monitoring, Near-infrared camera in the car, Nowara et al. 2018]
+        - [Stress research, Heart rate variability from video, McDuff et al. 2014]
+        - [Fake-face detection, Masks and deepfakes lack a pulse, "Liu 2016; Ciftci 2020"]
+    notes: >-
+      (draft) Member 1. Where is this used? The one cleared medical product of this kind,
+      Oxehealth, was cleared by the FDA in 2021, but only for spot checks of a still person
+      under staff oversight. The rest are research: newborn intensive care, where adhesive
+      sensors harm fragile skin; telehealth calls with just a webcam; driver monitoring with
+      near-infrared cameras; stress research; and catching fake faces, because a mask or a
+      deepfake has no consistent pulse. Our check-in station sits in the proven zone: a
+      still, seated person.
+    minutes: 0.75
+
+  # ---------------- Literature review ----------------
+  - layout: section
+    id: sec-lit
+    title: Literature review
+    kicker: Part 2
+
+  - layout: evidence
+    id: how-it-works
+    title: Each heartbeat changes the skin's reflected green light by well under 1%
+    figure: fig-dia-rppg-steps
+    text: Blood absorbs green light (Verkruysse et al. 2008).
+    notes: >-
+      (draft) Member 1. This method is called remote photoplethysmography, rPPG. Each beat
+      pushes more blood into the skin, and blood absorbs green light, so the skin reflects
+      slightly less green. The change is far below one grey level, so every rPPG system
+      runs the same five steps: find skin, average its colour, combine the three colour
+      traces into one pulse trace, filter, and read the strongest frequency.
+    minutes: 0.75
+
+  - layout: two-column
+    id: methods
+    title: POS gives the best signal quality of four classic methods
+    columns:
+      - - chart:
+            {
+              type: bar,
+              data: method-snr,
+              x: method,
+              y: snr_db,
+              x_label: Method,
+              y_label: Average SNR (dB),
+              alt: "Bar chart of average signal quality: POS 5.16 dB, 2SR 4.93 dB, CHROM 3.86 dB, PBV 3.56 dB.",
+            }
+      - - bullets:
+            - 60 lab videos, average signal quality (Wang et al. 2017)
+            - Classic methods need no training data and almost no compute
+            - Deep networks lose their edge on new cameras and light
+    notes: >-
+      (draft) Member 1. Step three matters most. Classic methods like POS and CHROM cancel
+      the light's colour and surface shine with a fixed formula. On 60 lab videos POS had
+      the best average signal quality. That, and the tiny compute cost, is why our hub uses
+      POS, with CHROM as the second algorithm.
+    minutes: 0.5
+
+  - layout: table
+    id: accuracy-lit
+    title: Accuracy is a few bpm at rest, worse with motion and dim light
+    table:
+      header: [Setting, Result, Source]
+      rows:
+        - [Still volunteers, CHROM agreed in 92% of 117 subjects, de Haan & Jeanne 2013]
+        - [Newborn intensive care, "Within 2.3 bpm for over 76% of 384 h", Villarroel et al. 2019]
+        - [Video compression, Pulse survives even 1000× less data, McDuff et al. 2017]
+        - [Frame rate 120 → 30 fps, Little effect on pulse rate, Blackford & Estepp 2015]
+        - [Skin tone, Marked drop for the darkest skin type, Nowara et al. 2020]
+    notes: >-
+      (draft) Member 1. So the realistic claim is a few bpm of error at rest in good light.
+      Motion, dim or flickering light, darker skin and strong compression all make it worse.
+      Heart rate is the reliable output; breathing rate or blood oxygen from a camera are
+      still research results.
+    minutes: 0.5
+
+  - layout: table
+    id: limits
+    title: Most limits can be designed around, and this project does
+    table:
+      header: [Limit, What this project does]
+      rows:
+        - [
+            Head motion and talking,
+            "Face points every frame, 3 skin regions, talking and head-turn tests",
+          ]
+        - [Weak or uneven light, "Fixed front lamp at 0.5–0.8 m, plus a dim condition"]
+        - [Auto exposure and white balance, Our phone app locks both]
+        - [Compression, "The main experiment: JPEG quality and levels L1, L2, L3"]
+        - [Uneven frame timing, "Sensor time stamp per frame, resample to 30 Hz"]
+    notes: >-
+      (draft) Member 1. Each known limit maps to a design choice. Locking exposure and
+      white balance is the main reason we write our own phone app: the phone otherwise
+      changes brightness between frames, which looks like a huge colour signal. Compression
+      is the open question we answer in our experiment.
+    minutes: 0.5
+
+  # ---------------- Use case ----------------
+  - layout: section
+    id: sec-use
+    title: Use case
+    kicker: Part 3
+
+  - layout: evidence
+    id: checkin
+    title: A contact-free check-in station gives a reading in under 45 s
+    figure: fig-dia-checkin
+    text: Spot checks of a still person, as in FDA De Novo DEN200019.
+    notes: >-
+      (draft) Member 1. Picture a waiting area at a clinic or a university health room. You
+      sit down, the camera reads your heart rate in 30 to 45 seconds, the screen shows it
+      with a quality label, and staff see it on a laptop. Nothing touches the skin and no
+      video leaves the room. It is a wellness check, not a diagnosis.
+    minutes: 0.75
+
+  - layout: table
+    id: requirements
+    title: The use case sets six requirements, and each one is tested
+    table:
+      header: [Requirement, Target, Tested in]
+      rows:
+        - [Accuracy at rest, "±5 bpm or ±10% for most readings", Accuracy]
+        - [Honest refusal, "Weak readings labelled, not shown", Coverage]
+        - [Time to first reading, Under 45 s after the face is found, Performance]
+        - [Works without internet, One closed local network, Design]
+        - [Privacy, Only numbers stored in normal use, Storage rules]
+        - [Recovers by itself, Reconnects after Wi-Fi drop or hub restart, Fault tests]
+    notes: >-
+      (draft) Member 1. The ±5 bpm or ±10% target is the heart rate meter rule, ANSI/AAMI
+      EC13, as cited by Mestrom et al. 2021. Every requirement here comes back later as a
+      metric. Handing over to Member 2 for the stack.
+    minutes: 0.5
+
+  # ---------------- Tech stack ----------------
+  - layout: section
+    id: sec-stack
+    title: Tech stack
+    kicker: Part 4
+
+  - layout: table
+    id: languages
+    title: Each language does one job, and each has a fallback
+    table:
+      header: [Where, Language, Job, Fallback]
+      rows:
+        - [
+            Phone (Galaxy S23),
+            Kotlin,
+            "Camera with locks, face points, send frames",
+            Python on the laptop,
+          ]
+        - [
+            Hub (kiosk PC),
+            Rust,
+            "Signal chain, storage, MQTT, web pages",
+            Python for the signal step,
+          ]
+        - [Laptop, Python, "Reference chain, analysis, plots", —]
+        - [Finger sensor, Arduino C++, MAX30102 samples over MQTT, Log to SD card]
+    notes: >-
+      (draft) Member 2. Kotlin only because Android's camera and MediaPipe are Kotlin and
+      Java libraries, and only an app can lock exposure and stamp each frame. Rust on the
+      hub because it is fast with little memory on a 2-core CPU and runs for hours. Python
+      stays where it is strongest: checking the hub's numbers and the analysis. Each has a
+      deadline and a fallback.
+    minutes: 0.5
+
+  - layout: evidence
+    id: protocols
+    title: WebSocket carries the frames; MQTT carries everything else
+    figure: fig-dia-mqtt-topics
+    text: Big frames to one receiver; small messages to many.
+    notes: >-
+      (draft) Member 2. The two protocols are good at different traffic. Frames are large,
+      many and go one way to one receiver, so one lasting WebSocket connection. Commands,
+      results, health and the finger sensor are small and go to several readers, so MQTT
+      publish and subscribe. Retained config and the last-will "offline" message come for
+      free.
+    minutes: 0.5
+
+  # ---------------- System design ----------------
+  - layout: section
+    id: sec-system
+    title: System design
+    kicker: Part 5
+    minutes: 0.1
+
+  - layout: figure-full
+    id: system
+    title: Four devices on one closed network
+    figure: fig-fig-system
+    notes: >-
+      (draft) Member 2. Left to right: the person and the reference sensors, the phone app,
+      the local network with the MikroTik router where we cap speed, the hub running Rust
+      and Mosquitto, and the laptop for management. A USB cable gives a baseline link with
+      no Wi-Fi at all.
+    minutes: 0.75
+
+  - layout: evidence
+    id: dataflow
+    title: The phone stops after finding face points; the hub does the rest
+    figure: fig-fig-dataflow
+    notes: >-
+      (draft) Member 2. Every frame is stamped at each step, t0 to t6, so we can split the
+      delay into detection, packing, network and processing. The hub resamples on the
+      capture time t0, not the arrival time, so network jitter does not distort the pulse.
+    minutes: 0.5
+
+  - layout: content
+    id: levels
+    title: Each level sends far less data, but leaves the hub less to check
+    blocks:
+      - figure: fig-fig-levels
+      - bullets:
+          - "L1: whole frame; the hub can change everything later"
+          - "L2: skin crop only; part of the face on the LAN"
+          - "L3: colour averages only; no image leaves the phone"
+    notes: >-
+      (draft) Member 2. This is the main design variable. L1 sends the whole JPEG, L2 a
+      crop around the skin, L3 only nine numbers per frame. These rates are our own rough
+      estimates; the experiment measures the real ones. L3 is also the honest best case:
+      colour averaged before any compression.
+    minutes: 0.5
+
+  - layout: equation
+    id: pos
+    title: "POS step 1: brightness changes cancel, the pulse stays"
+    equation:
+      tex: 'S_1 = G_n - B_n, \qquad S_2 = G_n + B_n - 2R_n'
+      note: "$X_n$ = X ÷ its mean over 1.6 s, for X = R, G, B (Wang et al. 2017)."
+    blocks:
+      - bullets:
+          - "Brightness scales R, G, B equally; zero-sum weights cancel it"
+      - callout:
+          label: Example
+          text: "5% brighter: all become 1.05; $S_1$ and $S_2$ stay 0."
+          kind: info
+      - figure: fig-dia-pos-step1
+    notes: >-
+      (draft) Member 2. POS stands for plane-orthogonal-to-skin. Start with the mean red,
+      green and blue of the skin in each frame. First divide each colour by its own average
+      over a short window of 1.6 seconds, so every trace hovers around 1. Now a change in
+      brightness, from the lamp or from the head moving closer, multiplies all three colours
+      by the same factor. S1 and S2 are two weighted differences whose weights add up to
+      zero, so that common change cancels: in the example, 1.05 minus 1.05 is zero. The
+      pulse does not cancel, because blood absorbs green much more than red or blue, so the
+      pulse changes the colours by different amounts.
+    minutes: 0.75
+
+  - layout: equation
+    id: pos-combine
+    title: "POS step 2: weighting S2 cancels the shine, the pulse adds up"
+    equation:
+      tex: 'h = S_1 + \alpha\,S_2, \qquad \alpha = \frac{\sigma(S_1)}{\sigma(S_2)}'
+      note: "σ = standard deviation over the same window."
+    blocks:
+      - bullets:
+          - "Shine is left in both; α scales S2 so it cancels"
+      - figure: fig-dia-pos-step2
+    notes: >-
+      (draft) Member 2. Step one removes brightness changes, but not shine: the light
+      reflected straight off the skin's surface, which changes when the head turns. Shine
+      is still present in both S1 and S2, and POS is built so that the pulse moves the same
+      way in both while the shine moves the opposite way. Alpha, the ratio of their standard
+      deviations, scales S2 to the same size as S1; adding them then cancels the shine and
+      adds the pulse. This runs on every 1.6-second window, and the windows are overlapped
+      and added into one long pulse trace. Then the band-pass filter and the spectrum peak
+      give beats per minute. Our Python version is the reference: the Rust version must
+      match it within 0.5 bpm on every window. Handing over to Member 3.
+    minutes: 0.75
+
+  # ---------------- Experiment setup ----------------
+  - layout: section
+    id: sec-exp
+    title: Experiment setup
+    kicker: Part 6
+
+  - layout: evidence
+    id: bench
+    title: The bench stays the same for every volunteer
+    figure: fig-fig-bench
+    text: Phone at 0.6 m, flicker-free lamp in front.
+    notes: >-
+      (draft) Member 3. The face must fill a good part of the frame and be lit from the
+      front. The finger sensor, a MAX30102 on an ESP32, is our main reference; the
+      smartwatch is a second check.
+    minutes: 0.5
+
+  - layout: table
+    id: protocol
+    title: Six conditions per volunteer give about 250 paired readings
+    table:
+      header: [Condition, Length, Tests]
+      rows:
+        - ["Still, lamp on, 0.6 m", 2 min, Best case; base for every replay]
+        - ["Still, lamp off", 1 min, Camera noise in dim light]
+        - [Talking (reading aloud), 1 min, Small face movements]
+        - [Slow head turns, 1 min, Motion]
+        - [After 30 s of squats, 2 min, Following a falling heart rate]
+        - ["Still, 1.0 m", 1 min, "Smaller face, fewer skin pixels"]
+    notes: >-
+      (draft) Member 3. Five to eight volunteers across a range of skin tones, about eight
+      minutes each. One 15-second window gives one pair, so one person gives about 32 pairs
+      and eight people about 250. We record each person's skin type and the room light.
+    minutes: 0.75
+
+  - layout: evidence
+    id: replay
+    title: Record once, then test every setting on the same heartbeats
+    figure: fig-dia-experiment-flow
+    text: Live runs add speed caps, delay, loss and faults.
+    notes: >-
+      (draft) Member 3. If each JPEG quality were a new recording, heart rate and movement
+      would change between runs and drown the effect. So each volunteer is recorded once
+      as a high-quality master, and the hub replays it at every other setting. Only things
+      that need the live system, delay, network faults and phone heat, are tested live:
+      speed caps from 20 down to 2 Mbit/s, added delay and loss, Wi-Fi and hub restarts, and
+      a 60-minute endurance run.
+    minutes: 0.75
+
+  # ---------------- Evaluation ----------------
+  - layout: section
+    id: sec-eval
+    title: Evaluation
+    kicker: Part 7
+
+  - layout: evidence
+    id: accuracy
+    title: "Accuracy target: mean error of 5 bpm or less when still and well lit"
+    figure: fig-dia-accuracy-eval
+    text: "≥ 80% within ±5 bpm; Bland–Altman plot [@bland1986statistical]."
+    notes: >-
+      (draft) Member 3. The reference rate comes from the finger sensor's pulse wave over
+      the same 15 seconds, by counting beats. Where finger and watch disagree by more than
+      5 bpm we flag the window instead of dropping it. Coverage is reported beside every
+      accuracy number, because a system that refuses weak readings looks better than it is.
+    minutes: 0.75
+
+  - layout: table
+    id: perf
+    title: Speed and reliability have targets too
+    table:
+      header: [Metric, Target]
+      rows:
+        - ["Frame delay, capture to hub", Median ≤ 150 ms on Wi-Fi]
+        - ["Processing delay, hub to result", Median ≤ 100 ms]
+        - [Hub CPU at L1 and 30 fps, ≤ 70% of total]
+        - [Frames delivered on Wi-Fi, ≥ 99%]
+        - [Reconnect after a drop, ≤ 5 s]
+        - [60 min endurance run, "No crash, memory flat"]
+    notes: >-
+      (draft) Member 3. These targets are our own goals, to be replaced by measurements.
+      Delay uses the time stamps from the data flow slide; delivery comes from frame
+      sequence numbers; reconnect time from the fault tests.
+    minutes: 0.5
+
+  # ---------------- Timeline ----------------
+  - layout: section
+    id: sec-time
+    title: Timeline
+    kicker: Part 8
+
+  - layout: evidence
+    id: timeline
+    title: Three gates keep the plan on track before exams start
+    figure: fig-fig-timeline
+    text: "Gates: 23 Dec · 30 Dec · 1 Jan"
+    notes: >-
+      (draft) Member 3. Exams start on 4 January, so all recording is in the first two
+      weeks. Each gate has a fallback: a Python phone stand-in, Python for the signal step,
+      and booking eight volunteers to get five. Gate 1, 23 Dec: frames with face points
+      reach the hub. Gate 2, 30 Dec: Rust within 0.5 bpm of Python. Gate 3, 1 Jan: at least
+      five volunteer masters stored.
+    minutes: 0.5
+
+  - layout: takeaway
+    id: takeaways
+    points:
+      - "Goal: a camera reads heart rate when the person is still"
+      - "Design: the phone finds the face; the hub does the rest"
+      - "Test: replay one master to price each data saving"
+    notes: >-
+      (draft) Member 3. Three things to remember. Thank you; we are happy to take questions.
+    minutes: 0.75
+
+  - layout: references
+    minutes: 0.1
+
+  - layout: end
+    contact: [IoT in Healthcare course project]
+    minutes: 0.15
+
+  # ---------------- Backup ----------------
+  - layout: table
+    id: risks
+    backup: true
+    minutes: 0.01
+    title: The main risks each have a fallback
+    table:
+      header: [Risk, What we do]
+      rows:
+        - [Kotlin app takes too long, "Gate 1; Python stand-in, same message format"]
+        - [Rust signal chain has subtle bugs, Gate 2 against the Python reference]
+        - [Speed caps do nothing, "Check queue counters; cap with tc on the hub"]
+        - [Clocks drift apart, "Pings every 5 s, resync every 10 min, tap check"]
+        - [Too few volunteers before exams, "Book 8, need 5"]
+
+  - layout: evidence
+    id: clocks
+    backup: true
+    minutes: 0.01
+    title: One clock for every device, or windows compare different beats
+    figure: fig-dia-clock-sync
+    text: A tap on the sensor, seen by the camera, checks alignment.
+
+  - layout: content
+    id: npu
+    backup: true
+    minutes: 0.01
+    title: Face detection runs on the GPU; the NPU is a bonus
+    blocks:
+      - bullets:
+          - MediaPipe gives 478 face points; GPU in one line
+          - The NPU needs Qualcomm's models and our own glue code
+          - Android NNAPI is deprecated
+      - callout: { label: Bonus, text: "Only if the system works by 30 Dec.", kind: info }
+
+  - layout: content
+    id: limits-claim
+    backup: true
+    minutes: 0.01
+    title: What the project cannot claim
+    blocks:
+      - bullets:
+          - Too few volunteers for claims about skin tone or the population
+          - Seated, still, lit adults only; not a medical device
+          - Heart rate only; no breathing, HRV or blood oxygen
+          - Face images cross the LAN unencrypted at L1 and L2

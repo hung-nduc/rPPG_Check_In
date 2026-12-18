@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera heart rate: phone or hub</title>
+<meta name="claude:search" content="A three-week course project plan for measuring heart rate from a camera, comparing processing on a phone with processing on a small home hub computer. It covers the question, the equipment, the method, what gets measured, a day-by-day schedule, risks and deliverables. Styled like a calm journal plate with a pulse-trace figure, tables and a Gantt chart.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a course proposal to read and approve, calm, journal-like (same family as the PPG and PhasePair pages)
+   IDEA a journal plate: one pulse signal, shown as it arrives through each path
+   PICTURE synthetic camera pulse traces from clean phone frames down to a 256 kbit/s stream
+   COLOUR #f6f7f9 ground, white panels; phone path violet, hub path rose, network teal; work areas amber/blue/green
+   TYPE Source Serif 4 600 headings + IBM Plex Sans text + IBM Plex Mono; LAYOUT title + question across the top, traces full width beneath */
+:root{color-scheme:light;--bg:#f6f7f9;--panel:#ffffff;--ink:#1a2230;--mut:#566275;--line:#d3d9e2;--soft:#f1f3f7;--hr:#ae3650;--hr-f:#f8dbe0;--ir:#694cae;--ir-f:#e6ddf6;--rr:#0d7a85;--rr-f:#cfeef0;--hw:#a8700f;--hw-f:#fae6c0;--sp:#2d6cad;--sp-f:#d7e5f6;--ev:#2c7f55;--ev-f:#d6ecdf;--all:#667284;--all-f:#e8ebf0;--serif:"Source Serif 4","Iowan Old Style",Georgia,serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#11151b;--panel:#171c24;--ink:#e2e7ee;--mut:#9ba6b6;--line:#2d3541;--soft:#1c222b;--hr:#e97f95;--hr-f:#4a1f29;--ir:#a68ce8;--ir-f:#2e2551;--rr:#58c6cf;--rr-f:#0f3a40;--hw:#e2ab4c;--hw-f:#46330f;--sp:#70aae8;--sp-f:#1c3451;--ev:#60c08d;--ev-f:#173a2a;--all:#8f9aaa;--all-f:#252c37}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#11151b;--panel:#171c24;--ink:#e2e7ee;--mut:#9ba6b6;--line:#2d3541;--soft:#1c222b;--hr:#e97f95;--hr-f:#4a1f29;--ir:#a68ce8;--ir-f:#2e2551;--rr:#58c6cf;--rr-f:#0f3a40;--hw:#e2ab4c;--hw-f:#46330f;--sp:#70aae8;--sp-f:#1c3451;--ev:#60c08d;--ev-f:#173a2a;--all:#8f9aaa;--all-f:#252c37}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 "IBM Plex Sans","Segoe UI",Helvetica,Arial,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.w{max-width:1180px;margin:0 auto}
+h1,h2,h3{line-height:1.12;letter-spacing:-.01em;text-wrap:balance;margin:0}
+h1,h2{font-family:var(--serif);font-weight:600}
+h2{font-size:clamp(26px,3.2vw,36px);margin-bottom:14px}
+h3{font-size:18px;font-weight:600;margin:22px 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--sp)}
+.lead{font-size:18px;color:var(--mut)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:600;border-bottom:1.5px solid var(--ink)}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+.note{font-size:14px;color:var(--mut)}
+.fig{position:relative;min-height:340px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{paint-order:stroke;stroke:var(--panel);stroke-width:4px;font-family:"IBM Plex Sans",sans-serif}
+code{font-family:var(--mono);font-size:13.5px;overflow-wrap:anywhere}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,48px)}
+.alt{background:var(--panel);border-block:1px solid var(--line)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+@media(max-width:600px){table{font-size:13.5px}th,td{padding:7px 5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);font-weight:700;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.top{border-bottom:1px solid var(--line)}
+.meta{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:14px;color:var(--mut);margin-bottom:18px}
+.meta b{color:var(--ink);font-weight:500}
+h1{font-size:clamp(30px,4.4vw,50px);max-width:22ch;margin-bottom:14px}
+.ask{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end;margin-bottom:22px}
+.ask p{font-size:18px;margin:0}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:2px solid var(--ink)}
+.facts div{padding:10px 12px 0 0}
+.facts b{display:block;font-family:var(--serif);font-size:clamp(24px,3vw,34px);font-weight:600;line-height:1.1}
+.facts span{font-size:13.5px;color:var(--mut)}
+.trace{min-height:320px;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:16px}
+.keys div{border-top:3px solid;padding-top:8px;font-size:15px}
+.keys b{display:block;font-size:17px}
+@media(max-width:760px){.ask{grid-template-columns:1fr}.keys{grid-template-columns:1fr}.trace{min-height:280px}}
+</style>
+<header class="band top"><div class="w">
+  <div class="meta"><span>Course <b>IoT in Healthcare (ET4235E)</b></span><span>Project · <b>3 weeks</b></span><span>Deliverables: <b>report + presentation + demo</b></span><span>Proposal v1 · 11/12/2026</span></div>
+  <h1>Heart rate from a camera: compute it on the phone or on the hub?</h1>
+  <div class="ask">
+    <p>A camera can read the pulse from tiny colour changes in the skin. The same Python code runs in two places: <b style="color:var(--ir)">on a phone</b> that sees clean frames and sends only numbers, and <b style="color:var(--hr)">on a small hub computer</b> that receives compressed video from a network camera. The project measures what each choice costs in accuracy, network traffic, delay and phone battery.</p>
+    <div class="facts"><div><b>2</b><span>processing paths, one code base</span></div><div><b>4</b><span>video bitrates compared with clean frames</span></div><div><b>15</b><span>working days</span></div></div>
+  </div>
+  <div class="fig trace" role="img" aria-label="Simulated camera pulse signal: clean on the phone, then noisier and blockier as the stream bitrate drops to 256 kbit/s"><svg id="tr"></svg></div>
+  <div class="keys">
+    <div style="border-color:var(--ir)"><b>Accuracy</b>How far is the camera reading from a fingertip pulse oximeter, for clean frames and for each stream quality?</div>
+    <div style="border-color:var(--hr)"><b>Cost</b>Bytes per second on the network, delay to a result, phone battery drain and temperature on each path.</div>
+    <div style="border-color:var(--rr)"><b>Bad network</b>What each path loses when packets drop, bandwidth is capped or the cable is pulled.</div>
+  </div>
+  <p class="note" style="margin-top:12px">The figure above is a simulated signal for illustration (72 beats per minute), not measured data.</p>
+</div></header>
+
+<style>
+.nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.nav .scroll{display:flex;gap:4px;max-width:1180px;margin:0 auto;padding:4px max(5vw,16px)}
+.nav a{flex:none;color:var(--ink);text-decoration:none;font-size:14.5px;padding:10px 10px;border-radius:4px}
+.nav a:hover,.nav a:focus-visible{background:var(--soft);outline:2px solid transparent}
+@media(max-width:900px){.nav{position:static}}
+</style>
+<nav class="nav"><div class="scroll">
+  <a href="#question">Question</a><a href="#system">System</a><a href="#method">Method</a><a href="#measures">Measurements</a><a href="#network">Network tests</a><a href="#plan">3-week plan</a><a href="#risks">Risks</a><a href="#deliverables">Deliverables</a><a href="#refs">References</a>
+</div></nav>
+
+<style>
+.q{border-left:3px solid var(--ir);padding:4px 0 4px 16px;font-size:18px;font-weight:500;margin:6px 0 14px}
+</style>
+<section class="band" id="question"><div class="w two">
+  <div>
+    <h2>Where the video is processed decides what a monitor costs</h2>
+    <p>Each heartbeat pushes a little more blood into the skin, which changes its colour very slightly. Averaging the colour of the forehead and cheeks frame by frame gives a pulse wave, much like a fingertip sensor's. This is called remote photoplethysmography (rPPG).</p>
+    <p>In a real monitoring system the video has to be processed somewhere. Sending it to a hub is simple but costs bandwidth, and compression may destroy the tiny colour changes. Processing on the device keeps the signal clean but costs battery and heat.</p>
+    <div class="q">How much accuracy does video compression cost, and is it worth moving the computation onto the device?</div>
+    <p>Using <b>identical code</b> on both paths means any difference comes from where the code runs and what input it gets, not from two different implementations.</p>
+  </div>
+  <div>
+    <h3 style="margin-top:0">Two paths, side by side</h3>
+    <div class="scroll"><table class="stack"><thead><tr><th></th><th>On the device</th><th>On the hub</th></tr></thead><tbody>
+      <tr><td>Camera</td><td>Galaxy S23 (spare phone)</td><td>Hikvision network camera</td></tr>
+      <tr><td>Input</td><td>Clean frames, exposure locked</td><td>Compressed video stream</td></tr>
+      <tr><td>Computes</td><td>Phone, Python in Termux</td><td>Kiosk PC, Python</td></tr>
+      <tr><td>Sends</td><td>Heart rate only, a few bytes per second</td><td>Video, hundreds of kbit/s</td></tr>
+      <tr><td>Costs</td><td>Phone battery and heat</td><td>Network bandwidth, possible accuracy loss</td></tr>
+    </tbody></table></div>
+  </div>
+</div></section>
+
+<style>
+.lanes{display:grid;gap:12px;margin:16px 0 6px}
+.lane{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.st{background:var(--soft);border:1px solid var(--line);border-radius:6px;padding:12px;font-size:14.5px;position:relative;border-left:4px solid var(--c)}
+.st b{display:block;font-size:16px;margin-bottom:2px}
+.st:not(:last-child)::after{content:"";position:absolute;right:-9px;top:50%;width:8px;height:2px;background:var(--ink)}
+.hub{background:var(--panel);border:1.5px solid var(--ink);border-radius:6px;padding:12px 14px;font-size:14.5px;margin-top:2px}
+.hub b{font-size:16px}
+@media(max-width:860px){.lane{grid-template-columns:1fr}.st:not(:last-child)::after{right:auto;left:50%;top:auto;bottom:-9px;width:2px;height:8px}}
+</style>
+<section class="band alt" id="system"><div class="w">
+  <h2>Everything ends at the hub, but only one path sends video</h2>
+  <p class="lead">The kiosk PC is the hub: it collects results from both paths, logs them, shows them on its built-in screen and sends phone alerts. The hEX S router keeps the camera on its own network.</p>
+  <div class="lanes">
+    <div class="lane">
+      <div class="st" style="--c:var(--ir)"><b>Phone camera</b>Exposure, white balance and focus locked</div>
+      <div class="st" style="--c:var(--ir)"><b>Local stream</b>IP Webcam app, maximum quality, on the phone itself</div>
+      <div class="st" style="--c:var(--ir)"><b>Python in Termux</b>Face colour → pulse → heart rate</div>
+      <div class="st" style="--c:var(--ir)"><b>MQTT message</b>Heart rate + timestamp over Wi-Fi</div>
+    </div>
+    <div class="lane">
+      <div class="st" style="--c:var(--hr)"><b>Hikvision camera</b>Powered by the PoE switch; bitrate, resolution and frame rate set per run</div>
+      <div class="st" style="--c:var(--rr)"><b>Own network</b>hEX S: no internet, only the hub can reach it</div>
+      <div class="st" style="--c:var(--hr)"><b>Video stream (RTSP)</b>Compressed H.264 over the cable</div>
+      <div class="st" style="--c:var(--hr)"><b>Python on the hub</b>Same code → heart rate</div>
+    </div>
+    <div class="hub"><b>Hub (kiosk PC):</b> MQTT broker · logs on the 1 TB disk · live screen with both readings and the reference · phone alert when heart rate leaves a set range · ADB over USB to script phone runs and read battery, temperature and CPU</div>
+  </div>
+  <h3>Equipment</h3>
+  <div class="scroll"><table class="stack"><thead><tr><th>Part</th><th>Role</th></tr></thead><tbody>
+    <tr><td>Galaxy S23 (spare)</td><td>Device-side camera and computer. Records clean video in Pro Video mode with locked settings. Controlled from the hub with ADB (Android's command-line control tool)</td></tr>
+    <tr><td>Hikvision IP camera</td><td>Hub-side camera with adjustable stream quality</td></tr>
+    <tr><td>Kiosk PC</td><td>The hub: Debian, i5-7200U, 1024×768 built-in screen, 1 TB disk for recordings and logs</td></tr>
+    <tr><td>PoE switch</td><td>Powers the camera through its network cable</td></tr>
+    <tr><td>MikroTik hEX S</td><td>Separate camera network without internet; simulates packet loss and bandwidth limits</td></tr>
+    <tr><td>Fingertip pulse oximeter or MAX30102</td><td>Reference heart rate</td></tr>
+  </tbody></table></div>
+</div></section>
+
+<style>
+.algos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;margin:6px 0 22px}
+.al{border-top:4px solid var(--sp);padding-top:10px;font-size:15px}
+.al b{display:block;font-size:16px;margin-bottom:4px}
+@media(max-width:860px){.algos{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:520px){.algos{grid-template-columns:1fr}}
+</style>
+<section class="band" id="method"><div class="w">
+  <h2>One algorithm, recorded clips first, live streams second</h2>
+  <div class="algos">
+    <div class="al"><b>1 · Face region</b>Find the face; take the forehead and both cheeks, where skin is thin and well supplied with blood.</div>
+    <div class="al"><b>2 · Colour average</b>Average red, green and blue inside that region for every frame: three slow signals.</div>
+    <div class="al"><b>3 · POS combination</b>Combine the three colours with the POS method (Wang et al., 2017), which cancels most movement and lighting change.</div>
+    <div class="al"><b>4 · Heart rate</b>Keep 0.7–3 Hz (42–180 beats per minute); the strongest frequency over a 10 s sliding window is the heart rate.</div>
+  </div>
+  <div class="two">
+    <div>
+      <h3 style="margin-top:0">Recording sessions</h3>
+      <ul style="margin:0;padding-left:20px">
+        <li>Seated and still, 0.5–1 m from the camera. Steady light: desk lamp on, curtains closed.</li>
+        <li>Camera settings locked once auto-exposure has settled on the face.</li>
+        <li>60-second clips, some at rest and some right after climbing stairs, to cover a range of heart rates.</li>
+        <li>Reference oximeter on a finger with its display in the frame, which keeps both readings in sync.</li>
+        <li>Only my own face, or classmates who agree. Recordings stay on the hub; the camera has no internet access.</li>
+      </ul>
+    </div>
+    <div>
+      <h3 style="margin-top:0">Settings compared</h3>
+      <div class="scroll"><table><thead><tr><th>Source</th><th>Values</th></tr></thead><tbody>
+        <tr><td style="color:var(--ir);font-weight:600">Phone, Pro Video</td><td>Highest bitrate, 1080p, 30 fps (clean baseline)</td></tr>
+        <tr><td style="color:var(--hr);font-weight:600">Camera bitrate</td><td>about 4096, 1024, 512, 256 kbit/s</td></tr>
+        <tr><td style="color:var(--hr);font-weight:600">Camera resolution</td><td>1080p, 720p, lower if available</td></tr>
+        <tr><td style="color:var(--hr);font-weight:600">Camera frame rate</td><td>25, 15, 10 fps</td></tr>
+      </tbody></table></div>
+      <p class="note">One setting changes at a time; the others stay at the camera's best value.</p>
+    </div>
+  </div>
+</div></section>
+
+<section class="band alt" id="measures"><div class="w">
+  <h2>Every result is a number against a reference</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>Measurement</th><th>How</th><th>Reported as</th></tr></thead><tbody>
+    <tr><td><b style="color:var(--ir)">Accuracy</b></td><td>Camera heart rate against the oximeter, window by window</td><td>Mean absolute error (beats per minute), share of time within ±5, Bland–Altman plot</td></tr>
+    <tr><td><b style="color:var(--hr)">Network traffic</b></td><td>Bytes counted on the hub's network interface per path</td><td>kbit/s for each path and setting</td></tr>
+    <tr><td><b style="color:var(--hr)">Delay</b></td><td>Capture timestamp to the moment the result reaches the hub</td><td>Median and 95th percentile, seconds</td></tr>
+    <tr><td><b style="color:var(--ir)">Phone cost</b></td><td>ADB readings during 10-minute runs, Termux on and off</td><td>Battery % per hour, temperature, frame rate over time</td></tr>
+    <tr><td><b style="color:var(--rr)">Bad network</b></td><td>hEX S firewall drops packets at random; bandwidth queue; cable pulled</td><td>Readings lost or late per path</td></tr>
+  </tbody></table></div>
+  <p class="note">Working target for clean phone frames at rest: mean absolute error at most 3 beats per minute. It is my own benchmark, not a medical device standard; if it isn't met, the report gives the real numbers and the likely reasons.</p>
+</div></section>
+
+<style>
+.tests{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:6px}
+.tests div{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:12px 14px;font-size:15px}
+.tests b{display:block;font-family:var(--serif);font-size:20px;color:var(--rr);margin-bottom:4px}
+@media(max-width:760px){.tests{grid-template-columns:1fr}}
+</style>
+<section class="band" id="network"><div class="w">
+  <h2>The router plays a hospital network on a bad day</h2>
+  <p class="lead">Both paths run while the hEX S degrades the link. A monitor that silently drops readings is worse than one that is late, so lost and late readings are counted separately.</p>
+  <div class="tests">
+    <div><b>Packet loss</b>1 %, 5 % and 10 % of packets dropped at random by a firewall rule.</div>
+    <div><b>Bandwidth cap</b>A queue limits the link below the video bitrate; the phone path should barely notice.</div>
+    <div><b>Cable pulled</b>30 seconds offline: does each path recover, and are readings from that time lost?</div>
+  </div>
+  <h3>Camera isolation</h3>
+  <p>Cheap network cameras have a long record of security flaws, as do many medical devices on hospital networks. Before isolation, the router's logs show which addresses the camera tries to contact. After moving it to its own network with no internet access, the same check shows it can reach only the hub.</p>
+</div></section>
+
+<style>
+.gantt{margin:16px 0 8px}
+.gh,.gr{display:grid;grid-template-columns:minmax(0,16em) minmax(0,1fr);gap:12px;align-items:center}
+.gh .wk{display:grid;grid-template-columns:repeat(3,1fr);font-size:13.5px;font-weight:700}
+.gh .wk span{border-left:1px solid var(--line);padding-left:6px}
+.gr{padding:5px 0;border-bottom:1px solid var(--line);font-size:14.5px}
+.gr .tk{position:relative;height:22px;background:repeating-linear-gradient(90deg,transparent 0 calc(20% - 1px),var(--line) calc(20% - 1px) 20%);background-size:33.333% 100%}
+.gr .tk i{position:absolute;top:3px;bottom:3px;border-radius:3px;border:1.5px solid var(--s);background:var(--f)}
+.gr .tk em{position:absolute;top:-1px;font-style:normal;font-size:15px;line-height:22px;transform:translateX(-50%)}
+.leg{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin-top:8px}
+.leg span::before{content:"";display:inline-block;width:18px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--f);border:1.5px solid var(--s)}
+.wks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:22px}
+.wks div{border-top:1.5px solid var(--ink);padding-top:8px;font-size:15px}
+.wks ul{margin:6px 0 0;padding-left:18px}
+.ms{display:block;margin-top:8px;font-weight:600}
+.stretch{margin-top:20px;border:1.5px dashed var(--line);border-radius:6px;padding:12px 16px;font-size:15px}
+@media(max-width:760px){.gh,.gr{grid-template-columns:minmax(0,1fr)}.gh>span:first-child{display:none}.gr{gap:4px}.wks{grid-template-columns:1fr}}
+</style>
+<section class="band alt" id="plan"><div class="w">
+  <h2>Three weeks: working code on recordings before anything goes live</h2>
+  <p class="lead">15 working days. The compression result on recorded clips is the core; the live system and network tests build on it.</p>
+  <div class="gantt">
+    <div class="gh"><span></span><div class="wk"><span>Week 1</span><span>Week 2</span><span>Week 3</span></div></div>
+    <div id="gt"></div>
+  </div>
+  <div class="leg"><span style="--s:var(--hw);--f:var(--hw-f)">Setup and hardware</span><span style="--s:var(--sp);--f:var(--sp-f)">Code</span><span style="--s:var(--ev);--f:var(--ev-f)">Measurement</span><span style="--s:var(--rr);--f:var(--rr-f)">Network</span><span style="--s:var(--all);--f:var(--all-f)">Writing</span><span>◆ checkpoint</span></div>
+  <div class="wks">
+    <div><b>Week 1 · Cameras and the reference code</b><ul>
+      <li>Reset the camera password, power it by PoE, check the stream reaches the hub</li>
+      <li>Phone: battery charge limit on, ADB from the hub, Termux and IP Webcam installed</li>
+      <li>Record the clip set with the oximeter running; write the Python code on the laptop</li></ul>
+      <span class="ms">◆ Day 5: first error table on clean phone clips</span></div>
+    <div><b>Week 2 · Live system</b><ul>
+      <li>Hub: MQTT broker, live heart rate from the camera stream, logging</li>
+      <li>Phone: same code live in Termux, results over MQTT</li>
+      <li>Hub screen and phone alerts; ADB scripts; compression and phone-cost runs</li></ul>
+      <span class="ms">◆ Day 10: both paths live; data collection closed</span></div>
+    <div><b>Week 3 · Network, results, write-up</b><ul>
+      <li>Camera isolation; packet loss, bandwidth and cable tests</li>
+      <li>Charts: error against bitrate, resolution and frame rate; costs per path</li>
+      <li>Report, slides, rehearsal with a short live demo if it is reliable</li></ul>
+      <span class="ms">◆ Day 15: report submitted, presentation</span></div>
+  </div>
+  <div class="stretch"><b>Stretch goal, only if ahead after day 10:</b> a minimal Android app (Kotlin) that sets exact ISO, shutter and white balance, keeps the face in a fixed box and sends only the colour averages. It would replace Termux on the device path.</div>
+</div></section>
+
+<section class="band" id="risks"><div class="w">
+  <h2>Each risk has a fallback that keeps the core result</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>Risk</th><th>Sign</th><th>Fallback</th></tr></thead><tbody>
+    <tr><td>Camera password can't be reset, or the camera isn't PoE</td><td>No stream by day 2</td><td>The phone plays the network camera, streaming compressed video at chosen bitrates</td></tr>
+    <tr><td>Heart-rate code unreliable on live video</td><td>Large error even on clean clips</td><td>Comparison on recorded clips only; the live system shows the pipeline working</td></tr>
+    <tr><td>Termux can't run the code well</td><td>Frame rate far below the camera's</td><td>Phone sends only the colour averages; the hub computes the rest</td></tr>
+    <tr><td>Phone overheats; the worn battery swells</td><td>Temperature climbing, back lifting</td><td>Charge limit on, temperature logged, stop using the phone if the back lifts</td></tr>
+    <tr><td>Not enough time</td><td>Day 10 without both paths live</td><td>Drop the network tests first, then camera isolation</td></tr>
+    <tr><td>Live demo fails during the presentation</td><td>Hub or phone unreachable</td><td>Recorded demo video and replay from logs</td></tr>
+  </tbody></table></div>
+</div></section>
+
+<section class="band alt" id="deliverables"><div class="w two">
+  <div>
+    <h2>Deliverables</h2>
+    <h3>Report</h3>
+    <ol style="padding-left:20px;margin:0">
+      <li>Problem and question</li>
+      <li>Background: camera pulse measurement, video compression, edge and hub processing</li>
+      <li>System design: both paths, the hub, the camera network</li>
+      <li>Method: algorithm, recording sessions, settings, measurements</li>
+      <li>Results: accuracy by setting, costs per path, bad-network tests, isolation</li>
+      <li>Discussion: where processing should happen, and limits</li>
+      <li>Conclusion and future work</li>
+      <li>Appendix: settings, scripts, how to rerun</li>
+    </ol>
+    <h3>Other</h3>
+    <p>Python code for both paths and the hub, ADB scripts, logs and charts. Face recordings stay private and are not uploaded.</p>
+  </div>
+  <div>
+    <h3 style="margin-top:0">Presentation (about 10 slides)</h3>
+    <div class="scroll"><table><thead><tr><th class="n">#</th><th>Content</th></tr></thead><tbody id="sl"></tbody></table></div>
+  </div>
+</div></section>
+
+<section class="band" id="refs"><div class="w">
+  <h2>References</h2>
+  <ol style="padding-left:20px">
+    <li>Wang W., den Brinker A. C., Stuijk S., de Haan G., “Algorithmic Principles of Remote PPG,” <i>IEEE Transactions on Biomedical Engineering</i>, vol. 64, no. 7, pp. 1479–1491, 2017. <a href="https://doi.org/10.1109/TBME.2016.2609282">doi:10.1109/TBME.2016.2609282</a></li>
+  </ol>
+  <p class="note">Further sources on compression and rPPG are added once the literature check is done.</p>
+</div></section>
+
+<script>
+{
+const col=v=>`var(${v})`;
+/* hero: same pulse through four inputs */
+const tr=document.getElementById('tr');
+const rows=[['Phone, clean frames','--ir',0,0],['Stream 4096 kbit/s','--hr',.12,0],['Stream 1024 kbit/s','--hr',.3,.08],['Stream 256 kbit/s','--hr',.75,.25]];
+const pulse=t=>{const ph=(t%(60/72))/(60/72);return Math.exp(-((ph-.25)**2)/.01)+.35*Math.exp(-((ph-.55)**2)/.012)};
+const rnd=s=>{const x=Math.sin(s*12.9898)*43758.5453;return x-Math.floor(x)};
+const drawT=()=>{const W=tr.clientWidth,H=tr.clientHeight,nar=W<520;const L=16,R=nar?16:170,T=nar?24:14,B=28,secs=nar?5:8;
+  const sx=t=>L+t/secs*(W-L-R),rh=(H-T-B)/rows.length,N=Math.round(W-L-R);let s='';
+  rows.forEach((r,k)=>{const y0=T+k*rh,amp=rh*.32,mid=y0+rh*.55;let d='',hold=0;
+    for(let i=0;i<=N;i++){const t=i/N*secs;let v=pulse(t)-.4;v+=r[2]*(rnd(i*.7+k)-.5)*.9;
+      if(r[3]&&i%Math.round(8+r[3]*60)===0)hold=(rnd(i+k*99)-.5)*r[3]*2.4;v+=hold;
+      d+=(i?'L':'M')+sx(t).toFixed(1)+','+(mid-v*amp).toFixed(1)}
+    s+=`<line x1="${L}" x2="${W-R}" y1="${y0+rh}" y2="${y0+rh}" stroke="${col('--line')}"/>`;
+    s+=`<path d="${d}" fill="none" stroke="${col(r[1])}" stroke-width="${k?1.8:2.6}" opacity="${k?1-k*.12:1}"/>`;
+    s+=nar?`<text x="${L}" y="${y0+12}" font-size="13" font-weight="600" fill="${col(r[1])}">${r[0]}</text>`
+          :`<text x="${W-R+12}" y="${mid+4}" font-size="14" font-weight="600" fill="${col(r[1])}">${r[0]}</text>`});
+  for(let k=0;k<=secs;k+=nar?1:2)s+=`<text x="${sx(k)}" y="${H-8}" text-anchor="middle" font-size="13" fill="${col('--mut')}">${k} s</text>`;
+  tr.innerHTML=s};
+const ro1=new ResizeObserver(drawT);ro1.observe(tr);
+
+/* gantt */
+const C={h:'hw',c:'sp',m:'ev',n:'rr',w:'all'};
+const tasks=[['Camera reset, PoE, stream to hub','h',1,2],['Phone: ADB, Termux, IP Webcam, charge limit','h',1,2],['Record clip set with reference','m',3,4],['Python heart-rate code on clips','c',2,5,5],['Hub: MQTT broker, live stream, logging','c',6,8],['Phone: same code live in Termux','c',7,9],['Hub screen and phone alerts','c',8,9],['ADB scripts; compression and phone-cost runs','m',8,10,10],['Camera isolation on the hEX S','n',11,11],['Packet loss, bandwidth, cable tests','n',11,12],['Charts and analysis','m',12,13],['Report','w',12,14,14],['Slides and rehearsal','w',14,15,15]];
+document.getElementById('gt').innerHTML=tasks.map(t=>`<div class="gr"><span>${t[0]}</span><span class="tk"><i style="left:${(t[2]-1)/15*100}%;width:${(t[3]-t[2]+1)/15*100}%;--s:var(--${C[t[1]]});--f:var(--${C[t[1]]}-f)"></i>${t[4]?`<em style="left:${t[4]/15*100}%">◆</em>`:''}</span></div>`).join('');
+
+/* slides */
+const slides=['The question: phone or hub?','How a camera sees the pulse','System: two paths and the hub','Method: algorithm, sessions, settings','Accuracy against video quality','Costs: traffic, delay, phone battery and heat','Bad network and camera isolation','Live demo (recorded backup)','Where processing should happen','Limits and future work'];
+document.getElementById('sl').innerHTML=slides.map((x,i)=>`<tr><td class="n">${i+1}</td><td>${x}</td></tr>`).join('');
+}
+</script>
+</body>
+</html>

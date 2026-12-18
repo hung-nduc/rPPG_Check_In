@@ -1,0 +1,10 @@
+digraph G { rankdir=LR; bgcolor="transparent"; pad=0.15; nodesep=0.25; ranksep=0.55;
+ node [shape=box style="rounded,filled" fontname="Segoe UI" fontsize=24 penwidth=2.5 margin="0.2,0.12"];
+ edge [color="#555a62" penwidth=2.5 arrowsize=1.1];
+ rgb [label=<<b>Skin colour per frame</b><br/><font color="#b03a52">R</font>, <font color="#2c7f55">G</font>, <font color="#2d6cad">B</font> averaged over<br/>forehead + cheeks>, fillcolor="#dbe7f5" color="#2d6cad"];
+ norm [label=<<b>Normalise</b><br/>÷ own mean over 1.6 s<br/>→ R<sub>n</sub>, G<sub>n</sub>, B<sub>n</sub> ≈ 1>, fillcolor="#d9ecdf" color="#2c7f55"];
+ s1 [label=<<b>S<sub>1</sub> = G<sub>n</sub> − B<sub>n</sub></b><br/>weights +1, −1 → sum 0>, fillcolor="#d9ecdf" color="#2c7f55"];
+ s2 [label=<<b>S<sub>2</sub> = G<sub>n</sub> + B<sub>n</sub> − 2R<sub>n</sub></b><br/>weights +1, +1, −2 → sum 0>, fillcolor="#d9ecdf" color="#2c7f55"];
+ out [label=<<b>Left in S<sub>1</sub>, S<sub>2</sub></b><br/>pulse (green-heavy)<br/>+ skin shine>, fillcolor="#e8e1f4" color="#694cae"];
+ rgb -> norm; norm -> s1; norm -> s2; s1 -> out; s2 -> out;
+}

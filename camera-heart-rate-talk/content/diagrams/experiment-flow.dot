@@ -1,0 +1,12 @@
+digraph G { rankdir=TB; bgcolor="transparent"; pad=0.2; nodesep=0.7; ranksep=0.6;
+ node [shape=box style="rounded,filled" fontname="Segoe UI" fontsize=20 penwidth=2.5 margin="0.22,0.14" width=3.4];
+ edge [color="#555a62" penwidth=2.5 arrowsize=1.1];
+ s [label=<<b>1. Record once</b><br/>6 conditions, ~8 min<br/>per volunteer>, fillcolor="#ece7de" color="#6f6a60"];
+ m [label=<<b>2. Store an L1 master</b><br/>640×480, JPEG 95, 30 fps<br/>+ finger pulse wave>, fillcolor="#dbe7f5" color="#2d6cad"];
+ r [label=<<b>3. Replay on the hub</b><br/>one setting at a time:<br/>JPEG quality · resolution<br/>level · frame rate · algorithm>, fillcolor="#d9ecdf" color="#2c7f55"];
+ c [label=<<b>4. Compare every 15 s</b><br/>camera vs finger sensor<br/>on the same heartbeats>, fillcolor="#f7e7c6" color="#a06a0c"];
+ o [label=<<b>5. Cost of each setting</b><br/>error · coverage · SNR<br/>vs bytes sent>, fillcolor="#e8e1f4" color="#694cae"];
+ {rank=same; s; m; r}
+ {rank=same; o; c}
+ s->m->r; r->c; c->o;
+}

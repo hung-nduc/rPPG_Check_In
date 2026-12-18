@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Camera heart rate project plan</title>
+<meta name="claude:search" content="A tabbed technical plan for a three-week student IoT project that measures heart rate from face video (remote photoplethysmography, rPPG). It covers a literature summary, a use case, a stack evaluation, system and technical design with diagrams, the experiment, evaluation of accuracy, performance and reliability, a timeline with risks, and a conclusion. Styled as a design document with architecture figures.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=Source+Serif+4:opsz,wght@8..60,600&display=swap">
+<style>
+:root{
+  color-scheme:light;
+  --measure:78ch;
+  --bg:#f6f3ec; --panel:#fffdf9; --fg:#34383e; --muted:#676c73; --line:#555a62; --rule:#ddd6ca; --acc:#2d6cad;
+  --ph-f:#dbe7f5; --ph-s:#2d6cad; --ki-f:#d9ecdf; --ki-s:#2c7f55; --la-f:#e8e1f4; --la-s:#694cae;
+  --rf-f:#f7e7c6; --rf-s:#a06a0c; --nw-f:#ece7de; --nw-s:#6f6a60; --mq:#0d7a85; --bad:#b03a52; --good:#2c7f55; --warn:#a06a0c;
+  --serif:"Source Serif 4","Iowan Old Style",Georgia,serif;
+  --sans:"IBM Plex Sans","Segoe UI",Helvetica,Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;
+  --bg:#1b1d21; --panel:#23262b; --fg:#d9dcdf; --muted:#a2a7ae; --line:#b3b8bf; --rule:#383c43; --acc:#79aee8;
+  --ph-f:#1f3450; --ph-s:#79aee8; --ki-f:#1a3a2b; --ki-s:#66c495; --la-f:#2f2852; --la-s:#ab93e8;
+  --rf-f:#47350f; --rf-s:#e2ad52; --nw-f:#2c2b28; --nw-s:#a7a296; --mq:#5cc7d0; --bad:#ec8399; --good:#66c495; --warn:#e2ad52}}
+:root[data-theme=dark]{color-scheme:dark;
+  --bg:#1b1d21; --panel:#23262b; --fg:#d9dcdf; --muted:#a2a7ae; --line:#b3b8bf; --rule:#383c43; --acc:#79aee8;
+  --ph-f:#1f3450; --ph-s:#79aee8; --ki-f:#1a3a2b; --ki-s:#66c495; --la-f:#2f2852; --la-s:#ab93e8;
+  --rf-f:#47350f; --rf-s:#e2ad52; --nw-f:#2c2b28; --nw-s:#a7a296; --mq:#5cc7d0; --bad:#ec8399; --good:#66c495; --warn:#e2ad52}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:90px}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:16.5px;line-height:1.7;overflow-x:clip;
+  padding-block:36px 72px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:26px}
+.prose{max-width:var(--measure);display:flex;flex-direction:column;gap:12px}
+h1{font-family:var(--serif);font-weight:600;font-size:clamp(1.9rem,4.2vw,2.6rem);line-height:1.12;margin:0;text-wrap:balance}
+h2{font-family:var(--serif);font-weight:600;font-size:1.42rem;line-height:1.25;margin:0;text-wrap:balance}
+h3{margin:10px 0 0;font-size:1.06rem;font-weight:600}
+p,ul,ol,dl{margin:0}
+ul,ol{padding-left:1.3em}
+li+li{margin-top:4px}
+a{color:var(--acc)}
+.kicker{font-size:.9rem;color:var(--muted)}
+code,.mono{font-family:var(--mono);font-size:.88em}
+section{display:flex;flex-direction:column;gap:14px;border-top:1px solid var(--rule);padding-top:24px}
+figure{margin:0;display:flex;flex-direction:column;gap:10px}
+.plate{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:10px}
+.scroll{overflow-x:auto}
+svg{display:block;width:100%;height:auto}
+figcaption{max-width:var(--measure);font-size:.95rem}
+figcaption b{font-family:var(--serif)}
+.src{font-size:.88rem;color:var(--muted);max-width:var(--measure)}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;font-size:.93rem;line-height:1.55;font-variant-numeric:tabular-nums;width:100%}
+th,td{padding:7px 12px;text-align:left;border-bottom:1px solid var(--rule);vertical-align:top}
+thead th{font-weight:600;border-bottom:1.5px solid var(--line);white-space:nowrap}
+td.n,th.n{text-align:right;white-space:nowrap}
+.eq{font-family:var(--mono);font-size:.92rem;padding:10px 14px;background:var(--panel);border:1px solid var(--rule);border-radius:6px;line-height:1.9;overflow-x:auto;max-width:var(--measure)}
+.note{background:var(--panel);border:1px solid var(--rule);border-left:4px solid var(--acc);border-radius:6px;padding:12px 16px;max-width:var(--measure)}
+.note.warn{border-left-color:var(--warn)}
+.note h3{margin:0 0 4px}
+.status{background:var(--panel);border:1px solid var(--rule);border-left:4px solid var(--acc);border-radius:6px;padding:14px 18px;display:flex;flex-direction:column;gap:10px}
+.status-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.status-head h2{font-size:1.15rem}
+.asof{font-family:var(--mono);font-size:.82rem;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.card h3{margin:0}
+.card p,.card li{font-size:.95rem}
+.ok{color:var(--good);font-weight:600}.mid{color:var(--warn);font-weight:600}.no{color:var(--bad);font-weight:600}
+dl.terms{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;max-width:var(--measure)}
+dl.terms dt{font-weight:600}
+dl.terms dd{margin:0}
+@media (max-width:560px){dl.terms{grid-template-columns:1fr;gap:2px}dl.terms dd{margin-bottom:8px}}
+/* bars */
+.bars{display:flex;flex-direction:column;gap:10px;max-width:900px}
+.bar-row{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) minmax(0,8.5rem);gap:12px;align-items:center;font-size:.93rem}
+.bar-track{background:var(--nw-f);border-radius:4px;height:18px;overflow:hidden}
+.bar-fill{height:100%;background:var(--ph-s);border-radius:4px}
+.bar-row .v{font-family:var(--mono);font-size:.85rem;text-align:right}
+@media (max-width:620px){.bar-row{grid-template-columns:1fr}.bar-row .v{text-align:left}}
+/* gantt */
+.gantt{display:flex;flex-direction:column;gap:6px}
+.g-head,.g-row{display:grid;grid-template-columns:minmax(0,16rem) minmax(0,1fr);gap:12px;align-items:center;font-size:.92rem}
+.g-scale{display:grid;grid-template-columns:repeat(3,1fr);font-size:.82rem;color:var(--muted);border-left:1px solid var(--rule)}
+.g-scale span{padding-left:6px;border-right:1px solid var(--rule)}
+.g-track{position:relative;height:22px;background:var(--nw-f);border-radius:4px}
+.g-seg{position:absolute;top:3px;bottom:3px;border-radius:3px}
+.g-seg.p{background:var(--ph-s)}.g-seg.k{background:var(--ki-s)}.g-seg.l{background:var(--la-s)}.g-seg.r{background:var(--rf-s)}.g-seg.m{background:var(--bad)}
+@media (max-width:620px){.g-head,.g-row{grid-template-columns:1fr}.g-head>span:first-child{display:none}}
+/* svg */
+svg text{font-family:var(--sans);fill:var(--fg)}
+.xt{font-size:13px;font-weight:600}.xs{font-size:12px}.xm{font-size:11.5px;font-family:var(--mono)}.xn{font-size:11.5px;fill:var(--muted)}
+.b{stroke-width:1.5}
+.ph{fill:var(--ph-f);stroke:var(--ph-s)}.ki{fill:var(--ki-f);stroke:var(--ki-s)}.la{fill:var(--la-f);stroke:var(--la-s)}
+.rf{fill:var(--rf-f);stroke:var(--rf-s)}.nw{fill:var(--nw-f);stroke:var(--nw-s)}.pn{fill:var(--panel);stroke:var(--rule)}
+.dash{stroke-dasharray:6 4}
+.arr{fill:none;stroke:var(--line);stroke-width:1.5}
+.arr.ws{stroke:var(--ph-s);stroke-width:2.2}
+.arr.mq{stroke:var(--mq);stroke-width:1.8;stroke-dasharray:5 4}
+.arr.ht{stroke:var(--la-s);stroke-width:1.8}
+.af{fill:var(--line)}.awf{fill:var(--ph-s)}.amf{fill:var(--mq)}.ahf{fill:var(--la-s)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.86rem;list-style:none;padding:0}
+.legend li{display:flex;align-items:center;gap:7px;margin:0}
+.sw{width:22px;height:14px;border-radius:3px;border:1.5px solid;flex:none}
+.sw.ln{height:0;border-width:2.5px 0 0 0;border-radius:0}
+/* tab bar */
+.bar{position:sticky;top:0;z-index:5;display:flex;align-items:flex-end;gap:10px 16px;flex-wrap:wrap;background:var(--bg);border-bottom:1px solid var(--rule);padding-top:8px}
+.tabs{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px 0;flex:1;font-size:.93rem}
+.tgroup{display:flex;flex-direction:column;padding:0 14px;border-left:1px solid var(--rule)}
+.tgroup:first-child{padding-left:0;border-left:0}
+.tglabel{font-size:.74rem;color:var(--muted);line-height:1.2;white-space:nowrap}
+.tgroup.on .tglabel{color:var(--acc);font-weight:600}
+.tgl{display:flex;flex-wrap:wrap;gap:0 14px}
+.tabs a{color:var(--muted);text-decoration:none;padding:3px 0 8px;border-bottom:2px solid transparent;white-space:nowrap}
+.tabs a:hover{color:var(--fg)}
+.tabs a[aria-selected=true]{color:var(--fg);font-weight:600;border-bottom-color:var(--acc)}
+.tabs a:focus-visible,.ctl button:focus-visible,.tabsel:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.tabsel{display:none;font:inherit;font-size:16px;min-height:44px;padding:6px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--panel);color:var(--fg);flex:1;margin-bottom:8px}
+.ctl{display:inline-flex;border:1px solid var(--rule);border-radius:6px;overflow:hidden;margin-bottom:6px;flex:none}
+.ctl button{font:inherit;font-size:.86rem;min-height:36px;padding:4px 11px;border:0;background:transparent;color:var(--muted);cursor:pointer}
+.ctl button+button{border-left:1px solid var(--rule)}
+.ctl button[aria-pressed=true]{background:var(--panel);color:var(--fg);font-weight:600}
+.ctl button:disabled{color:var(--rule);cursor:default}
+@media (max-width:820px){.tabs{display:none}.tabsel{display:block}}
+.panel{display:flex;flex-direction:column;gap:28px;scroll-margin-top:80px}
+.panel>section:first-of-type{border-top:0;padding-top:0}
+.ptitle{display:none}
+.tabbed .panel[data-off]{display:none}
+main:not(.tabbed) .ptitle{display:block;font-family:var(--serif);font-size:1.6rem;border-top:2px solid var(--fg);padding-top:18px}
+.next{border-top:1px solid var(--rule);padding-top:14px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:.95rem}
+main:not(.tabbed) .next{display:none}
+@media (max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:8em;margin-inline-start:-8.5em;white-space:normal;color:var(--muted);font-weight:600}.stack td:empty{display:none}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main class="tabbed" id="main">
+<header class="prose">
+<p class="kicker">IoT in Healthcare course project · three weeks · plan and design</p>
+<h1>Heart rate from a face camera, as a small closed IoT system</h1>
+<p>A phone films a seated person's face, finds the face, and sends each frame with its face points to a hub PC. The hub turns the tiny colour changes of the skin into a heart rate, shows it on its screen, stores it, and publishes it to a management laptop. A finger pulse sensor and a smartwatch record the true heart rate at the same time, so the system's accuracy can be measured, along with its delay, network use and how well it survives a bad network.</p>
+<p>This method is called <strong>remote photoplethysmography (rPPG)</strong>: photoplethysmography is measuring the pulse from light reflected by the skin, and "remote" means the camera does not touch the person.</p>
+</header>
+
+<section class="status" aria-labelledby="st-h">
+<div class="status-head"><h2 id="st-h">Where the plan stands</h2><span class="asof">as of 2026-12-18</span></div>
+<p><strong>Decided:</strong> phone finds the face and face points only; the hub does all signal processing; frames travel over WebSocket, everything else over MQTT; the finger sensor is the main reference, the watch a second check; heart rate is compared every 15 s; face detection runs on the phone's GPU, with the NPU as a bonus experiment.</p>
+<p><strong>To confirm before week 1 ends:</strong> the hub's CPU (i5-7500U or i5-7200U in earlier notes) and its network port (100 Mbit/s or 1 Gbit/s); which Wi-Fi access point the phone joins and whether its traffic passes through the hEX S; the watch model and whether it can export heart rate with times; the report and talk dates.</p>
+<p><strong>Changed from the 11 December plan:</strong> a small Kotlin phone app replaces the IP Webcam app plus Python in Termux, because only an app can lock exposure and white balance and stamp each frame; the hub moves from Python to Rust; the Hikvision IP camera leaves the core experiment. The finger sensor reference and the phone-versus-hub question stay.</p>
+</section>
+
+<div class="bar">
+<nav class="tabs" role="tablist" aria-label="Parts of this plan">
+<div class="tgroup"><span class="tglabel">Background</span><div class="tgl"><a role="tab" id="tab-overview" href="#overview" aria-controls="panel-overview">Overview</a><a role="tab" id="tab-literature" href="#literature" aria-controls="panel-literature">Literature</a><a role="tab" id="tab-usecase" href="#usecase" aria-controls="panel-usecase">Use case</a></div></div>
+<div class="tgroup"><span class="tglabel">Design</span><div class="tgl"><a role="tab" id="tab-stack" href="#stack" aria-controls="panel-stack">Stack</a><a role="tab" id="tab-system" href="#system" aria-controls="panel-system">System</a><a role="tab" id="tab-technical" href="#technical" aria-controls="panel-technical">Technical</a></div></div>
+<div class="tgroup"><span class="tglabel">Testing</span><div class="tgl"><a role="tab" id="tab-experiment" href="#experiment" aria-controls="panel-experiment">Experiment</a><a role="tab" id="tab-evaluation" href="#evaluation" aria-controls="panel-evaluation">Evaluation</a></div></div>
+<div class="tgroup"><span class="tglabel">Wrap-up</span><div class="tgl"><a role="tab" id="tab-timeline" href="#timeline" aria-controls="panel-timeline">Timeline and risks</a><a role="tab" id="tab-conclusion" href="#conclusion" aria-controls="panel-conclusion">Conclusion</a><a role="tab" id="tab-sources" href="#sources" aria-controls="panel-sources">Sources</a></div></div>
+</nav>
+<select id="tabsel" class="tabsel" aria-label="Go to part of this plan">
+<optgroup label="Background"><option value="overview">Overview</option><option value="literature">Literature review</option><option value="usecase">Use case</option></optgroup>
+<optgroup label="Design"><option value="stack">Stack evaluation</option><option value="system">System design and diagrams</option><option value="technical">Technical design in detail</option></optgroup>
+<optgroup label="Testing"><option value="experiment">Experiment and setup</option><option value="evaluation">Evaluation</option></optgroup>
+<optgroup label="Wrap-up"><option value="timeline">Timeline and risks</option><option value="conclusion">Conclusion</option><option value="sources">Sources</option></optgroup>
+</select>
+<div class="ctl" role="group" aria-label="Previous or next part"><button type="button" id="prev" aria-label="Previous part">←</button><button type="button" id="next" aria-label="Next part">→</button></div>
+<div class="ctl" role="group" aria-label="How to show the page"><button type="button" id="v-tabs" aria-pressed="true">Tabs</button><button type="button" id="v-scroll" aria-pressed="false">Scroll</button></div>
+<div class="ctl" role="group" aria-label="Colour theme"><button type="button" id="t-light" aria-pressed="false">Light</button><button type="button" id="t-dark" aria-pressed="false">Dark</button></div>
+</div>
+
+<!-- ============ OVERVIEW ============ -->
+<div class="panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" data-tab="overview">
+<h2 class="ptitle">Overview</h2>
+<section>
+<div class="prose"><h2>The plan in five sentences</h2>
+<ol>
+<li><strong>Question:</strong> how accurate, fast and robust is camera heart rate when the camera device only finds the face and a hub on the local network does the rest, and how much does compressing or trimming what the phone sends cost?</li>
+<li><strong>System:</strong> Galaxy S23 (Kotlin app) → Wi-Fi and MikroTik hEX S → kiosk PC hub (Rust, Mosquitto) → laptop for management (browser, Python).</li>
+<li><strong>Reference:</strong> MAX30102 finger sensor on an ESP32, publishing its pulse wave over MQTT on the same clock; the smartwatch as a second check.</li>
+<li><strong>Experiment:</strong> 5 to 8 seated volunteers, about 8 minutes each under still, dim, talking, head-turn and after-exercise conditions; each session is stored once at high quality and replayed through the hub at lower quality, smaller crops and lower frame rates, so every setting is tested on the same heartbeats.</li>
+<li><strong>Results:</strong> heart rate error every 15 s (MAE, RMSE, share within 5 bpm, Bland–Altman), delay from camera to screen, network use, hub and phone load, and recovery from dropped Wi-Fi and lost messages.</li>
+</ol></div>
+</section>
+<section>
+<div class="prose"><h2>Is the section list sound?</h2>
+<p>Yes. The seven sections asked for cover what an IoT report needs. Three tabs are added: <a href="#stack">Stack</a>, because the language and protocol choices need their reasons written down before building; <a href="#timeline">Timeline and risks</a>, because three weeks with exams starting in early January needs fallbacks; and <a href="#sources">Sources</a>, so every claim can be checked.</p></div>
+<dl class="terms">
+<dt><a href="#literature">Literature</a></dt><dd>How rPPG works, how accurate it is, its limits and what can be improved; summarised from the full review.</dd>
+<dt><a href="#usecase">Use case</a></dt><dd>A contact-free check-in station, and the requirements it sets.</dd>
+<dt><a href="#stack">Stack</a></dt><dd>Kotlin, Rust and Python each with one job; WebSocket and MQTT each with one job; how the S23 runs face detection.</dd>
+<dt><a href="#system">System</a></dt><dd>The devices, the data flow per frame, the three levels of what the phone sends.</dd>
+<dt><a href="#technical">Technical</a></dt><dd>Message formats, topics, the signal chain with its formulas, clocks, storage, screens and settings.</dd>
+<dt><a href="#experiment">Experiment</a></dt><dd>Bench layout, volunteer protocol, replay sweeps and live network tests.</dd>
+<dt><a href="#evaluation">Evaluation</a></dt><dd>Accuracy, performance and reliability metrics, targets and how each is computed.</dd>
+<dt><a href="#timeline">Timeline and risks</a></dt><dd>Three weeks day by day, fallbacks and what could go wrong.</dd>
+<dt><a href="#conclusion">Conclusion</a></dt><dd>What the project can claim, its limits and future work.</dd>
+</dl>
+</section>
+<section>
+<div class="prose"><h2>Words used on this page</h2></div>
+<dl class="terms">
+<dt>rPPG</dt><dd>Heart rate from the skin's colour in ordinary video. Each heartbeat changes the skin's reflected green and red light by well under 1%.</dd>
+<dt>Face points (landmarks)</dt><dd>Fixed points on the face, such as eye corners and the nose tip, found in each frame. They mark where the forehead and cheeks are.</dd>
+<dt>ROI</dt><dd>Region of interest: an area of skin, such as the forehead, whose colour is averaged each frame.</dd>
+<dt>JPEG quality</dt><dd>A 1 to 100 setting for how much a JPEG image is compressed; lower means smaller files and more lost detail.</dd>
+<dt>WebSocket</dt><dd>A lasting two-way connection that starts as an ordinary web (HTTP) request, good for a steady stream of binary messages.</dd>
+<dt>MQTT</dt><dd>A light publish and subscribe protocol: devices publish small messages to named topics on a broker, and anyone subscribed receives them.</dd>
+<dt>Broker</dt><dd>The MQTT server that passes messages on; here Mosquitto on the hub.</dd>
+<dt>bpm</dt><dd>Beats per minute.</dd>
+<dt>MAE, RMSE</dt><dd>Mean absolute error and root mean square error between camera and reference heart rate, in bpm.</dd>
+</dl>
+</section>
+<p class="next"><span></span><a href="#literature">Next: Literature →</a></p>
+</div>
+
+<!-- ============ LITERATURE ============ -->
+<div class="panel" id="panel-literature" role="tabpanel" aria-labelledby="tab-literature" data-tab="literature" data-off>
+<h2 class="ptitle">Literature review</h2>
+<section>
+<div class="prose">
+<h2>Camera heart rate works when the person is still and well lit</h2>
+<p>This tab sums up the full review written for this project on 15 December, <a href="https://claude.ai/artifact/DgQNuH5B9QyyWG3u13k5vV" target="_blank" rel="noopener">Camera heart rate (rPPG): literature review for the IoT project</a>, which has about 45 checked references. Read that for details; the numbers below come from it.</p>
+<h3>How it works</h3>
+<p>Each heartbeat pushes more blood into the skin's small vessels. Blood absorbs light, most strongly green, so the skin reflects slightly less green at each beat (Verkruysse et al. 2008). A camera sees this from a distance, but the change is far below one grey level, so it only appears after averaging thousands of skin pixels per frame. Every rPPG system then runs five steps: find the skin, average its colour per frame, turn the red, green and blue traces into one pulse trace, filter it, and read the heart rate from its strongest frequency.</p>
+<p>The step that matters most is the third. Classic methods cancel the light's colour and the shine from the skin's surface with a fixed formula: CHROM (de Haan and Jeanne 2013) and POS (Wang et al. 2017) need no training data and cost almost nothing to compute. Deep networks (DeepPhys, PhysNet, PhysFormer and others) learn the steps from video but lose much of their edge on a new camera, light or skin tone.</p>
+</div>
+</section>
+<section>
+<div class="prose"><h2>How accurate it is</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Setting</th><th>Result</th><th>Source</th></tr></thead>
+<tbody>
+<tr><td>Still volunteers, ordinary camera</td><td>CHROM agreed with the reference in 92% of 117 subjects, about half the error of earlier methods</td><td>de Haan and Jeanne 2013</td></tr>
+<tr><td>60 lab videos, method comparison</td><td>Average signal quality: POS 5.16 dB, 2SR 4.93, CHROM 3.86, PBV 3.56</td><td>Wang et al. 2017</td></tr>
+<tr><td>Exercise bike</td><td>CHROM kept correct HR 98% of the time, against 79% for earlier methods</td><td>de Haan and Jeanne 2013</td></tr>
+<tr><td>Newborn intensive care, 30 infants, 384 h</td><td>HR error within 2.3 bpm for over 76% of the time</td><td>Villarroel et al. 2019</td></tr>
+<tr><td>Video compression</td><td>Signal quality falls roughly in line with bit rate, but the pulse survives even at 1000 times less data</td><td>McDuff et al. 2017</td></tr>
+<tr><td>Frame rate</td><td>Going from 120 to 30 fps had little effect on pulse rate</td><td>Blackford and Estepp 2015</td></tr>
+<tr><td>Skin tone</td><td>Accuracy drops markedly for the darkest skin type, across 73 people</td><td>Nowara et al. 2020</td></tr>
+</tbody></table></div>
+<div class="prose"><p>So the realistic claim is a few bpm of error at rest in good light, worse with motion, dim or flickering light, darker skin and strong compression. Heart rate is the reliable output; heart rate variability, breathing rate and blood oxygen from a camera are still research results.</p></div>
+</section>
+<section>
+<div class="prose"><h2>What limits it, and what can be improved</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Limit</th><th>Why</th><th>What helps, and what this project does</th></tr></thead>
+<tbody>
+<tr><td>Head motion, talking</td><td>Brightness and shading change far more than the pulse</td><td>POS or CHROM instead of green alone; several skin regions weighted by their quality. <em>Here: face points every frame, three regions, a talking and a head-turn condition.</em></td></tr>
+<tr><td>Weak or uneven light</td><td>The pulse sinks into camera noise</td><td>A lamp in front of the face, 0.5 to 0.8 m away. <em>Here: fixed front lamp, a dim condition.</em></td></tr>
+<tr><td>Flickering light</td><td>Mains lamps flicker at 100 Hz on 50 Hz power, which the camera can fold into a false slow rhythm</td><td>Flicker-free LED lamp; check the spectrum with nobody in front of the camera.</td></tr>
+<tr><td>Auto exposure and white balance</td><td>The phone changes brightness and colour gain between frames, which looks like a large colour signal</td><td>Lock both. <em>Here: the phone app locks them; this is the main reason for writing an app.</em></td></tr>
+<tr><td>Compression</td><td>The encoder removes small, flat colour changes first, which is exactly the pulse</td><td>Higher quality, or average the colour before compressing. <em>Here: the main experiment, JPEG quality and the three levels of what the phone sends.</em></td></tr>
+<tr><td>Uneven frame timing</td><td>Phones deliver frames at irregular intervals; a network adds more jitter</td><td>Stamp each frame at capture and resample to an even rate (Mironenko et al. 2020). <em>Here: sensor time stamp on every frame.</em></td></tr>
+<tr><td>Darker skin</td><td>More melanin, smaller pulse signal</td><td>More light; report results by skin type. <em>Here: record each volunteer's skin type; too few people for a firm conclusion.</em></td></tr>
+<tr><td>Hidden weak readings</td><td>A system that refuses weak windows looks more accurate than it is</td><td>Report coverage beside accuracy. <em>Here: a signal quality label on every reading, and coverage as a metric.</em></td></tr>
+</tbody></table></div>
+<div class="prose"><p>The open question this project can answer for its own setup: when the phone sends compressed frames and the hub does the signal work, how much accuracy is lost at each JPEG quality, crop size and frame rate, against sending only colour averages. The literature gives the direction (McDuff et al. 2017 for video codecs) but not numbers for this split.</p></div>
+</section>
+<p class="next"><a href="#overview">← Overview</a><a href="#usecase">Next: Use case →</a></p>
+</div>
+
+<!-- ============ USE CASE ============ -->
+<div class="panel" id="panel-usecase" role="tabpanel" aria-labelledby="tab-usecase" data-tab="usecase" data-off>
+<h2 class="ptitle">Use case</h2>
+<section>
+<div class="prose">
+<h2>A contact-free check-in station</h2>
+<p>A person sits down in front of a screen in a waiting area, for example at a clinic, a pharmacy or a university health room. A camera beside the screen reads their heart rate in about 30 to 45 seconds while they sit still. The screen shows the reading with a quality label, and staff see readings, device health and logs on a separate laptop. Nobody clips anything on, nothing touches the skin, and no video leaves the room.</p>
+<p>This fits where rPPG is proven: the one cleared medical product of this kind, Oxehealth, is cleared only for spot checks of a still person under staff oversight (FDA De Novo DEN200019, 2021). It is a wellness check and triage aid, not a diagnosis.</p>
+</div>
+</section>
+<section>
+<div class="prose"><h2>What a check-in looks like</h2></div>
+<figure><div class="plate"><div class="scroll"><svg viewBox="0 0 1100 200" role="img" aria-label="A check-in in five steps: sit down, face found, 30 to 45 seconds still, reading with quality shown, record saved and staff notified." style="min-width:760px">
+<defs><marker id="u1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,1 L10,5 L0,9 z" class="af"/></marker></defs>
+<rect x="10" y="50" width="190" height="96" rx="6" class="b nw"/><text x="105" y="84" text-anchor="middle" class="xt">1. Sit down</text><text x="105" y="104" text-anchor="middle" class="xs">0.5–0.8 m from camera,</text><text x="105" y="120" text-anchor="middle" class="xs">front lamp on</text>
+<rect x="232" y="50" width="190" height="96" rx="6" class="b ph"/><text x="327" y="84" text-anchor="middle" class="xt">2. Face found</text><text x="327" y="104" text-anchor="middle" class="xs">phone finds face points;</text><text x="327" y="120" text-anchor="middle" class="xs">screen shows a face guide</text>
+<rect x="454" y="50" width="190" height="96" rx="6" class="b ki"/><text x="549" y="84" text-anchor="middle" class="xt">3. Hold still 30–45 s</text><text x="549" y="104" text-anchor="middle" class="xs">hub builds the pulse trace;</text><text x="549" y="120" text-anchor="middle" class="xs">progress ring fills</text>
+<rect x="676" y="50" width="190" height="96" rx="6" class="b ki"/><text x="771" y="84" text-anchor="middle" class="xt">4. Reading shown</text><text x="771" y="104" text-anchor="middle" class="xs">bpm + good / fair / weak;</text><text x="771" y="120" text-anchor="middle" class="xs">weak means "try again"</text>
+<rect x="898" y="50" width="190" height="96" rx="6" class="b la"/><text x="993" y="84" text-anchor="middle" class="xt">5. Saved, staff see it</text><text x="993" y="104" text-anchor="middle" class="xs">numbers stored, no video;</text><text x="993" y="120" text-anchor="middle" class="xs">laptop shows it live</text>
+<polyline points="200,98 232,98" class="arr" marker-end="url(#u1)"/><polyline points="422,98 454,98" class="arr" marker-end="url(#u1)"/><polyline points="644,98 676,98" class="arr" marker-end="url(#u1)"/><polyline points="866,98 898,98" class="arr" marker-end="url(#u1)"/>
+<text x="10" y="34" class="xn">COLOURS: blue = phone, green = hub, purple = management laptop, grey = person and room</text>
+</svg></div></div><figcaption><b>Figure 1.</b> One check-in. Steps 2 to 4 are what the experiment measures: how often a reading is good enough to show (coverage), how close it is to the finger sensor, and how long it takes.</figcaption></figure>
+</section>
+<section>
+<div class="prose"><h2>Requirements the use case sets</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Requirement</th><th>Target</th><th>Where it is tested</th></tr></thead>
+<tbody>
+<tr><td>Accuracy at rest</td><td>Within ±5 bpm or ±10%, whichever is larger, for most readings (the heart rate meter rule ANSI/AAMI EC13, as cited by Mestrom et al. 2021)</td><td><a href="#evaluation">Evaluation</a>, accuracy</td></tr>
+<tr><td>Honest refusal</td><td>Weak readings are labelled, not shown as numbers</td><td>Coverage metric</td></tr>
+<tr><td>Time to first reading</td><td>Under 45 s after the face is found</td><td>Performance</td></tr>
+<tr><td>Works without internet</td><td>Whole system on one local network</td><td>Design: closed LAN</td></tr>
+<tr><td>Privacy</td><td>No face video stored outside experiment sessions; only numbers in normal use</td><td>Design: storage rules</td></tr>
+<tr><td>Staff visibility</td><td>Device online status, readings and logs on the laptop within a second</td><td>Reliability: status messages</td></tr>
+<tr><td>Recovers by itself</td><td>Reconnects after a Wi-Fi drop or hub restart without anyone touching the phone</td><td>Reliability: fault tests</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<div class="prose"><h2>Other uses, for the report's background</h2>
+<p>From the review: hospital rooms and secure settings (FDA DEN200019), newborn intensive care where sensors harm fragile skin (Villarroel et al. 2019), telehealth calls (Poh et al. 2011), driver monitoring with near-infrared cameras (Nowara et al. 2018), stress research (McDuff et al. 2014), and catching fake faces, since a mask or a deepfake has no consistent pulse (Liu et al. 2016; Ciftci et al. 2020).</p>
+<p><strong>What the station is not:</strong> not a medical device, not for moving people, children or several people at once, and not a source of breathing rate, blood oxygen or heart rhythm in this project.</p></div>
+</section>
+<p class="next"><a href="#literature">← Literature</a><a href="#stack">Next: Stack →</a></p>
+</div>
+
+<!-- ============ STACK ============ -->
+<div class="panel" id="panel-stack" role="tabpanel" aria-labelledby="tab-stack" data-tab="stack" data-off>
+<h2 class="ptitle">Stack evaluation</h2>
+<section>
+<div class="prose">
+<h2>Each language does one job</h2>
+<p>The stack is sound. Kotlin is needed only on the phone, Rust fits the hub, and Python stays where it is strongest: checking the hub's numbers and doing the analysis. The ESP32 keeps its existing Arduino C++ code from the sensors course project. Four languages is already a lot for three weeks, so nothing else is added.</p>
+</div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Where</th><th>Language</th><th>What it does</th><th>Why this one</th><th>Fallback</th></tr></thead>
+<tbody>
+<tr><td>Phone (S23)</td><td><strong>Kotlin</strong></td><td>Camera at fixed exposure and white balance, face points, encode and send each frame, obey commands</td><td>Android's camera and the MediaPipe face tool are Kotlin/Java libraries. Rust on Android would still need Kotlin glue for the camera. Python in Termux cannot lock the camera or stamp frames at capture.</td><td>Python on the laptop reads the phone's video from the IP Webcam app, finds face points with MediaPipe's Python package, and sends the same messages. Nothing else changes.</td></tr>
+<tr><td>Hub (kiosk PC)</td><td><strong>Rust</strong></td><td>Receive frames, average skin colour, POS/CHROM, heart rate, storage, MQTT results, web screens</td><td>Fast with little memory on a 2-core CPU; one program that runs for hours without stopping; the "new tech" the course can see.</td><td>If the Rust signal chain is not verified by 30 December, run the Python reference on the hub for that step and keep Rust for receiving, storage and messaging.</td></tr>
+<tr><td>Laptop</td><td><strong>Python</strong> (and a browser)</td><td>Reference version of the signal chain, analysis, plots, statistics, replay sweeps</td><td>NumPy and SciPy make the formulas a few lines; rPPG-Toolbox gives a published POS and CHROM to compare with (Liu et al. 2023).</td><td>None needed.</td></tr>
+<tr><td>Finger sensor</td><td>Arduino C++</td><td>MAX30102 samples, time stamps, MQTT publish</td><td>Existing code from the sensors course project.</td><td>Log to SD card or USB serial, align offline.</td></tr>
+</tbody></table></div>
+<div class="note warn"><h3>Kotlin with no Android experience</h3><p>Keep the phone app small: one screen, about five source files. Claude Code writes it; your part is installing Android Studio, building, reading the code and testing on the phone. Set a deadline: if frames with face points do not reach the hub by 23 December, switch to the Python fallback above. The experiment design is the same either way, because the message format is the contract between the two sides.</p></div>
+</section>
+<section>
+<div class="prose"><h2>WebSocket for frames, MQTT for everything else</h2>
+<p>The two protocols are good at different traffic. Frames are large, many and only go one way to one receiver; everything else is small and goes to several readers.</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Traffic</th><th>Size and rate</th><th>Carried by</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Frame + face points + time stamp (phone → hub)</td><td>0.1 to 60 KB, 30 per second</td><td><strong>WebSocket</strong> (binary messages)</td><td>One lasting connection, no per-message setup, ordered delivery. One HTTPS request per frame would add a request and reply each time. MQTT can carry binary, but it is built for small messages and every frame would pass through the broker as an extra hop.</td></tr>
+<tr><td>Commands: start, stop, JPEG quality, level, frame rate, algorithm</td><td>Under 1 KB, now and then</td><td><strong>MQTT</strong></td><td>The phone, hub and laptop all listen; the last setting can be kept by the broker (retained message) so a restarted device picks it up.</td></tr>
+<tr><td>Heart rate results, quality, session events</td><td>About 1 per second</td><td><strong>MQTT</strong></td><td>Hub screen, laptop and logger all subscribe.</td></tr>
+<tr><td>Device online status</td><td>On connect and disconnect</td><td><strong>MQTT</strong> last will</td><td>The broker publishes "offline" for a device that drops off, with no extra code.</td></tr>
+<tr><td>Finger sensor pulse wave</td><td>100 samples per second, sent in batches of 25</td><td><strong>MQTT</strong></td><td>The ESP32 already speaks MQTT; batches keep it to 4 messages a second.</td></tr>
+<tr><td>Logs and phone health (temperature, detection time)</td><td>About 1 per second</td><td><strong>MQTT</strong></td><td>Same readers as results.</td></tr>
+<tr><td>Hub screen and laptop admin page</td><td>Web pages</td><td><strong>HTTP</strong>, with live data over MQTT-over-WebSocket</td><td>A browser cannot speak plain MQTT, but Mosquitto can also listen on a WebSocket port.</td></tr>
+</tbody></table></div>
+<div class="prose"><p><strong>Plain HTTP and ws:// are fine here</strong> because the system is a closed local network (Wi-Fi or a USB cable to the hub). Unencrypted face images on the LAN are named as a limit in the report. If the system ever goes online, the next step is TLS (wss:// and MQTT over TLS) or a private tunnel such as Tailscale; one encrypted test run could measure what it costs in delay and CPU.</p></div>
+</section>
+<section>
+<div class="prose"><h2>Face detection on the S23: GPU yes, NPU not by default</h2>
+<p>Every Galaxy S23 model uses the Snapdragon 8 Gen 2 for Galaxy chip, in all markets (Android Central). The chip has a CPU, an Adreno GPU and a Hexagon NPU (the AI accelerator). Which of these runs face detection depends on the library.</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Option</th><th>What it gives</th><th>Runs on</th><th>Fit</th></tr></thead>
+<tbody>
+<tr><td><strong>MediaPipe Face Landmarker</strong></td><td>478 face points per face, live-stream mode for camera frames</td><td>CPU by default; GPU when <code>Delegate.GPU</code> is set in its base options. No NPU option is listed.</td><td class="ok">Chosen. Dense points make clean forehead and cheek regions, and CPU against GPU is a small extra result.</td></tr>
+<tr><td>ML Kit face detection</td><td>Face box, contours or a few landmarks; fast mode</td><td>Not stated in its guide; no setting for a GPU or NPU</td><td class="mid">Works, but fewer points and no control over the chip.</td></tr>
+<tr><td><strong>MediaPipe face models compiled for the NPU</strong> (Qualcomm AI Hub), run with LiteRT and Qualcomm's QNN delegate</td><td>The same MediaPipe face detector and face landmark networks, as bare models</td><td>Hexagon NPU; Qualcomm AI Hub lists the Galaxy S23 and Snapdragon 8 Gen 2 as supported, and the QNN delegate lists SM8550</td><td class="mid">Bonus experiment. No ready-made face tool: you write the image resizing, the box decoding and the step from box to face points yourself.</td></tr>
+<tr><td>Android NNAPI</td><td>Older route to accelerators</td><td>Deprecated since Android 15</td><td class="no">Do not plan on it.</td></tr>
+</tbody></table></div>
+<div class="prose"><p>So the phone's face detection runs on its GPU, set in one line, with the CPU as the comparison. The NPU is a bonus experiment, run only if the main system works by 30 December: the same face model on CPU, GPU and NPU, comparing time per frame, phone temperature and battery use. Qualcomm's model card reports well under 1 ms per image on newer Snapdragon NPUs (for example 0.21 ms for the face landmark model on the Snapdragon 8 Gen 3); it gives no figure for the S23's chip, so that number is to be measured here.</p>
+<p>To keep the swap easy, the phone app hides face detection behind one small interface ("give me face points for this frame"). The MediaPipe version and an NPU version can then be switched by a setting, and the hub never knows which one ran.</p></div>
+</section>
+<p class="next"><a href="#usecase">← Use case</a><a href="#system">Next: System →</a></p>
+</div>
+
+<!-- ============ SYSTEM ============ -->
+<div class="panel" id="panel-system" role="tabpanel" aria-labelledby="tab-system" data-tab="system" data-off>
+<h2 class="ptitle">System design and diagrams</h2>
+<section>
+<div class="prose"><h2>Four devices on one closed network</h2></div>
+<ul class="legend" aria-label="Legend for the system figures">
+<li><span class="sw" style="background:var(--ph-f);border-color:var(--ph-s)"></span>phone</li>
+<li><span class="sw" style="background:var(--ki-f);border-color:var(--ki-s)"></span>hub (kiosk PC)</li>
+<li><span class="sw" style="background:var(--la-f);border-color:var(--la-s)"></span>management laptop</li>
+<li><span class="sw" style="background:var(--rf-f);border-color:var(--rf-s)"></span>reference sensors</li>
+<li><span class="sw" style="background:var(--nw-f);border-color:var(--nw-s)"></span>network, person, room</li>
+<li><span class="sw ln" style="border-color:var(--ph-s)"></span>WebSocket frames</li>
+<li><span class="sw ln" style="border-color:var(--mq);border-top-style:dashed"></span>MQTT</li>
+<li><span class="sw ln" style="border-color:var(--la-s)"></span>HTTP pages</li>
+</ul>
+<figure><div class="plate"><div class="scroll"><svg viewBox="0 0 1120 600" role="img" aria-label="System overview: the phone sends frames over WebSocket through the Wi-Fi access point and MikroTik hEX S to the kiosk hub; the finger sensor and phone publish MQTT to the hub's broker; the laptop opens the hub's admin page and subscribes to MQTT." style="min-width:900px">
+<defs>
+<marker id="mw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="awf"/></marker>
+<marker id="mm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="amf"/></marker>
+<marker id="mh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="ahf"/></marker>
+<marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" class="af"/></marker>
+</defs>
+<!-- left column -->
+<rect x="16" y="40" width="168" height="84" rx="6" class="b nw"/><text x="100" y="70" text-anchor="middle" class="xt">Person, seated</text><text x="100" y="90" text-anchor="middle" class="xs">0.5–0.8 m from phone</text><text x="100" y="106" text-anchor="middle" class="xs">front LED lamp</text>
+<rect x="16" y="200" width="168" height="96" rx="6" class="b rf"/><text x="100" y="228" text-anchor="middle" class="xt">Finger sensor</text><text x="100" y="248" text-anchor="middle" class="xs">MAX30102 + ESP32</text><text x="100" y="264" text-anchor="middle" class="xs">pulse wave 100 Hz,</text><text x="100" y="280" text-anchor="middle" class="xs">clock synced to hub</text>
+<rect x="16" y="350" width="168" height="80" rx="6" class="b rf dash"/><text x="100" y="380" text-anchor="middle" class="xt">Smartwatch</text><text x="100" y="400" text-anchor="middle" class="xs">second check; HR read</text><text x="100" y="416" text-anchor="middle" class="xs">or exported later</text>
+<!-- phone -->
+<rect x="226" y="28" width="238" height="240" rx="8" class="b ph"/><text x="345" y="52" text-anchor="middle" class="xt">Galaxy S23 · Kotlin app</text>
+<rect x="240" y="64" width="210" height="38" rx="4" class="pn b"/><text x="345" y="88" text-anchor="middle" class="xs">CameraX 30 fps, exposure + WB locked</text>
+<rect x="240" y="110" width="210" height="38" rx="4" class="pn b"/><text x="345" y="134" text-anchor="middle" class="xs">Face Landmarker on GPU</text>
+<rect x="240" y="156" width="210" height="38" rx="4" class="pn b"/><text x="345" y="180" text-anchor="middle" class="xs">level L1 / L2 / L3 packer</text>
+<rect x="240" y="202" width="210" height="52" rx="4" class="pn b"/><text x="345" y="224" text-anchor="middle" class="xs">WebSocket client (frames)</text><text x="345" y="242" text-anchor="middle" class="xs">MQTT client (commands, health)</text>
+<polyline points="184,82 226,82" class="arr" marker-end="url(#ma)"/><text x="205" y="74" text-anchor="middle" class="xn">light</text>
+<!-- network band -->
+<rect x="506" y="16" width="132" height="568" rx="8" class="b nw"/><text x="572" y="40" text-anchor="middle" class="xt">Local network</text>
+<rect x="518" y="120" width="108" height="64" rx="4" class="pn b"/><text x="572" y="146" text-anchor="middle" class="xs">Wi-Fi access</text><text x="572" y="162" text-anchor="middle" class="xs">point (to confirm)</text>
+<rect x="518" y="236" width="108" height="78" rx="4" class="pn b"/><text x="572" y="260" text-anchor="middle" class="xs">MikroTik hEX S</text><text x="572" y="276" text-anchor="middle" class="xs">routing, speed</text><text x="572" y="292" text-anchor="middle" class="xs">caps (queues)</text>
+<line x1="572" y1="184" x2="572" y2="236" class="arr"/>
+<rect x="518" y="380" width="108" height="64" rx="4" class="pn b dash"/><text x="572" y="406" text-anchor="middle" class="xs">USB cable,</text><text x="572" y="422" text-anchor="middle" class="xs">adb reverse</text>
+<text x="572" y="476" text-anchor="middle" class="xn">baseline link</text><text x="572" y="492" text-anchor="middle" class="xn">with no Wi-Fi</text>
+<!-- hub -->
+<rect x="680" y="28" width="424" height="330" rx="8" class="b ki"/><text x="892" y="52" text-anchor="middle" class="xt">Kiosk PC hub · Rust program + Mosquitto · Debian</text>
+<rect x="696" y="66" width="190" height="52" rx="4" class="pn b"/><text x="791" y="88" text-anchor="middle" class="xs">WebSocket receiver</text><text x="791" y="106" text-anchor="middle" class="xs">sequence + time checks</text>
+<rect x="898" y="66" width="190" height="52" rx="4" class="pn b"/><text x="993" y="88" text-anchor="middle" class="xs">Signal chain</text><text x="993" y="106" text-anchor="middle" class="xs">regions → POS/CHROM → HR</text>
+<rect x="696" y="134" width="190" height="52" rx="4" class="pn b"/><text x="791" y="156" text-anchor="middle" class="xs">Mosquitto broker</text><text x="791" y="174" text-anchor="middle" class="xs">MQTT 1883, WebSocket 9001</text>
+<rect x="898" y="134" width="190" height="52" rx="4" class="pn b"/><text x="993" y="156" text-anchor="middle" class="xs">Storage</text><text x="993" y="174" text-anchor="middle" class="xs">SQLite + session files</text>
+<rect x="696" y="202" width="392" height="52" rx="4" class="pn b"/><text x="892" y="224" text-anchor="middle" class="xs">Web server: kiosk screen page + admin page + session download</text><text x="892" y="242" text-anchor="middle" class="xs">HTTP 8080</text>
+<rect x="796" y="276" width="192" height="64" rx="4" class="b nw"/><text x="892" y="302" text-anchor="middle" class="xt">Kiosk screen</text><text x="892" y="320" text-anchor="middle" class="xs">bpm, quality, pulse wave</text>
+<polyline points="886,92 898,92" class="arr"/>
+<polyline points="993,118 993,134" class="arr"/>
+<polyline points="892,254 892,276" class="arr ht" marker-end="url(#mh)"/>
+<!-- laptop -->
+<rect x="680" y="420" width="424" height="160" rx="8" class="b la"/><text x="892" y="444" text-anchor="middle" class="xt">Laptop · management node</text>
+<rect x="696" y="458" width="190" height="104" rx="4" class="pn b"/><text x="791" y="484" text-anchor="middle" class="xs">Browser: admin page</text><text x="791" y="502" text-anchor="middle" class="xs">start/stop, settings,</text><text x="791" y="520" text-anchor="middle" class="xs">live logs, device status</text>
+<rect x="898" y="458" width="190" height="104" rx="4" class="pn b"/><text x="993" y="484" text-anchor="middle" class="xs">Python</text><text x="993" y="502" text-anchor="middle" class="xs">reference signal chain,</text><text x="993" y="520" text-anchor="middle" class="xs">replay sweeps, analysis,</text><text x="993" y="538" text-anchor="middle" class="xs">plots for the report</text>
+<!-- arrows: frames -->
+<polyline points="464,228 506,228 506,152 518,152" class="arr ws"/>
+<polyline points="626,275 662,275 662,92 696,92" class="arr ws" marker-end="url(#mw)"/>
+<text x="458" y="296" text-anchor="end" class="xs" style="fill:var(--ph-s);font-weight:600">frame + points + time</text>
+<polyline points="464,250 490,250 490,412 518,412" class="arr ws dash"/>
+<polyline points="626,412 650,412 650,100 696,100" class="arr ws dash" marker-end="url(#mw)"/>
+<!-- MQTT -->
+<polyline points="184,248 498,248 498,170 518,170" class="arr mq"/>
+<polyline points="626,300 676,300 676,170 696,170" class="arr mq" marker-end="url(#mm)"/>
+<text x="340" y="320" text-anchor="middle" class="xs" style="fill:var(--mq);font-weight:600">MQTT: finger pulse wave, phone health</text>
+<polyline points="760,420 760,186" class="arr mq" marker-start="url(#mm)" marker-end="url(#mm)"/>
+<text x="752" y="396" text-anchor="end" class="xs" style="fill:var(--mq)">MQTT</text>
+<polyline points="840,420 840,254" class="arr ht" marker-end="url(#mh)"/>
+<text x="848" y="396" class="xs" style="fill:var(--la-s)">HTTP</text>
+<polyline points="993,420 993,186" class="arr" marker-end="url(#ma)"/>
+<text x="1001" y="396" class="xs">session files</text>
+<polyline points="184,390 260,390 260,560 660,560 660,520 680,520" class="arr dash"/>
+<text x="420" y="552" text-anchor="middle" class="xn">watch values entered or exported after each session</text>
+</svg></div></div>
+<figcaption><b>Figure 2.</b> The whole system. Thick blue: frames from the phone to the hub, over Wi-Fi through the hEX S, or over a USB cable as a baseline with no wireless link (dashed). Dashed teal: MQTT; the phone also receives commands this way (not drawn). Purple: web pages from the hub to its own screen and the laptop. All devices sit on one closed network with no internet path. The hub's port speed and which access point the phone joins are still to confirm.</figcaption></figure>
+</section>
+<section>
+<div class="prose"><h2>What happens to one frame</h2>
+<p>The phone stops after face points; the hub does everything from skin averaging on. Each step stamps its time, so the delay of each part can be measured (t0 to t6).</p></div>
+<figure><div class="plate"><div class="scroll"><svg viewBox="0 0 1120 330" role="img" aria-label="Per-frame pipeline: on the phone capture, face points, pack and send; on the hub receive, decode, region averages, resample, POS or CHROM, filter, heart rate, publish and show. Time stamps t0 to t6 mark each step." style="min-width:940px">
+<defs><marker id="pa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,1 L10,5 L0,9 z" class="af"/></marker></defs>
+<text x="16" y="26" class="xn">PHONE (every frame)</text>
+<rect x="16" y="38" width="180" height="78" rx="5" class="b ph"/><text x="106" y="66" text-anchor="middle" class="xt">Capture</text><text x="106" y="86" text-anchor="middle" class="xs">YUV frame, sensor</text><text x="106" y="102" text-anchor="middle" class="xs">time stamp t0</text>
+<rect x="232" y="38" width="180" height="78" rx="5" class="b ph"/><text x="322" y="66" text-anchor="middle" class="xt">Face points</text><text x="322" y="86" text-anchor="middle" class="xs">478 points on GPU;</text><text x="322" y="102" text-anchor="middle" class="xs">done at t1</text>
+<rect x="448" y="38" width="180" height="78" rx="5" class="b ph"/><text x="538" y="66" text-anchor="middle" class="xt">Pack by level</text><text x="538" y="86" text-anchor="middle" class="xs">JPEG / skin crop / RGB</text><text x="538" y="102" text-anchor="middle" class="xs">means; sent at t2</text>
+<polyline points="196,77 232,77" class="arr" marker-end="url(#pa)"/><polyline points="412,77 448,77" class="arr" marker-end="url(#pa)"/>
+<polyline points="628,77 700,77 700,166 106,166 106,190" class="arr ws" marker-end="url(#mw)"/>
+<text x="700" y="60" text-anchor="middle" class="xs" style="fill:var(--ph-s);font-weight:600">WebSocket</text>
+<text x="16" y="186" class="xn">HUB</text>
+<rect x="16" y="196" width="180" height="78" rx="5" class="b ki"/><text x="106" y="224" text-anchor="middle" class="xt">Receive</text><text x="106" y="244" text-anchor="middle" class="xs">t3; check sequence</text><text x="106" y="260" text-anchor="middle" class="xs">number for gaps</text>
+<rect x="232" y="196" width="180" height="78" rx="5" class="b ki"/><text x="322" y="224" text-anchor="middle" class="xt">Region averages</text><text x="322" y="244" text-anchor="middle" class="xs">decode, 3 skin regions,</text><text x="322" y="260" text-anchor="middle" class="xs">mean R, G, B; t4</text>
+<rect x="448" y="196" width="180" height="78" rx="5" class="b ki"/><text x="538" y="224" text-anchor="middle" class="xt">Resample</text><text x="538" y="244" text-anchor="middle" class="xs">to an even 30 Hz</text><text x="538" y="260" text-anchor="middle" class="xs">using t0, not t3</text>
+<rect x="664" y="196" width="180" height="78" rx="5" class="b ki"/><text x="754" y="224" text-anchor="middle" class="xt">POS or CHROM</text><text x="754" y="244" text-anchor="middle" class="xs">pulse trace, band-pass</text><text x="754" y="260" text-anchor="middle" class="xs">0.7–4 Hz</text>
+<rect x="880" y="196" width="224" height="78" rx="5" class="b ki"/><text x="992" y="224" text-anchor="middle" class="xt">Heart rate + quality</text><text x="992" y="244" text-anchor="middle" class="xs">15 s window, every 1 s; t5</text><text x="992" y="260" text-anchor="middle" class="xs">MQTT publish; on screen t6</text>
+<polyline points="196,235 232,235" class="arr" marker-end="url(#pa)"/><polyline points="412,235 448,235" class="arr" marker-end="url(#pa)"/><polyline points="628,235 664,235" class="arr" marker-end="url(#pa)"/><polyline points="844,235 880,235" class="arr" marker-end="url(#pa)"/>
+<text x="16" y="306" class="xn">L3 (RGB means only) skips "decode" on the hub: the phone does the averaging, so the hub starts at "Resample".</text>
+</svg></div></div>
+<figcaption><b>Figure 3.</b> The per-frame data flow. The delay a person feels is t6 − t0 for the newest frame; the reading itself always covers the last 15 s, which is a separate, fixed lag and is reported apart.</figcaption></figure>
+</section>
+<section>
+<div class="prose"><h2>Three levels of what the phone sends</h2>
+<p>The main design variable is how much of the image crosses the network. Each level down sends far less, but moves a little more work onto the phone and gives the hub less to check. The rates are rough calculations at 30 fps; the experiment measures the real ones.</p></div>
+<div class="bars" role="img" aria-label="Rough data rate per level on a log scale: L1 about 6 to 14 Mbit/s, L2 about 1 to 2.5 Mbit/s, L3 about 0.03 Mbit/s.">
+<div class="bar-row"><span><strong>L1</strong> whole frame JPEG + points, 640×480</span><span class="bar-track"><span class="bar-fill" style="display:block;width:100%"></span></span><span class="v">≈ 6–14 Mbit/s</span></div>
+<div class="bar-row"><span><strong>L2</strong> skin crop JPEG + points</span><span class="bar-track"><span class="bar-fill" style="display:block;width:75%"></span></span><span class="v">≈ 1–2.5 Mbit/s</span></div>
+<div class="bar-row"><span><strong>L3</strong> mean R, G, B of 3 regions only</span><span class="bar-track"><span class="bar-fill" style="display:block;width:18%"></span></span><span class="v">≈ 0.03 Mbit/s</span></div>
+</div>
+<p class="src">Bars on a logarithmic scale. L1 assumes 25 to 60 KB per JPEG at quality 80 to 95; L2 assumes a crop around the face of about 5 to 10 KB; L3 is 3 regions × 3 numbers plus a 32-byte header. Face points add about 0.1 Mbit/s if only the needed subset is sent (see <a href="#technical">Technical</a>).</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>Level</th><th>Hub can still…</th><th>Privacy</th><th>Tests</th></tr></thead>
+<tbody>
+<tr><td>L1 frame + points</td><td>Change regions, skin mask and algorithm; save a replayable master</td><td>Face image on the LAN</td><td>JPEG quality, resolution, bandwidth caps</td></tr>
+<tr><td>L2 crop + points</td><td>Change skin mask and algorithm inside the crop</td><td>Part of the face on the LAN</td><td>JPEG quality of a small image</td></tr>
+<tr><td>L3 RGB means</td><td>Change only the algorithm (POS or CHROM) and filters</td><td>No image leaves the phone</td><td>Uncompressed baseline; lost and late messages</td></tr>
+</tbody></table></div>
+<div class="prose"><p>L3 is also the honest "best case": colours averaged before any compression, which is what the literature recommends. Comparing L1 and L2 against L3 on the same frames shows directly what compression costs.</p></div>
+</section>
+<p class="next"><a href="#stack">← Stack</a><a href="#technical">Next: Technical →</a></p>
+</div>
+
+<!-- ============ TECHNICAL ============ -->
+<div class="panel" id="panel-technical" role="tabpanel" aria-labelledby="tab-technical" data-tab="technical" data-off>
+<h2 class="ptitle">Technical design in detail</h2>
+<section>
+<div class="prose"><h2>Phone app: one screen, five parts</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Part</th><th>Library</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>Camera</td><td>CameraX (ImageAnalysis), with Camera2 settings through Camera2Interop</td><td>640×480 (also 1280×720, 320×240 for tests), 30 fps target; locks auto exposure and auto white balance once the face is lit; turns off any scene or beauty processing it can; reads the sensor time stamp of each frame</td></tr>
+<tr><td>Face points</td><td>MediaPipe Tasks Vision, Face Landmarker, live-stream mode, <code>Delegate.GPU</code> (CPU as a setting)</td><td>478 points; drops a frame if the previous one is still being processed, so the queue never grows</td></tr>
+<tr><td>Packer</td><td>Android's JPEG encoder</td><td>Builds the L1, L2 or L3 message (format below); measures its own encode time</td></tr>
+<tr><td>Sender</td><td>OkHttp WebSocket client</td><td>Connects to <code>ws://hub:8080/ingest</code> (or <code>ws://localhost:8080</code> over USB with <code>adb reverse</code>); reconnects with back-off; keeps a 1-second send buffer, then drops oldest frames and counts them</td></tr>
+<tr><td>Control and health</td><td>An MQTT client library (Eclipse Paho or HiveMQ)</td><td>Subscribes to commands; publishes temperature, frame rate, detection time and drop counts every second; registers a last will of "offline"</td></tr>
+</tbody></table></div>
+<div class="prose"><p>The screen shows the camera preview with the three skin regions drawn on it and a small status line. Keep the phone on its charger during sessions (its battery is worn); battery drain is measured in one separate unplugged run per level.</p></div>
+</section>
+<section>
+<div class="prose"><h2>Frame message format</h2>
+<p>One binary WebSocket message per frame. All numbers are little-endian. Sending only the 60 or so face points that outline the three regions, as 16-bit pixel coordinates, keeps points to about 240 bytes instead of 3.8 KB for all 478 as floats.</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td>magic, version</td><td>u16, u8</td><td>Format check, so a wrong sender is rejected</td></tr>
+<tr><td>level</td><td>u8</td><td>1, 2 or 3</td></tr>
+<tr><td>seq</td><td>u32</td><td>Frame counter; a gap means a lost frame</td></tr>
+<tr><td>t0_capture_ns</td><td>i64</td><td>Sensor time of the frame, converted to phone wall-clock time</td></tr>
+<tr><td>t1_points_ns, t2_send_ns</td><td>i64, i64</td><td>When face points finished; when the message was sent</td></tr>
+<tr><td>width, height, jpeg_quality</td><td>u16, u16, u8</td><td>Image size and setting (0 for L3)</td></tr>
+<tr><td>n_points, points</td><td>u16, n × (u16, u16)</td><td>Region outline points in image pixels (L1, L2)</td></tr>
+<tr><td>crop_x, crop_y</td><td>u16, u16</td><td>Where the crop sits in the full frame (L2)</td></tr>
+<tr><td>payload</td><td>bytes</td><td>JPEG (L1, L2), or 3 regions × (R, G, B, pixel count) as f32 (L3)</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<div class="prose"><h2>MQTT topics</h2>
+<p>QoS is MQTT's delivery level: 0 means at most once (may be lost), 1 means at least once (repeated until acknowledged). A retained message is kept by the broker and handed to anyone who subscribes later.</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Topic</th><th>From → to</th><th>QoS, retained</th><th>Content</th></tr></thead>
+<tbody>
+<tr><td><code>rppg/ctrl/config</code></td><td>laptop → phone, hub</td><td>1, retained</td><td>level, JPEG quality, resolution, frame rate, detector CPU/GPU, algorithm POS/CHROM, window length</td></tr>
+<tr><td><code>rppg/ctrl/session</code></td><td>laptop → all</td><td>1</td><td>start or stop, session id, volunteer code, condition name</td></tr>
+<tr><td><code>rppg/hub/hr</code></td><td>hub → screen, laptop</td><td>0</td><td>time, bpm, quality label, SNR, window length, level</td></tr>
+<tr><td><code>rppg/hub/stats</code></td><td>hub → laptop</td><td>0</td><td>frames in, gaps, late frames, CPU, delay percentiles, bytes per second</td></tr>
+<tr><td><code>rppg/phone/health</code></td><td>phone → laptop</td><td>0</td><td>temperature, battery, fps, detection and encode times, dropped frames</td></tr>
+<tr><td><code>rppg/ref/ppg</code></td><td>ESP32 → hub</td><td>1</td><td>time of first sample, 25 red and infrared samples</td></tr>
+<tr><td><code>rppg/ref/hr</code></td><td>ESP32 → hub</td><td>0</td><td>the sensor's own heart rate, for a live check</td></tr>
+<tr><td><code>rppg/+/status</code></td><td>each device, broker</td><td>1, retained</td><td>"online" on connect; the broker sends the last will "offline" when a device drops</td></tr>
+<tr><td><code>rppg/log</code></td><td>all → laptop</td><td>0</td><td>warnings and errors as short text</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<div class="prose"><h2>Signal chain on the hub</h2>
+<p>The same steps run in Rust on the hub and in Python on the laptop. The Python version is the reference: on one recorded session the two must agree within 0.5 bpm on every 15 s window before any Rust result is trusted.</p>
+<ol>
+<li><strong>Regions.</strong> From the face points, build three polygons: forehead and both cheeks. Inside each, keep pixels whose colour falls in a skin range (YCrCb thresholds) to drop eyebrows, hair and shadows.</li>
+<li><strong>Averages.</strong> Mean R, G, B per region per frame, with the pixel count. A region with too few skin pixels is marked missing for that frame.</li>
+<li><strong>Resample.</strong> Place each average at its capture time t0 and interpolate to an even 30 Hz grid; gaps longer than 0.5 s are marked and not bridged.</li>
+<li><strong>Pulse trace.</strong> POS on 1.6 s windows (48 samples), overlapped and added; CHROM as the second algorithm. Regions are combined weighted by their own signal quality.</li>
+<li><strong>Filter.</strong> Band-pass 0.7 to 4 Hz (42 to 240 bpm), a 4th-order Butterworth run forward and backward offline, forward only live.</li>
+<li><strong>Heart rate.</strong> Over the last 15 s, every 1 s: Welch spectrum, strongest peak in band, check whether half that frequency also has a strong peak (the true rate may be half), and the signal-to-noise ratio (SNR) below.</li>
+<li><strong>Quality label.</strong> Good at SNR ≥ 3 dB, fair at ≥ 0 dB, weak below; weak readings are published but not shown as numbers.</li>
+</ol></div>
+<p class="eq">POS, per window of the normalised colour C = [R, G, B] / mean over the window:<br>
+S1 = G − B<br>
+S2 = G + B − 2R<br>
+h = S1 + (σ(S1) / σ(S2)) · S2<br>
+CHROM: X = 3R − 2G, Y = 1.5R + G − 1.5B, both band-passed, then h = X − (σ(X) / σ(Y)) · Y<br>
+SNR = 10 · log10( power within ±0.1 Hz of the peak and its first harmonic / all other power in 0.7–4 Hz )</p>
+<p class="src">POS from Wang et al. 2017; CHROM from de Haan and Jeanne 2013; the SNR form follows de Haan and Jeanne 2013. A 15 s window gives a raw frequency step of 4 bpm; zero-padding draws a finer curve but adds no information, which is worth one line in the report.</p>
+</section>
+<section>
+<div class="prose"><h2>One clock for every device</h2>
+<p>Camera, hub and finger sensor must share one time base, or the 15 s windows compare different heartbeats. The hub is the time master.</p>
+<ul>
+<li><strong>Hub:</strong> runs chrony as a local time server on the LAN.</li>
+<li><strong>ESP32:</strong> syncs to the hub by SNTP at start and every 10 minutes, and stamps each batch with the time of its first sample.</li>
+<li><strong>Phone:</strong> an ordinary Android app cannot set the system clock, so it measures its offset to the hub instead: every 5 s it sends a small ping over the WebSocket, the hub replies with its own receive and send times, and the phone computes the offset as NTP does, keeping the estimate from the ping with the shortest round trip.</li>
+<li><strong>Check per session:</strong> one sharp event seen by both, such as tapping the finger sensor in front of the camera, confirms the alignment within a frame or two.</li>
+</ul></div>
+<p class="eq">offset = ((t_hub_receive − t_phone_send) + (t_hub_send − t_phone_receive)) / 2<br>
+round trip = (t_phone_receive − t_phone_send) − (t_hub_send − t_hub_receive)</p>
+</section>
+<section>
+<div class="prose"><h2>Hub program (Rust)</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Module</th><th>Planned library</th><th>Job</th></tr></thead>
+<tbody>
+<tr><td>Runtime</td><td>tokio</td><td>Runs the receiver, processing, MQTT and web server side by side</td></tr>
+<tr><td>Ingest</td><td>axum WebSocket route</td><td>Parses frame messages, checks sequence and times, answers time pings, writes delay stats</td></tr>
+<tr><td>Decode</td><td>a JPEG decoder crate (such as zune-jpeg or turbojpeg)</td><td>JPEG to RGB; decode only the region bounding box where the decoder allows</td></tr>
+<tr><td>Signal</td><td>rustfft, own filter code</td><td>Steps 1 to 7 above</td></tr>
+<tr><td>MQTT</td><td>rumqttc, connecting to the local Mosquitto</td><td>Publishes results, stats and logs; reads config, session commands and the finger sensor</td></tr>
+<tr><td>Storage</td><td>rusqlite</td><td>Sessions, conditions, results, events in SQLite; per-frame region averages and raw finger samples in CSV files per session</td></tr>
+<tr><td>Recorder</td><td>files on disk</td><td>When a session is marked "master", saves every L1 message as received, for replay</td></tr>
+<tr><td>Web</td><td>axum + static HTML</td><td>Kiosk screen page, admin page, session download; pages get live data from Mosquitto's WebSocket port</td></tr>
+<tr><td>Replay</td><td>same program, file input</td><td>Feeds a stored master back through the chain at any JPEG quality, crop, resolution or frame rate, as fast as the CPU allows</td></tr>
+</tbody></table></div>
+<div class="prose"><p><strong>CPU budget.</strong> The hub has 2 cores and 4 threads. At L1, decoding 30 JPEGs a second at 640×480 is the main cost; POS and the spectrum are small next to it. Face detection stays on the phone for this reason. The first build measures CPU per step at 30 fps, and if decoding is too slow, the hub decodes at reduced size or only the face's bounding box.</p></div>
+</section>
+<section>
+<div class="prose"><h2>Screens and management</h2></div>
+<div class="grid2">
+<div class="card"><h3>Kiosk screen</h3><ul><li>Large bpm with its quality label, or "hold still" when weak</li><li>Face guide and a progress ring for the first 15 s</li><li>Last 10 s of pulse wave</li><li>Small footer: level, fps, delay, "not a medical device"</li></ul></div>
+<div class="card"><h3>Admin page on the laptop</h3><ul><li>Device status from last wills: phone, ESP32, hub</li><li>Session controls: volunteer code, condition, start, stop, mark as master</li><li>Settings: level, JPEG quality, resolution, fps, detector, algorithm</li><li>Live charts: camera vs finger HR, delay, bytes per second, drops; scrolling log</li></ul></div>
+</div>
+</section>
+<section>
+<div class="prose"><h2>Network test tools</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Tool</th><th>Where</th><th>Used for</th><th>Watch out for</th></tr></thead>
+<tbody>
+<tr><td>MikroTik simple queue, <code>max-limit</code></td><td>hEX S, on the phone's address</td><td>Speed caps: 20, 8, 4, 2 Mbit/s</td><td>Simple queues do not limit FastTracked connections, so exclude the phone's traffic from FastTrack. The cap only acts if the phone's traffic passes through the hEX S CPU, not only its switch chip; check with the queue's counters.</td></tr>
+<tr><td>Linux <code>tc netem</code></td><td>hub's network port</td><td>Added delay with jitter (50 ms ± 10, 200 ms ± 50) and random loss (1%, 5%)</td><td>WebSocket runs over TCP, so "loss" shows up as delay and stalls, not missing frames; that is itself a result worth reporting.</td></tr>
+<tr><td>USB with <code>adb reverse</code></td><td>phone to hub</td><td>Baseline link with no Wi-Fi in the path</td><td>Needs the phone cabled to the hub, not the laptop.</td></tr>
+</tbody></table></div>
+<div class="prose"><p><strong>Security:</strong> closed LAN, no port forwarding, Mosquitto with a password even on the LAN, admin page on the LAN only. Face images in master recordings stay on the hub and are deleted after analysis.</p></div>
+</section>
+<p class="next"><a href="#system">← System</a><a href="#experiment">Next: Experiment →</a></p>
+</div>
+
+<!-- ============ EXPERIMENT ============ -->
+<div class="panel" id="panel-experiment" role="tabpanel" aria-labelledby="tab-experiment" data-tab="experiment" data-off>
+<h2 class="ptitle">Experiment and setup</h2>
+<section>
+<div class="prose"><h2>Record once at high quality, then test every setting on the same heartbeats</h2>
+<p>If each JPEG quality were tested in a new recording, the heart rate, light and the person's movement would change between runs, and the effect of quality would drown in that noise. So each volunteer is recorded once as an L1 master (640×480, JPEG quality 95, 30 fps, with face points and time stamps), with the finger sensor running. The hub then replays the master at every other setting. Only things that need the live system (delay, network faults, phone heat) are tested live.</p></div>
+<figure><div class="plate"><div class="scroll"><svg viewBox="0 0 1100 300" role="img" aria-label="Bench, seen from above: the volunteer sits 0.6 m from the phone on a stand; a front LED lamp at 45 degrees; finger sensor on the left index finger; watch on the left wrist; the kiosk screen behind the phone; the laptop to the side for the operator." style="min-width:760px">
+<rect x="20" y="20" width="1060" height="260" rx="8" class="pn b"/>
+<text x="36" y="44" class="xn">TOP VIEW OF THE BENCH</text>
+<circle cx="200" cy="150" r="46" class="b nw"/><text x="200" y="146" text-anchor="middle" class="xt">Volunteer</text><text x="200" y="164" text-anchor="middle" class="xs">seated, still</text>
+<rect x="120" y="214" width="150" height="46" rx="5" class="b rf"/><text x="195" y="236" text-anchor="middle" class="xs">finger sensor (left index)</text><text x="195" y="252" text-anchor="middle" class="xs">+ watch (left wrist)</text>
+<rect x="470" y="122" width="40" height="56" rx="6" class="b ph"/><text x="490" y="200" text-anchor="middle" class="xs">S23 on stand</text>
+<line x1="246" y1="150" x2="470" y2="150" class="arr dash"/><text x="358" y="140" text-anchor="middle" class="xs">0.6 m (0.5–0.8)</text>
+<rect x="420" y="50" width="80" height="34" rx="5" class="b rf" style="fill:var(--panel)"/><text x="460" y="72" text-anchor="middle" class="xs">LED lamp</text>
+<line x1="430" y1="84" x2="250" y2="130" class="arr"/><text x="320" y="96" text-anchor="middle" class="xn">front light, about 45°</text>
+<rect x="560" y="104" width="160" height="92" rx="6" class="b ki"/><text x="640" y="144" text-anchor="middle" class="xt">Kiosk PC</text><text x="640" y="164" text-anchor="middle" class="xs">screen faces volunteer</text>
+<rect x="820" y="104" width="220" height="92" rx="6" class="b la"/><text x="930" y="144" text-anchor="middle" class="xt">Laptop</text><text x="930" y="164" text-anchor="middle" class="xs">operator, out of camera view</text>
+<text x="560" y="248" class="xn">Background plain and still; no window behind the face; flicker-free lamp; room lights the same every session.</text>
+</svg></div></div>
+<figcaption><b>Figure 4.</b> The bench. The face should fill a good part of the frame (an earlier home test lost a 60-pixel face lit from behind), and the lamp stays at the same place for every volunteer.</figcaption></figure>
+</section>
+<section>
+<div class="prose"><h2>Volunteer protocol</h2>
+<p>Five to eight volunteers, covering a range of skin tones, each about 8 minutes of recording plus 10 minutes of setup and consent. Each 15 s window gives one camera reading and one reference reading, so one person gives about 32 pairs and eight people about 250.</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Condition</th><th class="n">Length</th><th class="n">15 s windows</th><th>Tests</th></tr></thead>
+<tbody>
+<tr><td>Still, lamp on, 0.6 m</td><td class="n">2 min</td><td class="n">8</td><td>Best case; the base for every replay sweep</td></tr>
+<tr><td>Still, lamp off, room light only</td><td class="n">1 min</td><td class="n">4</td><td>Camera noise in dim light</td></tr>
+<tr><td>Talking (reading a text aloud)</td><td class="n">1 min</td><td class="n">4</td><td>Small face movements</td></tr>
+<tr><td>Slow head turns, left and right</td><td class="n">1 min</td><td class="n">4</td><td>Motion</td></tr>
+<tr><td>After 30 s of squats, seated and still</td><td class="n">2 min</td><td class="n">8</td><td>Whether the reading follows a falling heart rate</td></tr>
+<tr><td>Still, 1.0 m</td><td class="n">1 min</td><td class="n">4</td><td>Smaller face, fewer skin pixels</td></tr>
+</tbody></table></div>
+<div class="prose"><p>Record each volunteer's skin type on the Fitzpatrick scale (I to VI, self-chosen from a chart) and the room light level from the phone's light sensor. Written consent covers what is recorded, where it is kept, deletion after analysis, and the right to stop. Ask the lecturer whether filming classmates needs anything more.</p></div>
+</section>
+<section>
+<div class="prose"><h2>Replay sweeps on the masters</h2>
+<p>Every sweep runs on all masters and all conditions above, changing one setting at a time from the base (L1, quality 95, 640×480, 30 fps, POS).</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Setting</th><th>Values</th><th>Question</th></tr></thead>
+<tbody>
+<tr><td>JPEG quality (L1)</td><td>95, 80, 60, 40, 20, 10</td><td>Where does accuracy start to fall, and how does that compare with video codecs (McDuff et al. 2017)?</td></tr>
+<tr><td>Resolution (L1)</td><td>640×480, 320×240, 160×120</td><td>How few skin pixels are enough?</td></tr>
+<tr><td>Level</td><td>L1, L2, L3 (L3 computed from the master's pixels, as the phone would)</td><td>What does sending the image cost against sending averages?</td></tr>
+<tr><td>Frame rate</td><td>30, 15, 10 fps (dropping frames)</td><td>Can the link carry half as many frames safely?</td></tr>
+<tr><td>Algorithm</td><td>POS, CHROM</td><td>Does the choice matter more than the network setting?</td></tr>
+<tr><td>Window</td><td>10, 15, 20 s</td><td>Speed against precision</td></tr>
+</tbody></table></div>
+<div class="note"><h3>One honest limit</h3><p>The master is already JPEG at quality 95, so lower qualities are compressed twice. To check that this barely matters, record one 2-minute still session where the phone also saves its frames without compression (raw YUV to its storage) and compare quality 95 against raw.</p></div>
+</section>
+<section>
+<div class="prose"><h2>Live system runs</h2>
+<p>These use one volunteer (yourself is fine) in the still, lamp-on condition, so that only the system changes. Each run is 3 minutes, repeated twice.</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Group</th><th>Runs</th><th>Measures</th></tr></thead>
+<tbody>
+<tr><td>Link</td><td>USB (adb reverse), Wi-Fi with no limits</td><td>Baseline delay and drops</td></tr>
+<tr><td>Speed caps (hEX S)</td><td>20, 8, 4, 2 Mbit/s at L1 quality 80; repeat 2 Mbit/s at L2 and L3</td><td>When L1 stops fitting; how L2 and L3 survive</td></tr>
+<tr><td>Delay and loss (netem)</td><td>+50 ms ± 10, +200 ms ± 50, 1% loss, 5% loss</td><td>Late frames, stalls, accuracy under a bad link</td></tr>
+<tr><td>Phone detector</td><td>GPU, CPU; NPU as a bonus if built</td><td>Detection time, phone temperature, fps achieved, battery use</td></tr>
+<tr><td>Faults</td><td>Wi-Fi off 10 s; hub program restart; broker restart; ESP32 power cycle</td><td>Time to recover, data lost, whether the laptop saw it</td></tr>
+<tr><td>Endurance</td><td>60 min continuous at L1 quality 80</td><td>Crashes, memory growth, phone temperature, clock drift</td></tr>
+<tr><td>Battery</td><td>20 min unplugged per level</td><td>Battery % per hour (worn battery: compare levels, not absolute values)</td></tr>
+</tbody></table></div>
+</section>
+<p class="next"><a href="#technical">← Technical</a><a href="#evaluation">Next: Evaluation →</a></p>
+</div>
+
+<!-- ============ EVALUATION ============ -->
+<div class="panel" id="panel-evaluation" role="tabpanel" aria-labelledby="tab-evaluation" data-tab="evaluation" data-off>
+<h2 class="ptitle">Evaluation</h2>
+<section>
+<div class="prose"><h2>Accuracy: camera against the finger sensor, every 15 s</h2>
+<p>The reference heart rate comes from the finger sensor's pulse wave over the same 15 s window, by counting beat-to-beat intervals (peak detection), not from the sensor's own displayed value. The watch is a second, coarser check: where the finger sensor and watch disagree by more than 5 bpm, that window is flagged and reported, not silently dropped.</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Metric</th><th>What it says</th><th>Target (set by this plan)</th></tr></thead>
+<tbody>
+<tr><td>MAE, RMSE (bpm)</td><td>Average error; RMSE punishes large misses</td><td>MAE ≤ 5 bpm still and lit, at L3 and L1 quality ≥ 80</td></tr>
+<tr><td>Share within ±5 bpm or ±10%</td><td>Practical accuracy, per the heart rate meter rule (ANSI/AAMI EC13, as cited by Mestrom et al. 2021)</td><td>≥ 80% still and lit</td></tr>
+<tr><td>Bland–Altman bias and 95% limits</td><td>The right way to compare two measuring methods (Bland and Altman 1986)</td><td>Report; no target</td></tr>
+<tr><td>Pearson r</td><td>Whether the two move together; not enough alone, since a constant offset still gives a high r</td><td>Report beside Bland–Altman</td></tr>
+<tr><td>Coverage</td><td>Share of windows with a reading good enough to show</td><td>Report beside every accuracy number</td></tr>
+<tr><td>SNR (dB)</td><td>Signal quality without needing a reference</td><td>Plot against JPEG quality</td></tr>
+</tbody></table></div>
+<div class="prose">
+<h3>How to read the comparisons</h3>
+<ul>
+<li>Average per person first, then across people, so one long or noisy session does not count more than the others.</li>
+<li>For a setting against the base (for example quality 40 against 95), use the paired difference in absolute error per window, with a Wilcoxon signed-rank test across people, and say plainly that 5 to 8 people are too few for firm claims.</li>
+<li>Main plots: error against JPEG quality (one line per level), a Bland–Altman plot for the base and the worst useful setting, and error by condition.</li>
+<li>Results by skin type are shown as individual points, not as a conclusion.</li>
+</ul></div>
+</section>
+<section>
+<div class="prose"><h2>Performance: delay, network, load</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Metric</th><th>How it is measured</th><th>Target</th></tr></thead>
+<tbody>
+<tr><td>Frame delay t3 − t0</td><td>Capture to hub receipt, using the clock offset; median and 95th percentile</td><td>Median ≤ 150 ms on unlimited Wi-Fi</td></tr>
+<tr><td>Processing delay t5 − t3</td><td>Receipt to published heart rate update</td><td>Median ≤ 100 ms</td></tr>
+<tr><td>Delay split</td><td>t1 − t0 detection, t2 − t1 packing, t3 − t2 network, t4 − t3 decoding and averaging</td><td>Report as a stacked bar per level</td></tr>
+<tr><td>Time to first reading</td><td>Session start to first good or fair reading</td><td>≤ 45 s</td></tr>
+<tr><td>Frame rate achieved</td><td>Frames received per second at the hub</td><td>≥ 28 at a 30 fps setting</td></tr>
+<tr><td>Network use</td><td>Bytes per second at the hub, cross-checked with hEX S interface counters</td><td>Report per level and quality</td></tr>
+<tr><td>Hub CPU and memory</td><td>Per process, sampled each second (pidstat)</td><td>CPU ≤ 70% of total at L1 30 fps</td></tr>
+<tr><td>Phone load</td><td>Detection time per frame, temperature, battery % per hour</td><td>Report GPU against CPU</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<div class="prose"><h2>Reliability: does it keep working?</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Metric</th><th>How it is measured</th><th>Target</th></tr></thead>
+<tbody>
+<tr><td>Delivery ratio</td><td>Frames received ÷ frames sent, from sequence numbers</td><td>≥ 99% on unlimited Wi-Fi</td></tr>
+<tr><td>Late frames</td><td>Share of frames arriving more than 500 ms after capture</td><td>Report per network condition</td></tr>
+<tr><td>Reconnect time</td><td>From Wi-Fi back, or hub back, to frames flowing again</td><td>≤ 5 s</td></tr>
+<tr><td>Detection of a dead device</td><td>From power-off to "offline" on the laptop (MQTT last will and keep-alive)</td><td>Report; set by the keep-alive interval</td></tr>
+<tr><td>Endurance</td><td>60 min run: crashes, memory growth, missing results</td><td>No crash, memory flat</td></tr>
+<tr><td>Data completeness</td><td>Every session has frames, results and reference with matching times</td><td>All sessions</td></tr>
+</tbody></table></div>
+</section>
+<p class="next"><a href="#experiment">← Experiment</a><a href="#timeline">Next: Timeline and risks →</a></p>
+</div>
+
+<!-- ============ TIMELINE ============ -->
+<div class="panel" id="panel-timeline" role="tabpanel" aria-labelledby="tab-timeline" data-tab="timeline" data-off>
+<h2 class="ptitle">Timeline and risks</h2>
+<section>
+<div class="prose"><h2>Data collected by 1 January, before exams start</h2>
+<p>Three weeks from Friday 19 December to Thursday 8 January, assuming the report and talk come at the end; confirm the real dates. Exams start on 4 January, so the plan puts all recording in the first two weeks and leaves week 3 for analysis, writing and the talk.</p></div>
+<div class="gantt" role="img" aria-label="Gantt chart of the three weeks: phone app and hub skeleton in week 1; signal chain, screens and recordings in week 2; replay sweeps, live tests, analysis and report in week 3.">
+<div class="g-head"><span></span><div class="g-scale"><span>Wk 1 · 19–25 Dec</span><span>Wk 2 · 26 Dec–1 Jan</span><span>Wk 3 · 2–8 Jan</span></div></div>
+<div class="g-row"><span>Confirm specs, network path, watch</span><div class="g-track"><span class="g-seg m" style="left:0%;width:6%"></span></div></div>
+<div class="g-row"><span>Phone app: camera, points, sending</span><div class="g-track"><span class="g-seg p" style="left:0%;width:24%"></span></div></div>
+<div class="g-row"><span>Hub skeleton: receive, MQTT, storage</span><div class="g-track"><span class="g-seg k" style="left:0%;width:20%"></span></div></div>
+<div class="g-row"><span>Finger sensor on MQTT + clock sync</span><div class="g-track"><span class="g-seg r" style="left:5%;width:15%"></span></div></div>
+<div class="g-row"><span>Python reference chain</span><div class="g-track"><span class="g-seg l" style="left:10%;width:20%"></span></div></div>
+<div class="g-row"><span>Rust signal chain + check vs Python</span><div class="g-track"><span class="g-seg k" style="left:24%;width:19%"></span></div></div>
+<div class="g-row"><span>Screens, admin page, L2 and L3</span><div class="g-track"><span class="g-seg k" style="left:33%;width:14%"></span></div></div>
+<div class="g-row"><span>Pilot on yourself, then volunteers</span><div class="g-track"><span class="g-seg r" style="left:38%;width:29%"></span></div></div>
+<div class="g-row"><span>Replay sweeps + live network runs</span><div class="g-track"><span class="g-seg k" style="left:62%;width:14%"></span></div></div>
+<div class="g-row"><span>Analysis, report, slides, demo</span><div class="g-track"><span class="g-seg l" style="left:67%;width:33%"></span></div></div>
+</div>
+</section>
+<section>
+<div class="prose"><h2>Day by day</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Days</th><th>Work</th><th>Done when</th></tr></thead>
+<tbody>
+<tr><td>Fri 19 Dec</td><td>Confirm hub CPU and port, access point path through the hEX S, watch export; install Android Studio; start the Rust hub skeleton</td><td>To-confirm list closed</td></tr>
+<tr><td>Sat 20 – Tue 23 Dec</td><td>Phone app v1 (camera with locks, GPU points, L1 over WebSocket); hub receives and logs; ESP32 publishes the pulse wave; chrony and time pings</td><td><strong>Gate 1 (23 Dec):</strong> frames with points and capture times reach the hub, finger data on the same clock. If not, switch to the Python phone stand-in.</td></tr>
+<tr><td>Wed 24 – Thu 25 Dec</td><td>Python reference chain on a recorded test session; master recording mode</td><td>Python gives sensible HR on your own recording</td></tr>
+<tr><td>Fri 26 – Tue 30 Dec</td><td>Rust signal chain; check against Python; kiosk screen and admin page; L2, L3 and commands; pilot on yourself; first volunteers</td><td><strong>Gate 2 (30 Dec):</strong> Rust within 0.5 bpm of Python per window. If not, run Python for that step on the hub.</td></tr>
+<tr><td>Wed 31 Dec – Thu 1 Jan</td><td>Remaining volunteers; one raw YUV recording</td><td><strong>Gate 3 (1 Jan):</strong> at least 5 volunteer masters stored</td></tr>
+<tr><td>Fri 2 – Sat 3 Jan</td><td>Replay sweeps; live network, fault and endurance runs</td><td>All result tables filled</td></tr>
+<tr><td>Sun 4 – Thu 8 Jan</td><td>Plots and statistics in Python; report; slides; rehearse the live demo; delete face recordings after analysis</td><td>Report and talk ready</td></tr>
+</tbody></table></div>
+</section>
+<section>
+<div class="prose"><h2>Risks</h2></div>
+<div class="tw"><table class="stack">
+<thead><tr><th>Risk</th><th>Likelihood</th><th>Effect</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td>Kotlin app takes too long</td><td class="mid">Medium</td><td>No frames from the phone</td><td>Gate 1; Python stand-in on the laptop with the same message format</td></tr>
+<tr><td>Rust signal chain has subtle bugs</td><td class="mid">Medium</td><td>Wrong heart rates that look plausible</td><td>Gate 2 against the Python reference; cross-check Python with rPPG-Toolbox's POS</td></tr>
+<tr><td>Speed caps do nothing</td><td class="mid">Medium</td><td>No bandwidth results</td><td>Check queue counters; exclude from FastTrack; if the access point bypasses the hEX S, cap with <code>tc</code> on the hub instead</td></tr>
+<tr><td>Clocks drift apart</td><td class="mid">Medium</td><td>Camera and reference windows misaligned</td><td>Time pings every 5 s, ESP32 resync every 10 min, tap check per session</td></tr>
+<tr><td>Watch cannot export with times</td><td class="mid">Medium</td><td>No second reference</td><td>Read it aloud every 15 s into the session log, or drop it; the finger sensor is enough</td></tr>
+<tr><td>Hub CPU too weak at L1</td><td class="ok">Low</td><td>Frames pile up</td><td>Decode only the face box or at reduced size; lower fps; the result is itself a finding</td></tr>
+<tr><td>Phone overheats, worn battery</td><td class="mid">Medium</td><td>Throttled fps</td><td>Keep on charger, cool place, log temperature; battery runs only 20 min</td></tr>
+<tr><td>Too few volunteers before exams</td><td class="mid">Medium</td><td>Weak statistics</td><td>Book 8, need 5; friends or family at home</td></tr>
+<tr><td>Lamp flicker</td><td class="ok">Low</td><td>False peaks</td><td>Flicker-free LED; empty-scene spectrum check</td></tr>
+</tbody></table></div>
+</section>
+<p class="next"><a href="#evaluation">← Evaluation</a><a href="#conclusion">Next: Conclusion →</a></p>
+</div>
+
+<!-- ============ CONCLUSION ============ -->
+<div class="panel" id="panel-conclusion" role="tabpanel" aria-labelledby="tab-conclusion" data-tab="conclusion" data-off>
+<h2 class="ptitle">Conclusion</h2>
+<section>
+<div class="prose"><h2>What the project can show</h2>
+<p>A working closed IoT system that reads heart rate from a face without contact, and a measured answer to one design question: when the camera device only finds the face and a hub does the signal work, how much accuracy does each step of compressing or trimming the data cost, and what does each step save in network use and delay?</p>
+<ul>
+<li>Accuracy at rest in good light against a finger sensor, with coverage, by condition.</li>
+<li>Error and signal quality against JPEG quality, resolution, frame rate and level (L1, L2, L3), on the same heartbeats.</li>
+<li>Delay split by stage, network use, hub and phone load, GPU against CPU face detection.</li>
+<li>Behaviour under speed caps, delay, loss and device faults, and recovery times.</li>
+</ul></div>
+</section>
+<section>
+<div class="prose"><h2>Limits to state in the report</h2>
+<ul>
+<li>Few volunteers; not enough for claims about skin tone or about the general population.</li>
+<li>Seated, still, lit adults; not a medical device and not validated for diagnosis.</li>
+<li>Heart rate only; no breathing rate, heart rate variability or blood oxygen.</li>
+<li>Replayed compression is JPEG of a JPEG master (checked once against raw frames).</li>
+<li>Face images cross the LAN unencrypted at L1 and L2; acceptable only on a closed network.</li>
+<li>The reference is a hobby sensor (MAX30102), not a medical pulse oximeter.</li>
+</ul></div>
+</section>
+<section>
+<div class="prose"><h2>Future work</h2>
+<ul>
+<li>If the bonus NPU run was not reached: run Qualcomm's NPU build of the MediaPipe face models through LiteRT and the QNN delegate, and compare CPU, GPU and NPU. Later, a small rPPG network on the NPU, so the phone could work alone.</li>
+<li>A deep rPPG network from rPPG-Toolbox on the hub, against POS and CHROM.</li>
+<li>TLS or a Tailscale tunnel, measured for its delay and CPU cost, for use beyond one room.</li>
+<li>Several cameras on one hub, where L3 is the only level that scales.</li>
+<li>Heart rate variability once frame timing and reference quality allow it.</li>
+</ul></div>
+</section>
+<p class="next"><a href="#timeline">← Timeline and risks</a><a href="#sources">Next: Sources →</a></p>
+</div>
+
+<!-- ============ SOURCES ============ -->
+<div class="panel" id="panel-sources" role="tabpanel" aria-labelledby="tab-sources" data-tab="sources" data-off>
+<h2 class="ptitle">Sources</h2>
+<section>
+<div class="prose"><h2>Checked for the stack and network choices (18 December 2026)</h2>
+<ul>
+<li>Android Central, "Galaxy S23 series uses the Snapdragon 8 Gen 2 globally". <a href="https://www.androidcentral.com/phones/galaxy-s23-series-snapdragon-8-gen-2-exclusively-win-samsung-qualcomm" target="_blank" rel="noopener">androidcentral.com</a></li>
+<li>Google, MediaPipe setup guide for Android: <code>delegate</code> option, default CPU, values CPU and GPU. <a href="https://developers.google.com/edge/mediapipe/solutions/setup_android" target="_blank" rel="noopener">developers.google.com</a></li>
+<li>Google, Face landmark detection guide for Android: 478 landmarks, IMAGE, VIDEO and LIVE_STREAM modes. <a href="https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/android" target="_blank" rel="noopener">ai.google.dev</a></li>
+<li>Google, Detect faces with ML Kit on Android: fast mode, 480×360 minimum for recognition, throttle the detector, bundled or unbundled model; no accelerator setting. <a href="https://developers.google.com/ml-kit/vision/face-detection/android" target="_blank" rel="noopener">developers.google.com</a></li>
+<li>Qualcomm AI Hub, MediaPipe Face Detection: face detector and landmark models for Qualcomm chips, Galaxy S23 and Snapdragon 8 Gen 2 among supported devices. <a href="https://aihub.qualcomm.com/models/mediapipe_face" target="_blank" rel="noopener">aihub.qualcomm.com</a></li>
+<li>Qualcomm, MediaPipe-Face-Detection model card: NPU timings on newer Snapdragon chips (8 Gen 3 and later); none listed for 8 Gen 2. <a href="https://huggingface.co/qualcomm/MediaPipe-Face-Detection" target="_blank" rel="noopener">huggingface.co</a></li>
+<li>Google, LiteRT with Qualcomm NPU: Snapdragon 8 Gen 2 (SM8550) listed, QNN delegate. <a href="https://developers.google.com/edge/litert/android/npu/qualcomm" target="_blank" rel="noopener">developers.google.com</a></li>
+<li>Android Developers, NNAPI migration guide: NNAPI deprecated in Android 15. <a href="https://developer.android.com/ndk/guides/neuralnetworks/migration-guide" target="_blank" rel="noopener">developer.android.com</a></li>
+<li>MikroTik manual, Simple queue: <code>max-limit</code>, simple queues do not limit FastTracked connections. <a href="https://manual.mikrotik.com/docs/firewall-and-quality-of-service/queues/simple-queue" target="_blank" rel="noopener">manual.mikrotik.com</a></li>
+<li>Linux manual, tc-netem(8): delay with jitter, random loss, rate. <a href="https://man7.org/linux/man-pages/man8/tc-netem.8.html" target="_blank" rel="noopener">man7.org</a></li>
+</ul></div>
+</section>
+<section>
+<div class="prose"><h2>From the project's literature review</h2>
+<p>All checked for the review on 15 December 2026; full references with links are in <a href="https://claude.ai/artifact/DgQNuH5B9QyyWG3u13k5vV" target="_blank" rel="noopener">the review</a>.</p>
+<ul>
+<li>Verkruysse, Svaasand, Nelson. Remote plethysmographic imaging using ambient light. Optics Express, 2008.</li>
+<li>de Haan, Jeanne. Robust pulse rate from chrominance-based rPPG. IEEE TBME, 2013.</li>
+<li>Wang, den Brinker, Stuijk, de Haan. Algorithmic principles of remote PPG. IEEE TBME, 2017.</li>
+<li>McDuff, Blackford, Estepp. The impact of video compression on remote cardiac pulse measurement. IEEE FG, 2017.</li>
+<li>Blackford, Estepp. Effects of frame rate and image resolution on pulse rate measured using imaging photoplethysmography. Proc. SPIE, 2015.</li>
+<li>Mironenko et al. Remote photoplethysmography: rarely considered factors. CVPR Workshops, 2020.</li>
+<li>Nowara, McDuff, Veeraraghavan. A meta-analysis of the impact of skin tone and gender on non-contact PPG. CVPR Workshops, 2020.</li>
+<li>Villarroel et al. Non-contact physiological monitoring of preterm infants in the NICU. npj Digital Medicine, 2019.</li>
+<li>Poh, McDuff, Picard. Advancements in noncontact, multiparameter physiological measurements using a webcam. IEEE TBME, 2011.</li>
+<li>Nowara et al. SparsePPG: driver monitoring in near-infrared. CVPR Workshops, 2018.</li>
+<li>McDuff, Gontarek, Picard. Remote measurement of cognitive stress via HRV. IEEE EMBC, 2014.</li>
+<li>Liu et al. 3D mask face anti-spoofing with rPPG. ECCV, 2016. Ciftci, Demir, Yin. FakeCatcher. IEEE TPAMI, 2020.</li>
+<li>Liu et al. rPPG-Toolbox: deep remote PPG toolbox. NeurIPS Datasets and Benchmarks, 2023.</li>
+<li>Bland, Altman. Statistical methods for assessing agreement between two methods of clinical measurement. The Lancet, 1986.</li>
+<li>Mestrom et al. 2021, citing ANSI/AAMI EC13 for heart rate meter accuracy (±5 bpm or ±10%).</li>
+<li>US FDA. De Novo DEN200019, Oxehealth Vital Signs, 2021.</li>
+</ul></div>
+</section>
+<section>
+<div class="prose"><h2>Not checked against a source</h2>
+<p>The data rates per level, the CPU budget and all targets on the Evaluation tab are this plan's own estimates and goals, to be replaced by measurements. Library names for the phone and hub are a build plan, not claims about those libraries.</p></div>
+</section>
+<p class="next"><a href="#conclusion">← Conclusion</a><span></span></p>
+</div>
+
+</main>
+<script>
+{
+  const order=['overview','literature','usecase','stack','system','technical','experiment','evaluation','timeline','conclusion','sources'];
+  const main=document.getElementById('main');
+  const panels=[...document.querySelectorAll('.panel')];
+  const tabs=[...document.querySelectorAll('.tabs a')];
+  const sel=document.getElementById('tabsel');
+  const prev=document.getElementById('prev'), next=document.getElementById('next');
+  const vT=document.getElementById('v-tabs'), vS=document.getElementById('v-scroll');
+  const tL=document.getElementById('t-light'), tD=document.getElementById('t-dark');
+  const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+  let cur='overview';
+  function show(id,scroll){
+    if(!order.includes(id)) id='overview';
+    cur=id;
+    panels.forEach(p=>{if(p.dataset.tab===id)p.removeAttribute('data-off');else p.setAttribute('data-off','')});
+    tabs.forEach(a=>a.setAttribute('aria-selected',a.getAttribute('href')==='#'+id?'true':'false'));
+    document.querySelectorAll('.tgroup').forEach(g=>g.classList.toggle('on',!!g.querySelector('a[aria-selected=true]')));
+    sel.value=id;
+    const i=order.indexOf(id);
+    prev.disabled=i<=0; next.disabled=i>=order.length-1;
+    if(!main.classList.contains('tabbed')){const el=document.getElementById('panel-'+id);if(el&&scroll)el.scrollIntoView();}
+    else if(scroll){window.scrollTo({top:Math.min(window.scrollY,document.querySelector('.bar').offsetTop)});}
+  }
+  function go(id){ if(location.hash!=='#'+id){history.pushState(null,'','#'+id);} show(id,true); }
+  document.addEventListener('click',e=>{
+    const a=e.target.closest('a[href^="#"]'); if(!a) return;
+    const id=a.getAttribute('href').slice(1);
+    if(order.includes(id)){e.preventDefault();go(id);}
+  });
+  sel.addEventListener('change',()=>go(sel.value));
+  prev.addEventListener('click',()=>{const i=order.indexOf(cur);if(i>0)go(order[i-1]);});
+  next.addEventListener('click',()=>{const i=order.indexOf(cur);if(i<order.length-1)go(order[i+1]);});
+  window.addEventListener('hashchange',()=>show(location.hash.slice(1),true));
+  function view(mode){
+    main.classList.toggle('tabbed',mode==='tabs');
+    vT.setAttribute('aria-pressed',mode==='tabs');vS.setAttribute('aria-pressed',mode!=='tabs');
+    store.set('rppg-plan-view',mode); show(cur,false);
+  }
+  vT.addEventListener('click',()=>view('tabs')); vS.addEventListener('click',()=>view('scroll'));
+  function theme(t){
+    if(t==='light'||t==='dark') document.documentElement.setAttribute('data-theme',t);
+    const dark=t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches)||document.documentElement.getAttribute('data-theme')==='dark';
+    tL.setAttribute('aria-pressed',!dark); tD.setAttribute('aria-pressed',dark);
+  }
+  tL.addEventListener('click',()=>{store.set('rppg-plan-theme','light');theme('light');});
+  tD.addEventListener('click',()=>{store.set('rppg-plan-theme','dark');theme('dark');});
+  theme(store.get('rppg-plan-theme')||document.documentElement.getAttribute('data-theme')||'');
+  const v=store.get('rppg-plan-view'); if(v==='scroll') view('scroll');
+  show(location.hash.slice(1)||'overview',false);
+}
+</script>
+</body>
+</html>

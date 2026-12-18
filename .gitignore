@@ -1,0 +1,23 @@
+# Recordings, sessions and results stay private and out of git
+data/
+
+# Build outputs
+target/
+build/
+.gradle/
+.kotlin/
+node_modules/
+dist/
+__pycache__/
+.venv/
+*.pyc
+
+# Local settings and secrets
+local.properties
+.env
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Large slide builds
+camera-heart-rate-talk/build/

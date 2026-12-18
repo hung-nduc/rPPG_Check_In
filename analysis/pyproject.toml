@@ -1,0 +1,27 @@
+[project]
+name = "rppg-analysis"
+version = "0.1.0"
+description = "Reference signal chain, fake phone and analysis for the camera heart rate check-in station"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "matplotlib",
+    "mediapipe",          # brings opencv-contrib-python; do not add opencv-python as well
+    "paho-mqtt>=2",
+    "websockets>=13",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110

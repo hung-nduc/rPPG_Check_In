@@ -1,0 +1,14 @@
+digraph G { rankdir=TB; bgcolor="transparent"; pad=0.2; nodesep=0.8; ranksep=0.7;
+ node [shape=box style="rounded,filled" fontname="Segoe UI" fontsize=22 penwidth=2.5 margin="0.22,0.14" width=3.6 height=1.25];
+ edge [color="#555a62" penwidth=2.5 arrowsize=1.1];
+ s1 [label=<<b>1. Sit down</b><br/>0.5–0.8 m from camera,<br/>front lamp on>, fillcolor="#ece7de" color="#6f6a60"];
+ s2 [label=<<b>2. Face found</b><br/>phone finds face points;<br/>screen shows a face guide>, fillcolor="#dbe7f5" color="#2d6cad"];
+ s3 [label=<<b>3. Hold still 30–45 s</b><br/>hub builds the pulse trace;<br/>progress ring fills>, fillcolor="#d9ecdf" color="#2c7f55"];
+ s4 [label=<<b>4. Reading shown</b><br/>bpm + good / fair / weak;<br/>weak means "try again">, fillcolor="#d9ecdf" color="#2c7f55"];
+ s5 [label=<<b>5. Saved, staff see it</b><br/>numbers stored, no video;<br/>laptop shows it live>, fillcolor="#e8e1f4" color="#694cae"];
+ sp [style=invis label="" width=3.6];
+ {rank=same; s1; s2; s3} {rank=same; sp; s4; s5}
+ s1->s2->s3; s4->s5;
+ s1->sp [style=invis]; s2->s4 [style=invis]; s3->s5 [style=invis]; sp->s4 [style=invis];
+ s3->s4 [constraint=false];
+}

@@ -1,0 +1,10 @@
+digraph G { rankdir=LR; bgcolor="transparent"; pad=0.2; nodesep=0.4; ranksep=0.6;
+ node [shape=box style="rounded,filled" fontname="Segoe UI" fontsize=20 penwidth=2.5 margin="0.22,0.14"];
+ edge [color="#555a62" penwidth=2.5 arrowsize=1.1];
+ cam [label=<<b>Camera HR</b><br/>15 s window,<br/>Welch peak + quality>, fillcolor="#d9ecdf" color="#2c7f55"];
+ ref [label=<<b>Reference HR</b><br/>finger pulse wave,<br/>beat-to-beat peaks>, fillcolor="#f7e7c6" color="#a06a0c"];
+ w [label=<<b>Watch</b><br/>coarse second check>, fillcolor="#f7e7c6" color="#a06a0c" style="rounded,filled,dashed"];
+ p [label=<<b>Paired readings</b><br/>one pair per 15 s<br/>~250 pairs in all>, fillcolor="#ece7de" color="#6f6a60"];
+ m [label=<<b>Metrics</b><br/>MAE, RMSE<br/>share within ±5 bpm<br/>Bland–Altman · coverage>, fillcolor="#e8e1f4" color="#694cae"];
+ cam->p; ref->p; w->p [style=dashed label=" flag if >5 bpm apart" fontname="Segoe UI" fontsize=17]; p->m;
+}

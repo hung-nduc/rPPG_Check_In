@@ -1,0 +1,11 @@
+digraph G { bgcolor="transparent"; pad=0.15; splines=line;
+ node [shape=box style="rounded,filled" fontname="Segoe UI" fontsize=24 penwidth=2.5 width=3.7 height=1.2 fixedsize=true];
+ edge [color="#555a62" penwidth=2.5 arrowsize=1.1];
+ s [pos="140,200!" label=<<b>S<sub>1</sub>, S<sub>2</sub></b><br/>from step 1>, fillcolor="#ece7de" color="#6f6a60"];
+ a [pos="460,200!" label=<<b>Weight</b><br/>α = σ(S<sub>1</sub>) / σ(S<sub>2</sub>)<br/>h = S<sub>1</sub> + α S<sub>2</sub>>, fillcolor="#d9ecdf" color="#2c7f55"];
+ o [pos="780,200!" label=<<b>Overlap-add</b><br/>1.6 s windows<br/>→ one pulse trace>, fillcolor="#d9ecdf" color="#2c7f55"];
+ f [pos="140,60!" label=<<b>Band-pass</b><br/>0.7–4 Hz<br/>(42–240 bpm)>, fillcolor="#d9ecdf" color="#2c7f55"];
+ p [pos="460,60!" label=<<b>Spectrum peak</b><br/>last 15 s, every 1 s<br/>at f Hz>, fillcolor="#d9ecdf" color="#2c7f55"];
+ hr [pos="780,60!" label=<<b>HR = 60 · f</b><br/>e.g. 1.2 Hz → 72 bpm>, fillcolor="#e8e1f4" color="#694cae"];
+ s -> a -> o; o -> f; f -> p -> hr;
+}

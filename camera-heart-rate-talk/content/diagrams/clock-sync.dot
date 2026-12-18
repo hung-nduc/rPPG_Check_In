@@ -1,0 +1,9 @@
+digraph G { rankdir=LR; bgcolor="transparent"; pad=0.2; nodesep=0.5; ranksep=1.4;
+ node [shape=box style="rounded,filled" fontname="Segoe UI" fontsize=20 penwidth=2.5 margin="0.25,0.15"];
+ edge [fontname="Segoe UI" fontsize=17 penwidth=2.5 color="#555a62"];
+ hub [label=<<b>Hub</b><br/>chrony: time master<br/>for the LAN>, fillcolor="#d9ecdf" color="#2c7f55"];
+ esp [label=<<b>Finger sensor (ESP32)</b><br/>stamps each batch with<br/>its first sample's time>, fillcolor="#f7e7c6" color="#a06a0c"];
+ phone [label=<<b>Phone</b><br/>cannot set its clock:<br/>keeps an offset instead>, fillcolor="#dbe7f5" color="#2d6cad"];
+ hub -> esp [label="SNTP at start,\nevery 10 min"];
+ hub -> phone [label="ping every 5 s over WebSocket\noffset as in NTP,\nshortest round trip kept" dir=both];
+}

@@ -1,0 +1,407 @@
+{
+  "format": "fullmark-results",
+  "version": 1,
+  "quiz": {
+    "id": "deck-brief-detailed",
+    "title": "Deck brief (detailed)",
+    "hash": "3b255aa53dfa93b8",
+    "source_file": "brief-survey.md",
+    "built_at": "2026-12-18T07:07:35Z",
+    "fullmark_version": "0.10.3"
+  },
+  "attempt": {
+    "mode": "survey",
+    "bank": null,
+    "retry_of": null,
+    "submitted": true,
+    "started_at": "2026-12-18T07:08:12Z",
+    "submitted_at": "2026-12-18T07:11:08Z",
+    "elapsed_seconds": 176,
+    "time_limit_seconds": null,
+    "timed_out": false,
+    "overtime_seconds": 0,
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+  },
+  "score": {
+    "earned": 0,
+    "possible_auto": 0,
+    "pending_points": 0,
+    "possible_total": 0,
+    "percent_auto": null,
+    "passed": null
+  },
+  "questions": [
+    {
+      "id": "theme",
+      "index": 1,
+      "section": "The talk",
+      "type": "single",
+      "title": "Theme",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "choice": 0
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:08:14Z",
+      "last_changed_at": "2026-12-18T07:08:14Z",
+      "changes": 2
+    },
+    {
+      "id": "aspect",
+      "index": 2,
+      "section": "The talk",
+      "type": "single",
+      "title": "Aspect ratio",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "choice": 0
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:08:16Z",
+      "last_changed_at": "2026-12-18T07:08:16Z",
+      "changes": 2
+    },
+    {
+      "id": "minutes",
+      "index": 3,
+      "section": "The talk",
+      "type": "short",
+      "title": "Length in minutes",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "text": "15"
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:08:29Z",
+      "last_changed_at": "2026-12-18T07:08:32Z",
+      "changes": 3
+    },
+    {
+      "id": "formats",
+      "index": 4,
+      "section": "The talk",
+      "type": "multi",
+      "title": "Output formats",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "choices": [
+          0,
+          1
+        ]
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:08:32Z",
+      "last_changed_at": "2026-12-18T07:08:34Z",
+      "changes": 4
+    },
+    {
+      "id": "language",
+      "index": 5,
+      "section": "The talk",
+      "type": "single",
+      "title": "Language",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "choice": 0
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:08:35Z",
+      "last_changed_at": "2026-12-18T07:08:35Z",
+      "changes": 2
+    },
+    {
+      "id": "title",
+      "index": 6,
+      "section": "The content",
+      "type": "short",
+      "title": "Title or topic",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "text": "rPPG measurement system"
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:08:38Z",
+      "last_changed_at": "2026-12-18T07:08:47Z",
+      "changes": 26
+    },
+    {
+      "id": "request",
+      "index": 7,
+      "section": "The content",
+      "type": "essay",
+      "title": "What should Claude do? What to stress, what to avoid",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "text": "have a section for literature review, one for use case, one for tech stack, one for system design, one for experiment setup, language, devices, ...evaluation",
+        "word_count": 25
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:08:49Z",
+      "last_changed_at": "2026-12-18T07:10:04Z",
+      "changes": 260
+    },
+    {
+      "id": "message",
+      "index": 8,
+      "section": "The content",
+      "type": "short",
+      "title": "What should the audience remember?",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "text": "The idea of measuring rPPG"
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:10:05Z",
+      "last_changed_at": "2026-12-18T07:10:14Z",
+      "changes": 29
+    },
+    {
+      "id": "kinds",
+      "index": 9,
+      "section": "The content",
+      "type": "multi",
+      "title": "What is the talk built from?",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "unanswered",
+      "earned": null,
+      "response": null,
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:10:14Z",
+      "last_changed_at": "2026-12-18T07:10:16Z",
+      "changes": 8
+    },
+    {
+      "id": "elsewhere",
+      "index": 10,
+      "section": "The content",
+      "type": "short",
+      "title": "Material that is not in content/ yet, or lives elsewhere",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "unanswered",
+      "earned": null,
+      "response": null,
+      "correct": null,
+      "first_answered_at": null,
+      "last_changed_at": null,
+      "changes": 0
+    },
+    {
+      "id": "date",
+      "index": 11,
+      "section": "The content",
+      "type": "short",
+      "title": "Presentation date or deadline",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "text": "18 Dec 2026"
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:10:27Z",
+      "last_changed_at": "2026-12-18T07:10:30Z",
+      "changes": 12
+    },
+    {
+      "id": "occasion",
+      "index": 12,
+      "section": "More detail (skip what you don't know)",
+      "type": "single",
+      "title": "Occasion",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "choice": 0
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:10:31Z",
+      "last_changed_at": "2026-12-18T07:10:31Z",
+      "changes": 2
+    },
+    {
+      "id": "audience",
+      "index": 13,
+      "section": "More detail (skip what you don't know)",
+      "type": "short",
+      "title": "Audience",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "text": "Classmate and lecturer"
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:10:42Z",
+      "last_changed_at": "2026-12-18T07:10:47Z",
+      "changes": 25
+    },
+    {
+      "id": "qa_minutes",
+      "index": 14,
+      "section": "More detail (skip what you don't know)",
+      "type": "short",
+      "title": "Q&A time in minutes",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "text": "0"
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:10:51Z",
+      "last_changed_at": "2026-12-18T07:10:53Z",
+      "changes": 2
+    },
+    {
+      "id": "room",
+      "index": 15,
+      "section": "More detail (skip what you don't know)",
+      "type": "single",
+      "title": "Room",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "choice": 0
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:10:54Z",
+      "last_changed_at": "2026-12-18T07:10:54Z",
+      "changes": 2
+    },
+    {
+      "id": "required_sections",
+      "index": 16,
+      "section": "More detail (skip what you don't know)",
+      "type": "essay",
+      "title": "Required sections or the lecturer's rubric",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "unanswered",
+      "earned": null,
+      "response": null,
+      "correct": null,
+      "first_answered_at": null,
+      "last_changed_at": null,
+      "changes": 0
+    },
+    {
+      "id": "group_members",
+      "index": 17,
+      "section": "More detail (skip what you don't know)",
+      "type": "short",
+      "title": "Group members",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "ungraded",
+      "earned": null,
+      "response": {
+        "text": "3"
+      },
+      "correct": null,
+      "first_answered_at": "2026-12-18T07:11:00Z",
+      "last_changed_at": "2026-12-18T07:11:07Z",
+      "changes": 4
+    },
+    {
+      "id": "speaker_notes",
+      "index": 18,
+      "section": "More detail (skip what you don't know)",
+      "type": "single",
+      "title": "Speaker notes",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "unanswered",
+      "earned": null,
+      "response": null,
+      "correct": null,
+      "first_answered_at": null,
+      "last_changed_at": null,
+      "changes": 0
+    },
+    {
+      "id": "handout",
+      "index": 19,
+      "section": "More detail (skip what you don't know)",
+      "type": "single",
+      "title": "Handout",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "unanswered",
+      "earned": null,
+      "response": null,
+      "correct": null,
+      "first_answered_at": null,
+      "last_changed_at": null,
+      "changes": 0
+    },
+    {
+      "id": "slides",
+      "index": 20,
+      "section": "More detail (skip what you don't know)",
+      "type": "multi",
+      "title": "Slide kinds",
+      "points": 0,
+      "tags": [],
+      "flagged": false,
+      "status": "unanswered",
+      "earned": null,
+      "response": null,
+      "correct": null,
+      "first_answered_at": null,
+      "last_changed_at": null,
+      "changes": 0
+    }
+  ]
+}

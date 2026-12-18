@@ -1,0 +1,29 @@
+profile: detailed
+title: rPPG measurement system
+request: have a section for literature review, one for use case, one for tech stack,
+  one for system design, one for experiment setup, language, devices, ...evaluation
+content:
+  message: The idea of measuring rPPG
+  kinds: [notes, figures]
+  kinds_other: ''
+  elsewhere: D:\Camera heart rate project plan.html
+  date: 18 Dec 2026
+occasion: course-presentation
+duration_min: 15.0
+qa_min: 0.0
+audience: Classmate and lecturer
+aspect: '16:9'
+laptop: own
+theme: hust
+formats: [pptx, html]
+language: en
+required_sections: [Literature review, Use case, Tech stack, System design, Experiment
+    setup, Evaluation]
+group_members: [Member 1, Member 2, Member 3]
+speaker_notes: true
+handout: false
+slides: [opening, agenda, background, method, results, conclusion, references, thank-you]
+decided_by: {theme: user, aspect: user, minutes: user, formats: user, language: user,
+  title: user, request: user, message: user, kinds: user, kinds_other: default, elsewhere: user,
+  date: user, occasion: user, audience: user, qa_minutes: user, room: user, required_sections: user,
+  group_members: user, speaker_notes: default, handout: default, slides: default}

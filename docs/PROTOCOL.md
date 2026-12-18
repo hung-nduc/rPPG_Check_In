@@ -1,0 +1,267 @@
+# Protocol, version 1 (DRAFT, not frozen)
+
+The contract between the phone app (Kotlin), the hub (Rust), the fake phone and the
+reference chain (Python) and the admin and kiosk pages (JavaScript). Every side follows this
+file; nothing else defines the format.
+
+**Status:** draft written 2026-12-18 for Hung to review. It becomes v1 when Hung has read every
+field and marked it frozen here. After the freeze, any change bumps `version` and is made on
+the phone, hub and Python sides on the same day. Points marked **(proposed)** go beyond the
+development plan's table and need an explicit yes or no.
+
+## 1. Links
+
+| Link | Address | Carries |
+| --- | --- | --- |
+| Frames | `ws://<hub>:8080/ingest` (USB baseline: `adb reverse tcp:8080 tcp:8080`, then `ws://127.0.0.1:8080/ingest`) | Binary frame messages, phone to hub; text time pings both ways |
+| MQTT | `<hub>:1883` (MQTT 3.1.1), browsers on `ws://<hub>:9001` | Commands, results, health, finger sensor, status, logs |
+| Web | `http://<hub>:8080/` | Kiosk page `/kiosk`, admin page `/admin`, session downloads |
+
+One phone connects to `/ingest` at a time. A second connection replaces the first and the hub
+logs it.
+
+## 2. Conventions
+
+- Binary numbers are **little-endian**. Integers are unsigned unless the type says `i`.
+- Times in frame messages and time pings: **nanoseconds since 1970-01-01 UTC**, `i64`, on the
+  clock of the device that wrote them.
+- Times in MQTT payloads: **milliseconds since 1970** as a JSON integer (`t`), on the clock of
+  the device that publishes. Milliseconds fit exactly in a JavaScript number; nanoseconds do
+  not.
+- Image coordinates: pixels in the **full upright frame** (the image the way a person looks at
+  it, after any rotation, never mirrored), origin top left, x to the right, y down.
+- Text is UTF-8 JSON with no comments.
+
+## 3. Frame message
+
+One binary WebSocket message per camera frame. `n` is `n_points`.
+
+| Offset | Field | Type | Meaning |
+| --- | --- | --- | --- |
+| 0 | magic | 2 bytes `"RP"` (0x52 0x50) | Rejects anything that is not a frame |
+| 2 | version | u8 | 1 |
+| 3 | level | u8 | 1, 2 or 3 (section 4) |
+| 4 | seq | u32 | Frame counter, +1 per camera frame the phone handled, also for frames with no face; starts at 0 when the app connects; a gap means a lost frame |
+| 8 | t0_capture_ns | i64 | Capture time on the phone wall clock (section 5) |
+| 16 | t1_points_ns | i64 | Face points finished, phone wall clock |
+| 24 | t2_send_ns | i64 | Message handed to the WebSocket, phone wall clock |
+| 32 | width | u16 | Width of the full upright frame |
+| 34 | height | u16 | Height of the full upright frame |
+| 36 | jpeg_quality | u8 | 1–100 for L1 and L2; 0 for L3 |
+| 37 | flags | u8 | Bit 0: face found. Bit 1 **(proposed)**: exposure and white balance locked. Other bits 0 |
+| 38 | n_points | u16 | Number of points that follow: 30 (section 6) at L1 and L2 with a face; 0 with no face; 0 at L3 |
+| 40 | points | n × (u16 x, u16 y) | Region outline points, in the order of section 6 |
+| 40 + 4n | crop_x | u16 | Left edge of the crop in the full frame (L2); 0 otherwise |
+| 42 + 4n | crop_y | u16 | Top edge of the crop in the full frame (L2); 0 otherwise |
+| 44 + 4n | payload | rest of the message | Section 4; empty when there is no face |
+
+The header before the points is 40 bytes. A message is rejected and counted as a parse error
+if it is shorter than 44 + 4n bytes, if magic or version are wrong, or if level is not 1–3.
+
+With no face (flag bit 0 clear), the message is still sent, with `n_points` 0 and an empty
+payload, so the hub sees the frame rate and can tell "no face" from "frame lost".
+
+## 4. Levels and payloads
+
+| Level | Payload | Points |
+| --- | --- | --- |
+| L1, full frame | One baseline JPEG of the full upright frame, `width` × `height`, at `jpeg_quality` | 30 |
+| L2, skin crop | One baseline JPEG of the rectangle around all 30 points, plus a margin of 8 pixels, clipped to the frame; corner at `crop_x`, `crop_y`; its size is read from the JPEG | 30, still in full-frame coordinates |
+| L3, colour averages | 48 bytes: for each region in section 6 order, mean R, mean G, mean B as `f32` (0–255 scale) and the number of pixels averaged as `u32` | 0 |
+
+L3 averages are taken over the pixels inside each region polygon that pass the skin mask of
+section 7, from the uncompressed camera frame. A region with no pixels gives three zeros and a
+count of 0.
+
+## 5. Clocks
+
+**Capture time.** The camera stamps frames on the phone's time-since-boot clock. The phone
+converts each frame once:
+
+```text
+t0_capture_ns = wall_now_ns − (boot_now_ns − frame_stamp_ns)
+```
+
+where `wall_now_ns` and `boot_now_ns` are read together, just before the conversion.
+
+**Time ping.** Every 5 s the phone sends a text message on the frame connection; the hub
+answers at once:
+
+```json
+{"type":"ping","t_phone_send":1766059200000000000}
+{"type":"pong","t_phone_send":1766059200000000000,"t_hub_recv":1766059200004000000,"t_hub_send":1766059200004100000}
+```
+
+All four times are `i64` nanoseconds (JSON integers; Kotlin, Rust and Python read them
+exactly). With `t_phone_recv` the phone's wall time when the pong arrives:
+
+```text
+offset_ns     = ((t_hub_recv − t_phone_send) + (t_hub_send − t_phone_recv)) / 2
+round_trip_ns = (t_phone_recv − t_phone_send) − (t_hub_send − t_hub_recv)
+hub time      = phone time + offset_ns
+```
+
+The phone keeps the estimate with the shortest round trip in the last 60 s and publishes it in
+`rppg/phone/health`. The hub keeps its own copy from the same pings (it sees the next ping's
+fields too) and stores, for every frame, both the phone's `t0` and `t0 + offset`.
+
+The hub is the time server for the ESP32 (SNTP) and the laptop.
+
+## 6. Face regions
+
+The 30 points are three outlines of 10 MediaPipe face mesh points each, always in this order:
+forehead, then the person's right cheek, then the person's left cheek. The list below is
+copied from [`regions.json`](regions.json), which the phone, hub and Python read so the
+regions match on every side. Point numbers are MediaPipe Face Landmarker indices (478-point
+mesh).
+
+| Region | Points, in outline order |
+| --- | --- |
+| forehead | 109, 10, 338, 297, 299, 337, 151, 108, 69, 67 |
+| cheek_right (left side of the image) | 117, 118, 119, 100, 142, 203, 206, 207, 187, 123 |
+| cheek_left (right side of the image) | 346, 347, 348, 329, 371, 423, 426, 427, 411, 352 |
+
+The forehead outline runs from just below the hairline (points 109, 10, 338) down to a line
+about one eyebrow height above the brows (69, 108, 151, 337, 299), so the brows stay out. Each
+cheek runs from just below the lower eyelid to above the mouth corner, between the side of the
+nose and the side of the face. Checked against MediaPipe's canonical face model on 2026-12-18.
+
+## 7. Skin mask
+
+Inside each polygon, a pixel counts when its YCrCb values satisfy Cr 133–173 and Cb 77–127
+(Chai and Ngan 1999), with:
+
+```text
+Y  = 0.299 R + 0.587 G + 0.114 B
+Cr = 0.713 (R − Y) + 128
+Cb = 0.564 (B − Y) + 128
+```
+
+A pixel is inside the polygon when its centre (x + 0.5, y + 0.5) is inside by the even-odd
+rule. A region with under 30 % of its pixels passing the mask is marked missing for that
+frame. The phone (L3), the hub and Python use exactly this rule.
+
+## 8. MQTT topics
+
+QoS 0 means a message may be lost; QoS 1 is repeated until received. Retained messages are kept
+by the broker for later subscribers. Each device logs in with its own user (`hub`, `phone`,
+`esp32`, `laptop`).
+
+| Topic | From → to | QoS, retained | Payload |
+| --- | --- | --- | --- |
+| `rppg/ctrl/config` | laptop → phone, hub | 1, retained | Settings, below |
+| `rppg/ctrl/session` | laptop → all | 1 | Session commands, below |
+| `rppg/hub/hr` | hub → kiosk, laptop | 0 | One heart rate estimate per second |
+| `rppg/hub/stats` | hub → laptop | 0 | Link and load figures, every second |
+| `rppg/phone/health` | phone → laptop, hub | 0 | Phone figures, every second |
+| `rppg/ref/ppg` | ESP32 → hub | 1 | Finger pulse wave, 25 samples per message |
+| `rppg/ref/hr` | ESP32 → hub, laptop | 0 | The sensor's own heart rate, for a live check |
+| `rppg/<device>/status` | each device | 1, retained | `online` on connect; the same topic is the last will, `offline` |
+| `rppg/log` | all → laptop | 0 | Warnings and errors |
+
+`<device>` is `hub`, `phone`, `esp32` or `laptop`. Status payloads are the plain strings
+`online` and `offline`; every other payload is a JSON object.
+
+### `rppg/ctrl/config`
+
+```json
+{"level":1,"jpeg_q":95,"res":"640x480","fps":30,"detector":"gpu","algo":"pos","win_s":15,"master":true}
+```
+
+| Field | Values | Read by |
+| --- | --- | --- |
+| level | 1, 2, 3 | phone |
+| jpeg_q | 1–100 | phone |
+| res | `"640x480"`, `"1280x720"`, `"320x240"` | phone |
+| fps | 30, 15, 10 | phone |
+| detector | `"gpu"`, `"cpu"` (`"npu"` later, if built) | phone |
+| algo | `"pos"`, `"chrom"` | hub |
+| win_s | 10, 15, 20 | hub |
+| master | true: the hub keeps every frame message of the session for replay | hub |
+
+A device that reads an unknown value keeps its current setting and publishes a warning on
+`rppg/log`.
+
+### `rppg/ctrl/session`
+
+```json
+{"cmd":"start","session":"20261230_V03","condition":"still_lit"}
+{"cmd":"condition","condition":"still_dim"}
+{"cmd":"stop"}
+```
+
+`session` is the date and volunteer code. Conditions: `still_lit`, `still_dim`,
+`after_exercise`, `movement_check`, `test`. A condition change inside a session is an event in
+that session's `events.csv`, not a new session. **(proposed)** A `{"cmd":"mark","text":"tap"}`
+command adds a free-text event, for the tap check and notes.
+
+### `rppg/hub/hr`
+
+```json
+{"t":1767071234000,"bpm":72.4,"quality":"good","snr_db":4.1,"win_s":15,"level":1,"algo":"pos"}
+```
+
+`t` is the hub-clock time of the newest frame in the window. `quality` is `good` (SNR ≥ 3 dB),
+`fair` (≥ 0 dB) or `weak`; a weak reading still carries its `bpm` but screens do not show it as
+a number. `bpm` is `null` only when the window has too little signal to compute anything.
+
+### `rppg/hub/stats`
+
+```json
+{"t":1767071234000,"fps_in":29.8,"frames":1820,"gaps":0,"late":3,"parse_errors":0,"bytes_per_s":1532000,"delay_ms_p50":61,"delay_ms_p95":118,"cpu_pct":34.5,"rss_mb":41,"clock_offset_ms":-12.3,"rtt_ms":8.4,"phone_connected":true}
+```
+
+Counts are since the session started (or since the hub started, outside a session). `late`
+counts frames received more than 500 ms after capture. Delay is t3 − t0 on the hub clock over
+the last second.
+
+### `rppg/phone/health`
+
+```json
+{"t":1767071234000,"temp_c":36.5,"battery_pct":80,"charging":true,"fps":29.9,"detect_ms":11.2,"encode_ms":4.1,"dropped":0,"clock_offset_ms":12.3,"rtt_ms":8.4,"level":1,"locked":true}
+```
+
+`dropped` counts frames the phone dropped from its 1 s send buffer. `clock_offset_ms` is hub
+minus phone.
+
+### `rppg/ref/ppg`
+
+```json
+{"t_first":1767071234000,"fs":100,"red":[...25 integers],"ir":[...25 integers]}
+```
+
+`t_first` is the ESP32's time (synced to the hub by SNTP) of the first of the 25 samples;
+samples are 1/`fs` s apart. Raw sensor counts.
+
+### `rppg/ref/hr`
+
+```json
+{"t":1767071234000,"bpm":71}
+```
+
+### `rppg/log`
+
+```json
+{"t":1767071234000,"src":"hub","level":"warn","msg":"phone reconnected"}
+```
+
+`level` is `info`, `warn` or `error`.
+
+## 9. Test vectors
+
+`analysis/tools/fake_phone.py --write-vectors` writes into `test-vectors/` one message per
+level (`l1.bin`, `l2.bin`, `l3.bin`) and, next to each, a JSON file of the fields it packed
+(`l1.json` and so on, with the payload as its length and SHA-256). The Rust tests parse each
+`.bin` and must get the same fields; the phone app's unit test packs the same fields and must
+produce the same bytes.
+
+## 10. Open questions for the review
+
+1. Flag bit 1 for "exposure and white balance locked": keep or drop?
+2. L3 sends no points: keep (smallest messages) or send the 30 points too (+120 bytes, lets
+   the hub draw the face guide at L3)?
+3. The `mark` session command: keep or drop?
+4. Front or back camera: not part of the format, but it decides whether the preview faces the
+   volunteer. The format is the same either way, because frames are never mirrored.
+5. Region outlines: look at them on your own face on the phone's preview (day 4) before the
+   first master recording; changing them afterwards is a version bump.

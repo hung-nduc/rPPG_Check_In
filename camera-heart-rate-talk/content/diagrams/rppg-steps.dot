@@ -1,0 +1,11 @@
+digraph G { bgcolor="transparent"; pad=0.2; splines=line;
+ node [shape=box style="rounded,filled" fontname="Segoe UI" fontsize=22 penwidth=2.5 margin="0.22,0.14" width=3.4 height=1.25 fixedsize=true];
+ edge [color="#555a62" penwidth=2.5 arrowsize=1.1];
+ v [pos="130,230!" label=<<b>Face video</b><br/>skin reflects less<br/>green at each beat>, fillcolor="#ece7de" color="#6f6a60"];
+ a [pos="440,230!" label=<<b>1. Find skin</b><br/>face points →<br/>forehead + 2 cheeks>, fillcolor="#dbe7f5" color="#2d6cad"];
+ b [pos="750,230!" label=<<b>2. Average</b><br/>mean R, G, B<br/>per region, per frame>, fillcolor="#d9ecdf" color="#2c7f55"];
+ c [pos="130,80!" label=<<b>3. Combine</b><br/>POS or CHROM →<br/>one pulse trace>, fillcolor="#d9ecdf" color="#2c7f55"];
+ d [pos="440,80!" label=<<b>4. Filter</b><br/>band-pass<br/>0.7–4 Hz>, fillcolor="#d9ecdf" color="#2c7f55"];
+ e [pos="750,80!" label=<<b>5. Heart rate</b><br/>strongest frequency<br/>over 15 s → bpm>, fillcolor="#d9ecdf" color="#2c7f55"];
+ v->a->b; b->c; c->d->e;
+}

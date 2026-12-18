@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "source": "MediaPipe Face Landmarker, 478-point face mesh (indices 0-467 match canonical_face_model.obj)",
+  "image": "upright camera image, not mirrored: cheek_right is the person's right cheek, on the left of the image",
+  "regions": [
+    { "name": "forehead", "points": [109, 10, 338, 297, 299, 337, 151, 108, 69, 67] },
+    { "name": "cheek_right", "points": [117, 118, 119, 100, 142, 203, 206, 207, 187, 123] },
+    { "name": "cheek_left", "points": [346, 347, 348, 329, 371, 423, 426, 427, 411, 352] }
+  ]
+}

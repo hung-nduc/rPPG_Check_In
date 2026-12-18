@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <title>Heart Dashboard</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 24 24" class="brand-heart" aria-hidden="true">
+          <path
+            d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.3 2.4h2c.7-1.2 2.2-2.4 4.3-2.4 3.7 0 5.8 3.8 4.3 7.2C19.5 16.4 12 21 12 21z"
+          />
+        </svg>
+        <span>Heart Dashboard</span>
+      </div>
+      <div class="chips">
+        <span class="chip" id="chip-broker" title="MQTT broker">broker</span>
+        <span class="chip" id="chip-bridge" title="home-heart-mqtt on the server">bridge</span>
+        <span class="chip" id="chip-camera" title="home-vision answers">camera</span>
+        <span class="chip" id="chip-private" title="private mode on the server">private</span>
+        <span class="chip" id="chip-log" title="server writes ~/heart/*.csv">server log</span>
+      </div>
+      <button class="icon" id="open-settings" title="Settings">⚙</button>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button role="tab" class="tab active" data-tab="live">Live</button>
+      <button role="tab" class="tab" data-tab="debug">Debug / Config</button>
+    </nav>
+
+    <main id="tab-live">
+      <section class="card hero">
+        <div class="hero-left">
+          <svg viewBox="0 0 24 24" class="beat idle" id="beat" aria-hidden="true">
+            <path
+              d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.3 2.4h2c.7-1.2 2.2-2.4 4.3-2.4 3.7 0 5.8 3.8 4.3 7.2C19.5 16.4 12 21 12 21z"
+            />
+          </svg>
+          <div>
+            <div class="bpm"><span id="bpm">––</span><small>bpm</small></div>
+            <div class="hint" id="hint">connecting…</div>
+          </div>
+        </div>
+        <dl class="stats">
+          <div>
+            <dt>Quality</dt>
+            <dd><span class="badge" id="quality">–</span></dd>
+          </div>
+          <div>
+            <dt>SNR</dt>
+            <dd id="snr">–</dd>
+          </div>
+          <div>
+            <dt>Signal</dt>
+            <dd id="seconds">–</dd>
+          </div>
+          <div>
+            <dt>Regions</dt>
+            <dd id="weights">–</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="card controls">
+        <h2>Control</h2>
+        <div class="buttons">
+          <button id="start" class="primary">Start</button>
+          <button id="start-log">Start + server log</button>
+          <button id="stop" class="danger">Stop</button>
+        </div>
+        <div class="buttons">
+          <button id="record">● Record here</button>
+          <span class="muted" id="record-info">not recording</span>
+        </div>
+        <p class="result" id="result"></p>
+      </section>
+
+      <section class="card wave-card">
+        <h2>Pulse wave <span class="muted">last seconds</span></h2>
+        <canvas id="wave"></canvas>
+      </section>
+
+      <section class="card trend-card">
+        <h2>Trend <span class="muted">5 minutes · shaded: alert range</span></h2>
+        <canvas id="trend"></canvas>
+      </section>
+
+      <section class="card net">
+        <h2>Network <span class="muted">MQTT over WebSocket</span></h2>
+        <dl class="stats">
+          <div>
+            <dt>Delay</dt>
+            <dd id="delay">–</dd>
+          </div>
+          <div>
+            <dt>Median delay</dt>
+            <dd id="delay-median">–</dd>
+          </div>
+          <div>
+            <dt>Messages</dt>
+            <dd id="rate">–</dd>
+          </div>
+          <div>
+            <dt>Traffic</dt>
+            <dd id="bytes">–</dd>
+          </div>
+        </dl>
+        <p class="muted small">
+          Delay: arrival here minus the reading's server time (both clocks on NTP).
+        </p>
+      </section>
+
+      <section class="card log-card">
+        <h2>Events</h2>
+        <ol id="events"></ol>
+      </section>
+    </main>
+
+    <main id="tab-debug" class="debug" hidden>
+      <section class="card algo">
+        <h2>Algorithm <span class="muted">applied on the server, measurement restarts</span></h2>
+        <form id="algo-form" class="form-grid">
+          <label>Method<select id="opt-method"></select></label>
+          <p class="note" id="method-note"></p>
+          <label>Regions<select id="opt-regions"></select></label>
+          <label>Fusion<select id="opt-fusion"></select></label>
+          <label>Window<select id="opt-window"></select></label>
+          <label class="check"><input type="checkbox" id="opt-skin" /> Skin mask (YCrCb, Chai &amp; Ngan 1999)</label>
+          <div class="buttons span">
+            <button type="submit" class="primary" id="algo-apply">Apply</button>
+            <button type="button" id="algo-reset">Defaults</button>
+            <span class="muted small" id="algo-dirty"></span>
+          </div>
+        </form>
+        <dl class="kv">
+          <dt>On the server</dt><dd id="algo-server">–</dd>
+          <dt>Last reading used</dt><dd id="algo-used">–</dd>
+        </dl>
+      </section>
+
+      <section class="card cam">
+        <h2>Camera <span class="muted">phone over scrcpy</span></h2>
+        <dl class="kv">
+          <dt>Stream</dt><dd id="cam-stream">–</dd>
+          <dt>Resolution</dt><dd id="cam-res">–</dd>
+          <dt>Frame rate</dt><dd id="cam-fps">–</dd>
+          <dt>Facing</dt><dd id="cam-facing">–</dd>
+          <dt>Flash</dt><dd id="cam-flash">–</dd>
+          <dt>Battery</dt><dd id="cam-battery">–</dd>
+          <dt>Phone temperature</dt><dd id="cam-temp">–</dd>
+        </dl>
+        <div class="buttons">
+          <button id="flash-toggle">Flash on</button>
+          <span class="muted small">restarts the stream (a few seconds)</span>
+        </div>
+      </section>
+
+      <section class="card regions-card">
+        <h2>Regions <span class="muted">share of the fused pulse</span></h2>
+        <div class="bars" id="region-bars"></div>
+        <dl class="kv">
+          <dt>Face found</dt><dd id="dbg-face">–</dd>
+          <dt>Signal collected</dt><dd id="dbg-seconds">–</dd>
+          <dt>SNR</dt><dd id="dbg-snr">–</dd>
+        </dl>
+      </section>
+
+      <section class="card raw">
+        <h2>Last messages <span class="muted">raw MQTT payloads</span></h2>
+        <pre id="raw"></pre>
+      </section>
+    </main>
+
+    <dialog id="settings">
+      <form method="dialog">
+        <h2>Settings</h2>
+        <label>Broker (WebSocket URL)<input id="set-url" type="url" required /></label>
+        <fieldset>
+          <legend>Alert</legend>
+          <label>Below <input id="set-low" type="number" min="30" max="200" /> bpm</label>
+          <label>Above <input id="set-high" type="number" min="30" max="220" /> bpm</label>
+          <label>For <input id="set-hold" type="number" min="1" max="120" /> s</label>
+          <label class="check"
+            ><input id="set-notify" type="checkbox" /> Windows notification</label
+          >
+        </fieldset>
+        <div class="buttons">
+          <button value="cancel" formnovalidate>Cancel</button>
+          <button value="save" class="primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,20 @@
+digraph G { rankdir=LR; bgcolor="transparent"; pad=0.2; nodesep=0.6; ranksep=1.6; splines=true;
+ node [shape=box style="rounded,filled" fontname="Segoe UI" fontsize=20 penwidth=2.5 margin="0.25,0.15" width=2.6];
+ edge [fontname="Segoe UI" fontsize=17 penwidth=2.5 color="#0d7a85" fontcolor="#0d7a85" style=dashed];
+ phone [label=<<b>Phone</b><br/>Kotlin app>, fillcolor="#dbe7f5" color="#2d6cad"];
+ esp [label=<<b>Finger sensor</b><br/>ESP32>, fillcolor="#f7e7c6" color="#a06a0c"];
+ laptop [label=<<b>Laptop</b><br/>admin page>, fillcolor="#e8e1f4" color="#694cae"];
+ hub [label=<<b>Hub program</b><br/>Rust>, fillcolor="#d9ecdf" color="#2c7f55"];
+ broker [label=<<b>Mosquitto broker</b><br/>on the hub>, fillcolor="#d9ecdf" color="#2c7f55"];
+ screen [label=<<b>Kiosk screen</b><br/>bpm + quality>, fillcolor="#ece7de" color="#6f6a60"];
+ {rank=same; phone; esp; laptop}
+ {rank=same; hub; broker}
+ phone -> hub [label="frames over WebSocket, ~30/s" style=solid color="#2d6cad" fontcolor="#2d6cad" penwidth=5];
+ phone -> broker [label="phone/health"];
+ esp -> broker [label="ref/ppg, ref/hr"];
+ laptop -> broker [label="ctrl/config, ctrl/session"];
+ hub -> broker [dir=both label="publish hub/hr, hub/stats\nread config, finger wave"];
+ broker -> screen [label="hub/hr"];
+ broker -> laptop [label="hub/hr, stats, status" constraint=false];
+ phone -> esp -> laptop [style=invis]; hub -> broker [style=invis];
+}
