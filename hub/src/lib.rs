@@ -4,6 +4,8 @@
 pub mod ingest;
 pub mod mqtt;
 pub mod proto;
+pub mod regions;
+pub mod signal;
 pub mod store;
 pub mod sysload;
 
