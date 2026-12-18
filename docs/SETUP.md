@@ -125,3 +125,24 @@ CPU ones. The GPU MediaPipe path stays the default and is untouched.
   comparable until a face is in view. The distance is only meaningful with a face in view.
   The battery current over USB is near zero (the charger carries the load): unplug the phone
   (adb over Wi-Fi) for energy figures.
+
+## Phone-only heart rate (test mode, proposed)
+
+The phone computes the three region colour averages on every frame (whatever the level), runs
+the signal chain of `docs/SIGNAL.md` in Kotlin and publishes its own heart rate on
+`rppg/phone/hr`, while still sending frames to the hub, so both come from the same video.
+
+- **Turn on.** Publish `{"phone_hr": true}` in `rppg/ctrl/config` (together with the other
+  fields; `algo` `"pos"` or `"chrom"` applies to the phone too). The status line then shows the
+  phone's own bpm and quality; `rppg/phone/health` carries `phone_hr` and `current_ua`.
+  `{"cmd":"start"}` on `rppg/ctrl/session` restarts the phone's chain so its windows line up with
+  the hub's.
+- **Recorded.** While a session is open the hub writes `phone_hr.csv` in the session folder
+  (`t_ms,bpm,quality,snr_db,algo,cpu_ms,means_ms,raw`).
+- **Compare.** `cd analysis; uv run python scripts/30_phone_vs_hub.py <session folder>` matches
+  phone and hub windows within 500 ms (hub results from `rppg.sqlite` in the data root) and prints
+  the number of matches, the mean and maximum bpm difference, the share of equal quality labels
+  and the phone's mean `cpu_ms`.
+- **GPU/NPU button.** The top bar has a GPU/NPU button for the face-point detector (same as the
+  config's `detector`); the choice is remembered, and a later `detector` in the config overrides
+  it. If the NPU cannot start the app falls back to GPU, shows GPU and logs why.

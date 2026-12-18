@@ -20,6 +20,7 @@ pub const SUBSCRIPTIONS: &[(&str, QoS)] = &[
     ("rppg/ref/ppg", QoS::AtLeastOnce),
     ("rppg/ref/hr", QoS::AtMostOnce),
     ("rppg/phone/health", QoS::AtMostOnce),
+    ("rppg/phone/hr", QoS::AtMostOnce),
 ];
 
 #[derive(Debug, Clone)]
@@ -178,6 +179,7 @@ pub fn on_message(
         "rppg/ref/ppg" => send(StoreMsg::RefPpg(v)),
         "rppg/ref/hr" => send(StoreMsg::RefHr(v)),
         "rppg/phone/health" => send(StoreMsg::PhoneHealth(v)),
+        "rppg/phone/hr" => send(StoreMsg::PhoneHr(v)),
         _ => {}
     }
 }

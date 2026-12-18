@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var hostField: EditText
     private lateinit var passwordField: EditText
     private lateinit var lockButton: Button
+    private lateinit var detectorButton: Button
 
     // Touched on the analysis thread only, except where marked @Volatile.
     private var tracker: FaceTracker? = null
@@ -62,6 +63,9 @@ class MainActivity : ComponentActivity() {
     @Volatile private var frameLink: FrameLink? = null
 
     @Volatile private var control: ControlLink? = null
+
+    /** Phone-only heart rate (settings.phoneHr); created and closed in applyConfig. */
+    @Volatile private var phoneHr: PhoneHr? = null
 
     @Volatile private var detectMs = 0.0
 
@@ -122,6 +126,10 @@ class MainActivity : ComponentActivity() {
         }
         val connect = Button(this).apply { text = "Connect"; setOnClickListener { connectLinks() } }
         lockButton = Button(this).apply { text = "Lock"; setOnClickListener { toggleLock() } }
+        detectorButton = Button(this).apply {
+            text = detectorLabel(settings.detector)
+            setOnClickListener { toggleDetector() }
+        }
         val flip = Button(this).apply {
             text = "Front/back"
             setOnClickListener { camera.rebind(front = !camera.useFront) }
@@ -133,6 +141,7 @@ class MainActivity : ComponentActivity() {
             addView(passwordField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.5f))
             addView(connect)
             addView(lockButton)
+            addView(detectorButton)
             addView(flip)
         }
         setContentView(
@@ -149,7 +158,10 @@ class MainActivity : ComponentActivity() {
             lockButton.text = if (locked) "Unlock" else "Lock"
         }
         // `--es detector npu` on the adb start command picks the detector until the hub's config replaces it.
+        // The last choice of the GPU/NPU button comes from the preferences; the intent extra beats it.
+        prefs.getString("detector", null)?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
         intent.getStringExtra("detector")?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
+        detectorButton.text = detectorLabel(settings.detector)
         analysis.execute { tracker = createTracker(settings.detector) }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             camera.start()
@@ -226,7 +238,36 @@ class MainActivity : ComponentActivity() {
         } catch (e: Throwable) {
             Log.e(TAG, "detector $detector failed to start", e)
             control?.log("warn", "phone detector $detector failed (${e.javaClass.simpleName}: ${e.message}), using gpu")
+            // The setting and the button show what actually runs.
+            settings = settings.copy(detector = "gpu")
+            main.post { detectorButton.text = detectorLabel("gpu") }
             MediaPipeFaceTracker(this, true, ids)
+        }
+    }
+
+    private fun detectorLabel(detector: String) = when (detector) {
+        "gpu" -> "GPU"
+        "npu" -> "NPU"
+        else -> detector.uppercase()
+    }
+
+    /** The GPU/NPU button: the same path as the config's `detector` field, remembered in the preferences. */
+    private fun toggleDetector() {
+        val old = settings
+        val next = if (old.detector == "npu") "gpu" else "npu"
+        settings = old.copy(detector = next)
+        prefs.edit().putString("detector", next).apply()
+        detectorButton.text = detectorLabel(next)
+        control?.log("info", "phone detector switched to $next by the button")
+        switchTracker(next)
+    }
+
+    /** Recreates the tracker on the analysis thread (falls back to the GPU if it cannot start). */
+    private fun switchTracker(detector: String) {
+        analysis.execute {
+            tracker?.close()
+            tracker = null
+            tracker = createTracker(detector)
         }
     }
 
@@ -239,7 +280,9 @@ class MainActivity : ComponentActivity() {
         frameLink?.close()
         control?.close()
         frameLink = FrameLink("ws://$host:8080/ingest") { s -> main.post { linkState = s } }.also { it.start() }
-        control = ControlLink(host, "phone", password, ::applyConfig) { s -> main.post { mqttState = s } }
+        control = ControlLink(host, "phone", password, ::applyConfig, { s -> main.post { mqttState = s } }) { cmd ->
+            phoneHr?.onSession(cmd.optString("cmd"))
+        }
         Thread { control?.start() }.start()
     }
 
@@ -248,12 +291,21 @@ class MainActivity : ComponentActivity() {
         val new = old.merge(json) { what -> control?.log("warn", "phone ignored $what") }
         settings = new
         if (new.detector != old.detector) {
-            analysis.execute {
-                tracker?.close()
-                tracker = null
-                tracker = createTracker(new.detector)
-            }
+            main.post { detectorButton.text = detectorLabel(new.detector) }
+            switchTracker(new.detector)
         }
+        if (new.phoneHr && phoneHr == null) {
+            phoneHr = PhoneHr(
+                regions.map { it.name },
+                packer,
+                { j -> control?.publish("rppg/phone/hr", j) },
+                { System.currentTimeMillis() + (frameLink?.clock?.best()?.first ?: 0L) / 1_000_000 },
+            ).also { it.setAlgo(new.algo) }
+        } else if (!new.phoneHr) {
+            phoneHr?.close()
+            phoneHr = null
+        }
+        if (new.algo != old.algo) phoneHr?.setAlgo(new.algo)
         if (new.width != old.width || new.height != old.height) {
             main.post { camera.rebind(newSize = Size(new.width, new.height)) }
         }
@@ -278,6 +330,7 @@ class MainActivity : ComponentActivity() {
         val t1 = wallNowNs()
         val msg = packer.build(s.level, frame, points, s.jpegQuality, seq, t1)
         frameLink?.send(msg.pack())
+        phoneHr?.submit(frame.bitmap, points, frame.t0WallNs + (frameLink?.clock?.best()?.first ?: 0L), s.level)
         seq = (seq + 1) and 0xFFFF_FFFFL
         frameW = frame.bitmap.width
         frameH = frame.bitmap.height
@@ -312,6 +365,16 @@ class MainActivity : ComponentActivity() {
                 clock?.let { (off, rtt) -> append("offset ${"%.1f".format(off / 1e6)} ms rtt ${"%.1f".format(rtt / 1e6)} ms  ") }
                 append("${"%.1f".format(tempC)} °C  battery ${level * 100 / scale}%")
                 if (!camera.realtimeStamps) append("  (camera stamps not on boot clock)")
+                phoneHr?.let { p ->
+                    val j = p.last
+                    append("\nphone HR: ")
+                    if (j == null || j.isNull("bpm")) {
+                        append("waiting ${"%.0f".format((j?.optDouble("progress", 0.0) ?: 0.0) * 100)}%")
+                    } else {
+                        append("${j.getDouble("bpm")} bpm (${j.getString("quality")}, ${j.optDouble("cpu_ms")} ms cpu)")
+                    }
+                    if (p.dropped.get() > 0) append("  dropped ${p.dropped.get()}")
+                }
             }
             control?.publish(
                 "rppg/phone/health",
@@ -328,7 +391,13 @@ class MainActivity : ComponentActivity() {
                     .put("clock_offset_ms", clock?.let { it.first / 1e6 } ?: JSONObject.NULL)
                     .put("rtt_ms", clock?.let { it.second / 1e6 } ?: JSONObject.NULL)
                     .put("level", s.level)
-                    .put("locked", camera.isLocked),
+                    .put("locked", camera.isLocked)
+                    .put("phone_hr", s.phoneHr)
+                    .apply {
+                        val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                        val ua = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                        if (ua != Int.MIN_VALUE) put("current_ua", ua)
+                    },
             )
             main.postDelayed(this, 1000)
         }
@@ -338,6 +407,7 @@ class MainActivity : ComponentActivity() {
         main.removeCallbacksAndMessages(null)
         frameLink?.close()
         control?.close()
+        phoneHr?.close()
         analysis.execute { tracker?.close() }
         analysis.shutdown()
         super.onDestroy()

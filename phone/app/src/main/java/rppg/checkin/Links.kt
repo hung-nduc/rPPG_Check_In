@@ -26,6 +26,9 @@ data class Settings(
     val height: Int = 480,
     val fps: Int = 30,
     val detector: String = "gpu",
+    /** Phone-only heart rate (rppg/phone/hr), PROTOCOL.md section 8 (proposed). */
+    val phoneHr: Boolean = false,
+    val algo: String = "pos",
 ) {
     fun merge(json: JSONObject, warn: (String) -> Unit): Settings {
         var s = this
@@ -44,6 +47,15 @@ data class Settings(
             when (val d = json.optString("detector")) {
                 in DETECTORS -> s = s.copy(detector = d)
                 else -> warn("detector $d")
+            }
+        }
+        if (json.has("phone_hr")) {
+            if (json.opt("phone_hr") is Boolean) s = s.copy(phoneHr = json.getBoolean("phone_hr")) else warn("phone_hr")
+        }
+        if (json.has("algo")) {
+            when (val a = json.optString("algo")) {
+                "pos", "chrom" -> s = s.copy(algo = a)
+                else -> warn("algo $a")
             }
         }
         return s
@@ -173,6 +185,8 @@ class ControlLink(
     private val password: String,
     private val onConfig: (JSONObject) -> Unit,
     private val onState: (String) -> Unit,
+    /** rppg/ctrl/session commands (`start` restarts the phone-only heart rate). */
+    private val onSession: (JSONObject) -> Unit = {},
 ) {
     private val client = MqttAsyncClient("tcp://$host:1883", "rppg-phone", MemoryPersistence())
 
@@ -184,6 +198,7 @@ class ControlLink(
                 onState("connected")
                 client.publish(STATUS, "online".toByteArray(), 1, true)
                 client.subscribe("rppg/ctrl/config", 1)
+                client.subscribe("rppg/ctrl/session", 1)
             }
 
             override fun connectionLost(cause: Throwable?) = onState("lost: ${cause?.message}")
@@ -192,6 +207,8 @@ class ControlLink(
                 if (topic == "rppg/ctrl/config") {
                     runCatching { JSONObject(String(message.payload)) }.onSuccess(onConfig)
                         .onFailure { log("warn", "config is not JSON") }
+                } else if (topic == "rppg/ctrl/session") {
+                    runCatching { JSONObject(String(message.payload)) }.onSuccess(onSession)
                 }
             }
 

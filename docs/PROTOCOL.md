@@ -171,6 +171,7 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | `rppg/hub/hr` | hub → kiosk, laptop | 0 | One heart rate estimate per second |
 | `rppg/hub/stats` | hub → laptop | 0 | Link and load figures, every second |
 | `rppg/phone/health` | phone → laptop, hub | 0 | Phone figures, every second |
+| `rppg/phone/hr` **(proposed)** | phone → laptop, hub | 0 | The phone's own heart rate (phone-only mode), one message a second |
 | `rppg/ref/ppg` | ESP32 → hub | 1 | Finger pulse wave, 25 samples per message |
 | `rppg/ref/hr` | ESP32 → hub, laptop | 0 | The sensor's own heart rate, for a live check |
 | `rppg/<device>/status` | each device | 1, retained | `online` on connect; the same topic is the last will, `offline` |
@@ -192,9 +193,10 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | res | `"640x480"`, `"1280x720"`, `"320x240"` | phone |
 | fps | 30, 15, 10 | phone |
 | detector | `"gpu"`, `"cpu"` (MediaPipe Tasks); **(proposed)** `"npu"`, `"npu-w8a8"`, `"qnn-gpu"`, `"qnn-cpu"` (Qualcomm face models on LiteRT: Hexagon NPU, 8-bit NPU, GPU, CPU) | phone |
-| algo | `"pos"`, `"chrom"` | hub |
+| algo | `"pos"`, `"chrom"` | hub; phone in phone-only mode |
 | win_s | 10, 15, 20 | hub |
 | master | true: the hub keeps every frame message of the session for replay (default true when absent) | hub |
+| phone_hr | **(proposed)** true: phone-only heart rate mode, below (default false when absent) | phone |
 
 A device that reads an unknown value keeps its current setting and publishes a warning on
 `rppg/log`.
@@ -254,6 +256,31 @@ the last second.
 minus phone. **(proposed)** `detector` (string, optional): the detector actually running,
 `"gpu"`, `"cpu"`, `"qnn-npu"`, `"qnn-npu-w8a8"`, `"qnn-gpu"` or `"qnn-cpu"`; it differs from the
 configured value when the requested one failed to start and the phone fell back to `"gpu"`.
+**(proposed)** `phone_hr` (bool, optional): phone-only mode is on. `current_ua` (integer, optional):
+battery current from `BATTERY_PROPERTY_CURRENT_NOW`, in µA (sign and scale depend on the phone;
+near zero while on USB power).
+
+### `rppg/phone/hr` **(proposed)**
+
+Phone-only heart rate: with `phone_hr` true the phone averages the three skin regions on every
+frame (at any level, from the uncompressed frame, the same skin mask as L3), runs the signal
+chain of docs/SIGNAL.md in the app and publishes its own estimate. Frames still go to the hub as
+usual, so both results come from the same seconds of video. Time is the capture time plus the
+phone's current clock offset (the hub-clock time the hub uses); frames without a face count as
+missing, as on the hub. The chain restarts on a `{"cmd":"start"}` on `rppg/ctrl/session` and
+when `algo` changes.
+
+```json
+{"t":1767071234000,"bpm":72.1,"quality":"good","snr_db":4.3,"win_s":15,"level":1,"algo":"pos","progress":1.0,"regions":{"forehead":0.4,"cheek_right":0.35,"cheek_left":0.25},"cpu_ms":14.2,"means_ms":2.6}
+```
+
+The fields of `rppg/hub/hr` apply (`t`, `bpm`, `quality`, `snr_db`, `win_s`, `level`, `algo`,
+`progress`, `regions`), with the same meaning; while no window is ready the phone sends one
+message a second with `bpm` null and `progress`. Extra fields: `cpu_ms`, the phone CPU time spent
+on the means and the chain since the previous message; `means_ms`, the mean time per frame for
+the region means. The hub writes the messages to `phone_hr.csv` of the open session (no
+`hr_results` rows). The phone may drop frames from this path when it falls behind (the hub still
+receives them), so its windows can differ slightly from the hub's.
 
 ### `rppg/ref/ppg`
 
@@ -299,3 +326,7 @@ produce the same bytes.
    MediaPipe face models on the S23's Hexagon NPU. The frame message does not change. Keep it
    only if the benchmark (docs/SETUP.md, "NPU test") shows a gain worth the extra libraries;
    `"gpu"` stays the default.
+8. **(proposed)** Phone-only heart rate (test mode): the phone runs the same signal chain
+   itself and publishes `rppg/phone/hr` (config `phone_hr`), so phone and hub results can be
+   compared on the same video, and the phone's CPU cost measured. Keep it only if that comparison
+   shows the phone can replace the hub for the heart rate; the frame message does not change.

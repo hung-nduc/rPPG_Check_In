@@ -11,6 +11,7 @@
 //!                           config.json       rppg/ctrl/config at the start
 //!                           hub_stats.csv     rppg/hub/stats, one row a second
 //!                           phone_health.csv  rppg/phone/health, one row a second
+//!                           phone_hr.csv      rppg/phone/hr (phone-only heart rate, proposed)
 //! ```
 //!
 //! All writing happens on one thread, so the receiver never waits for the disk.
@@ -53,6 +54,8 @@ pub enum StoreMsg {
     RefHr(Value),
     HubStats(Value),
     PhoneHealth(Value),
+    /// `rppg/phone/hr`: the phone's own heart rate (written only while a session is open).
+    PhoneHr(Value),
     Hr(Value),
     /// Flush files to disk (sent every second).
     Flush,
@@ -76,6 +79,7 @@ struct Open {
     events: BufWriter<File>,
     hub_stats: BufWriter<File>,
     phone_health: BufWriter<File>,
+    phone_hr: BufWriter<File>,
     frames: u64,
 }
 
@@ -156,6 +160,7 @@ impl Store {
             StoreMsg::PhoneHealth(v) => {
                 self.with_open(|o| write_stats_row(&mut o.phone_health, &v, PHONE_HEALTH))
             }
+            StoreMsg::PhoneHr(v) => self.with_open(|o| write_phone_hr_row(&mut o.phone_hr, &v)),
             StoreMsg::Hr(v) => self.hr(&v),
             StoreMsg::Flush => self.flush(),
         }
@@ -207,6 +212,7 @@ impl Store {
             events: csv("events.csv", "t_ms,kind,text")?,
             hub_stats: csv("hub_stats.csv", &HUB_STATS.join(","))?,
             phone_health: csv("phone_health.csv", &PHONE_HEALTH.join(","))?,
+            phone_hr: csv("phone_hr.csv", &PHONE_HR.join(","))?,
             frames: 0,
         });
         self.db.execute(
@@ -337,6 +343,7 @@ impl Store {
                 &mut o.events,
                 &mut o.hub_stats,
                 &mut o.phone_health,
+                &mut o.phone_hr,
             ] {
                 w.flush()?;
             }
@@ -375,10 +382,34 @@ const PHONE_HEALTH: &[&str] = &[
     "rtt_ms",
     "level",
     "locked",
+    "phone_hr",
+    "current_ua",
+];
+const PHONE_HR: &[&str] = &[
+    "t_ms", "bpm", "quality", "snr_db", "algo", "cpu_ms", "means_ms", "raw",
 ];
 
 fn write_stats_row(w: &mut BufWriter<File>, v: &Value, cols: &[&str]) -> Result<()> {
     let row: Vec<String> = cols.iter().map(|c| num(&v[*c])).collect();
+    writeln!(w, "{}", row.join(","))?;
+    Ok(())
+}
+
+/// One `rppg/phone/hr` message as a row of phone_hr.csv; the whole JSON goes in the last column.
+fn write_phone_hr_row(w: &mut BufWriter<File>, v: &Value) -> Result<()> {
+    let mut row: Vec<String> = [
+        &v["t"],
+        &v["bpm"],
+        &v["quality"],
+        &v["snr_db"],
+        &v["algo"],
+        &v["cpu_ms"],
+        &v["means_ms"],
+    ]
+    .iter()
+    .map(|c| num(c))
+    .collect();
+    row.push(csv_text(&v.to_string()));
     writeln!(w, "{}", row.join(","))?;
     Ok(())
 }
@@ -568,7 +599,12 @@ mod tests {
             json!({"t": 4100, "bpm": 72.5, "quality": "good", "snr_db": 4.0}),
         ))
         .unwrap();
+        s.handle(StoreMsg::PhoneHr(json!({"t": 4100, "bpm": 71.9, "quality": "fair",
+            "snr_db": 1.5, "algo": "pos", "cpu_ms": 12.5, "means_ms": 2.1})))
+            .unwrap();
         s.handle(StoreMsg::Stop { t_ms: 5000 }).unwrap();
+        // After the stop nothing is written.
+        s.handle(StoreMsg::PhoneHr(json!({"t": 6000, "bpm": 60.0}))).unwrap();
 
         let dir = root.join("sessions/20261221_T01");
         let bin = fs::read(dir.join("frames.bin")).unwrap();
@@ -607,6 +643,12 @@ mod tests {
                 .unwrap()
                 .starts_with("4000,30,,")
         );
+
+        let phr = fs::read_to_string(dir.join("phone_hr.csv")).unwrap();
+        let rows: Vec<&str> = phr.lines().collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], "t_ms,bpm,quality,snr_db,algo,cpu_ms,means_ms,raw");
+        assert!(rows[1].starts_with("4100,71.9,fair,1.5,pos,12.5,2.1,\"{"));
 
         let (frames, stopped): (i64, i64) =
             s.db.query_row(
