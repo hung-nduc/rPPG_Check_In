@@ -1,0 +1,92 @@
+# Kiosk: heart mode and home mode
+
+Switches the Debian kiosk PC between two jobs without touching the files the home-server
+repo installed there (`D:\coding-projects\home-server\kiosk`, read only for this work).
+
+| Mode | Runs | Screen shows |
+| --- | --- | --- |
+| `heart` (default) | `rppg-hub` (plutonium's user service) | Chromium full screen at `http://127.0.0.1:8080/kiosk` |
+| `home` | MagicMirror (`magicmirror.service`, plutonium's user unit) as today | the bedside screen, via the existing `kiosk-session` |
+
+MagicMirror and the hub both listen on port 8080, so exactly one of them runs at a time.
+The old heart-station watcher (started by `kiosk-session`) only runs in home mode.
+
+## Files
+
+| File | Installed as | What it does |
+| --- | --- | --- |
+| `kiosk-mode` | `/usr/local/bin/kiosk-mode` (root) | `heart`, `home`, `status`. Stops the old program, starts the new one, restarts the screen if it is on |
+| `sudoers-kiosk-mode` | `/etc/sudoers.d/kiosk-mode` | plutonium may run only `kiosk-mode` as root, no password (same pattern as `kiosk-display`) |
+| `rppg-kiosk-session` | `/usr/local/bin/rppg-kiosk-session` | what cage runs: heart mode starts Chromium at `/kiosk`, home mode `exec`s the existing `kiosk-session`. `wait` argument is the pre-start wait |
+| `kiosk.service.d/rppg.conf` | `/etc/systemd/system/kiosk.service.d/rppg.conf` | drop-in: replaces `ExecStart` (cage runs our session script) and the wait-for-port `ExecStartPre`. `kiosk.service` itself is not edited |
+| `rppg-hub.service` | `~plutonium/.config/systemd/user/` | the hub; skipped while the home marker exists; enabled at boot |
+| `magicmirror-rppg.conf` | `~plutonium/.config/systemd/user/magicmirror.service.d/rppg.conf` | drop-in: MagicMirror starts only in home mode |
+| `rppg-hub.env.example` | `~plutonium/.config/rppg-hub/env` (mode 600, only if missing) | broker host, port, user, and `RPPG_MQTT_PASSWORD` (empty here) |
+| `install.sh`, `uninstall.sh` | run from this folder | install and undo |
+
+How the mode is stored: `/var/lib/rppg/home-mode` exists = home, missing = heart. The same
+file is tested with `ConditionPathExists=` by the hub and MagicMirror units, so a reboot
+starts the right one, and by `rppg-kiosk-session`, so the screen shows the right page.
+
+The hub runs `rppg-hub --listen 0.0.0.0:8080 --mqtt-host/--mqtt-port/--mqtt-user` from the
+env file and `--data ~plutonium/rppg-hub-data`. The password is passed only through the
+environment.
+
+Chromium in heart mode gets `--use-fake-ui-for-media-stream`: nobody can click "Allow" on
+the kiosk, and incognito forgets the answer. Without it the kiosk page cannot use the camera.
+
+## Install
+
+1. Build the hub and put it at `/opt/rppg-hub/rppg-hub` (below).
+2. Copy this `kiosk/` folder to the kiosk and run `sudo sh install.sh`
+   (add `--mode heart` to switch right away).
+3. Edit `~/.config/rppg-hub/env` as plutonium: broker settings and the password.
+4. `kiosk-mode heart`, then reboot once to confirm it comes back in heart mode.
+
+Safe to re-run. It never overwrites an existing env file. On a first install with no hub
+binary yet it records home mode so a reboot does not land on an empty page.
+
+## Switch (over SSH as plutonium)
+
+```sh
+kiosk-mode home     # MagicMirror back, hub stopped
+kiosk-mode heart    # hub back, MagicMirror stopped
+kiosk-mode status   # mode, screen, hub, magicmirror
+```
+
+If the screen was switched off (`kiosk-display off`), a switch does not turn it on; the
+next "on" starts it in the current mode. In heart mode `systemctl --user start magicmirror`
+does nothing on purpose (it would take the hub's port); use `kiosk-mode home`.
+
+## Build the hub (choose one)
+
+- On the kiosk, if Rust is installed there: `cargo build --release` in `hub/`, then
+  `sudo install -m 755 target/release/rppg-hub /opt/rppg-hub/rppg-hub`.
+- Cross-compile on the laptop for the kiosk's target (probably `x86_64-unknown-linux-gnu`;
+  from Windows, for example with `cross`, `cargo-zigbuild`, or WSL), copy the binary over
+  and install it the same way.
+
+## Undo
+
+`sudo sh uninstall.sh`: removes everything above, stops the hub, starts MagicMirror and
+restarts the screen, so `kiosk-session` runs as before. The hub binary, its data folder
+and the env file stay; delete them by hand if wanted.
+
+## Check or decide before installing
+
+- MagicMirror's unit name: confirmed as `magicmirror.service` (user unit, Quadlet container)
+  from `docs/server.md`; check `systemctl --user status magicmirror` on the kiosk.
+- The MQTT broker the hub should use (host, port, user, password); the example assumes one
+  on the kiosk itself at `127.0.0.1:1883`. The hub's behaviour with an empty password in the
+  environment was not checked: fill it in, or use `--no-mqtt` in the unit while testing.
+- The kiosk's CPU architecture and glibc, for the build choice.
+- `plutonium` lingering (`loginctl show-user plutonium | grep Linger`): the user services
+  and `kiosk-mode` rely on it. `docs/server.md` says it is on.
+- The Wi-Fi AP: the phone reaches the hub at `ws://<kiosk-ip>:8080/ingest`; the hub listens
+  on all interfaces, with no TLS or login.
+- The home-server repo's `install.sh` replaces `/usr/local/bin/kiosk-session` and
+  `kiosk.service`; re-running it keeps this drop-in working, but its docs do not know
+  about modes.
+- Chromium's camera: `kiosk` must be in the `video` group (it is, per its install).
+- Nothing here was run: no shellcheck on this Windows machine (only `sh -n` and `dash -n`
+  syntax checks), nothing tested on the kiosk.

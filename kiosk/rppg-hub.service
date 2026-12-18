@@ -1,0 +1,21 @@
+# plutonium's user unit for the rppg hub. Installed to ~plutonium/.config/systemd/user/.
+# Runs only in heart mode: the condition below is false while /var/lib/rppg/home-mode
+# exists, so at boot the hub and MagicMirror never both start (both want port 8080).
+# No Conflicts=/Requires= on magicmirror on purpose: systemd would reject a boot
+# transaction that starts both, so kiosk-mode does the stop/start order explicitly.
+[Unit]
+Description=rppg hub (camera heart-rate check-in)
+ConditionPathExists=!/var/lib/rppg/home-mode
+ConditionPathExists=/opt/rppg-hub/rppg-hub
+After=magicmirror.service
+
+[Service]
+Type=simple
+# RPPG_MQTT_PASSWORD (secret) and the broker settings; mode 600, owned by plutonium.
+EnvironmentFile=%h/.config/rppg-hub/env
+ExecStart=/opt/rppg-hub/rppg-hub --listen 0.0.0.0:8080 --mqtt-host ${RPPG_MQTT_HOST} --mqtt-port ${RPPG_MQTT_PORT} --mqtt-user ${RPPG_MQTT_USER} --data %h/rppg-hub-data
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

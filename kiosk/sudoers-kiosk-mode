@@ -1,0 +1,3 @@
+# Let plutonium switch the kiosk between heart and home mode (over SSH or from scripts).
+# Same pattern as /etc/sudoers.d/kiosk-display: one root-owned script, no password.
+plutonium ALL=(root) NOPASSWD: /usr/local/bin/kiosk-mode

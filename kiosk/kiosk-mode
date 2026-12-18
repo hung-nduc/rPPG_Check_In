@@ -1,0 +1,102 @@
+#!/bin/sh
+# kiosk-mode heart|home|status -- switch the kiosk PC between its two jobs.
+#   heart: the rppg hub runs and the screen shows its /kiosk page (the default).
+#   home : MagicMirror (the bedside screen) runs as it did before this project.
+# Installed root-owned as /usr/local/bin/kiosk-mode. plutonium may run it through sudo
+# without a password (/etc/sudoers.d/kiosk-mode), so it also works over SSH as plutonium.
+#
+# Why a marker file: the mode is "home" when /var/lib/rppg/home-mode exists and "heart"
+# when it does not, so a missing file (fresh install, wiped /var/lib) means heart.
+# systemd reads the same marker at boot through ConditionPathExists= in two places
+# (magicmirror's drop-in and rppg-hub.service), so only the right one of the two programs
+# that want port 8080 starts, and the mode survives a reboot without anything else.
+#
+# MagicMirror and the hub both listen on 8080, so a switch always stops the old one
+# first, waits for it to be gone, then starts the new one, then restarts the screen.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+STATE_DIR=/var/lib/rppg
+MARKER=$STATE_DIR/home-mode
+OWNER=plutonium
+MIRROR=magicmirror.service # plutonium's user unit (a Quadlet container) from home-server
+HUB=rppg-hub.service       # plutonium's user unit installed by kiosk/install.sh
+KIOSK=kiosk.service        # system unit: cage + Chromium on tty1
+
+usage() {
+    echo "usage: kiosk-mode heart|home|status" >&2
+    exit 2
+}
+
+current() {
+    if [ -e "$MARKER" ]; then echo home; else echo heart; fi
+}
+
+# systemctl --user for plutonium, from root (the user manager runs thanks to linger).
+user_ctl() {
+    uid=$(id -u "$OWNER")
+    runuser -u "$OWNER" -- env "XDG_RUNTIME_DIR=/run/user/$uid" \
+        "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" systemctl --user "$@"
+}
+
+port_url() {
+    # Where the page for the mode lives; used to wait until the new program answers.
+    if [ "$1" = heart ]; then echo http://127.0.0.1:8080/health; else echo http://127.0.0.1:8080/; fi
+}
+
+wait_up() {
+    n=0
+    while [ "$n" -lt 30 ]; do
+        if curl -sf -o /dev/null "$1"; then return 0; fi
+        n=$((n + 1))
+        sleep 1
+    done
+    echo "warning: $1 did not answer within 30 s" >&2
+    return 1
+}
+
+cmd=${1:-status}
+
+if [ "$cmd" = status ]; then
+    echo "mode: $(current)"
+    echo "kiosk screen: $(systemctl is-active "$KIOSK" 2>/dev/null || true)"
+    uid=$(id -u "$OWNER" 2>/dev/null || echo 0)
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "hub:          $(user_ctl is-active "$HUB" 2>/dev/null || true)"
+        echo "magicmirror:  $(user_ctl is-active "$MIRROR" 2>/dev/null || true)"
+    elif [ "$(id -u)" -eq "$uid" ]; then
+        echo "hub:          $(systemctl --user is-active "$HUB" 2>/dev/null || true)"
+        echo "magicmirror:  $(systemctl --user is-active "$MIRROR" 2>/dev/null || true)"
+    fi
+    exit 0
+fi
+
+case "$cmd" in
+heart | home) ;;
+*) usage ;;
+esac
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo -n /usr/local/bin/kiosk-mode "$cmd"
+fi
+
+install -d -m 755 "$STATE_DIR"
+
+if [ "$cmd" = heart ]; then
+    rm -f "$MARKER" # first, so the units' conditions see the new mode
+    user_ctl stop "$MIRROR" || true
+    user_ctl start "$HUB"
+    wait_up "$(port_url heart)" || true
+else
+    : >"$MARKER"
+    chmod 644 "$MARKER"
+    user_ctl stop "$HUB" || true
+    user_ctl start "$MIRROR"
+    wait_up "$(port_url home)" || true
+fi
+
+# Restart the screen only if it is on (kiosk-display may have switched it off on purpose;
+# then the next "on" starts it, and it reads the mode then). --no-block: in home mode the
+# service waits up to 2 minutes for MagicMirror before it starts Chromium.
+systemctl try-restart --no-block "$KIOSK"
+echo "mode: $cmd"

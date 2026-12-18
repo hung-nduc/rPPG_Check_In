@@ -1,0 +1,38 @@
+#!/bin/sh
+# What cage runs (see kiosk.service.d/rppg.conf), instead of /usr/local/bin/kiosk-session
+# directly. Installed as /usr/local/bin/rppg-kiosk-session.
+#   heart mode: Chromium full screen on the hub's kiosk page. The old heart-station
+#               watcher in kiosk-session is NOT started (it is part of the home screen).
+#   home mode : exec the existing kiosk-session unchanged (watcher + MagicMirror).
+# "rppg-kiosk-session wait" is the ExecStartPre: wait up to 2 minutes for whatever the
+# current mode serves on port 8080, then let the screen start anyway.
+# The mode is the marker file /var/lib/rppg/home-mode (see kiosk-mode).
+set -eu
+
+MARKER=/var/lib/rppg/home-mode
+
+if [ -e "$MARKER" ]; then mode=home; else mode=heart; fi
+
+if [ "${1:-}" = wait ]; then
+    if [ "$mode" = heart ]; then url=http://127.0.0.1:8080/health; else url=http://127.0.0.1:8080/; fi
+    i=0
+    while [ "$i" -lt 120 ]; do
+        if curl -sf -o /dev/null "$url"; then exit 0; fi
+        i=$((i + 1))
+        sleep 1
+    done
+    exit 0
+fi
+
+if [ "$mode" = home ]; then
+    exec /usr/local/bin/kiosk-session
+fi
+
+# Same Chromium flags as kiosk-session. The page never uses the browser's camera (the phone is
+# the camera; pictures come from the hub over /picture), so no media permission flag is set.
+exec /usr/bin/chromium --kiosk --incognito --noerrdialogs \
+    --disable-infobars --no-first-run --disable-session-crashed-bubble \
+    --disable-features=Translate,TranslateUI --password-store=basic \
+    --check-for-update-interval=31536000 --ozone-platform=wayland \
+    --autoplay-policy=no-user-gesture-required \
+    http://127.0.0.1:8080/kiosk
