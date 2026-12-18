@@ -48,8 +48,8 @@ One binary WebSocket message per camera frame. `n` is `n_points`.
 | 32 | width | u16 | Width of the full upright frame |
 | 34 | height | u16 | Height of the full upright frame |
 | 36 | jpeg_quality | u8 | 1–100 for L1 and L2; 0 for L3 |
-| 37 | flags | u8 | Bit 0: face found. Bit 1 **(proposed)**: exposure and white balance locked. Other bits 0 |
-| 38 | n_points | u16 | Number of points that follow: 30 (section 6) at L1 and L2 with a face; 0 with no face; 0 at L3 |
+| 37 | flags | u8 | Bit 0: face found. Bit 1: exposure and white balance locked. Other bits 0 |
+| 38 | n_points | u16 | Number of points that follow: 30 (section 6) at every level with a face; 0 with no face |
 | 40 | points | n × (u16 x, u16 y) | Region outline points, in the order of section 6 |
 | 40 + 4n | crop_x | u16 | Left edge of the crop in the full frame (L2); 0 otherwise |
 | 42 + 4n | crop_y | u16 | Top edge of the crop in the full frame (L2); 0 otherwise |
@@ -67,7 +67,7 @@ payload, so the hub sees the frame rate and can tell "no face" from "frame lost"
 | --- | --- | --- |
 | L1, full frame | One baseline JPEG of the full upright frame, `width` × `height`, at `jpeg_quality` | 30 |
 | L2, skin crop | One baseline JPEG of the rectangle around all 30 points, plus a margin of 8 pixels, clipped to the frame; corner at `crop_x`, `crop_y`; its size is read from the JPEG | 30, still in full-frame coordinates |
-| L3, colour averages | 48 bytes: for each region in section 6 order, mean R, mean G, mean B as `f32` (0–255 scale) and the number of pixels averaged as `u32` | 0 |
+| L3, colour averages | 48 bytes: for each region in section 6 order, mean R, mean G, mean B as `f32` (0–255 scale) and the number of pixels averaged as `u32` | 30 |
 
 L3 averages are taken over the pixels inside each region polygon that pass the skin mask of
 section 7, from the uncompressed camera frame. A region with no pixels gives three zeros and a
@@ -130,6 +130,18 @@ The forehead outline runs from just below the hairline (points 109, 10, 338) dow
 about one eyebrow height above the brows (69, 108, 151, 337, 299), so the brows stay out. Each
 cheek runs from just below the lower eyelid to above the mouth corner, between the side of the
 nose and the side of the face. Checked against MediaPipe's canonical face model on 2026-12-18.
+
+Source and check (2026-12-18). Haugg, Elgendi and Menon 2022 ("Effectiveness of remote PPG
+construction methods: a preliminary analysis", Bioengineering 9(10):485,
+[doi:10.3390/bioengineering9100485](https://doi.org/10.3390/bioengineering9100485)) build
+the same three regions from MediaPipe face mesh points: forehead 107, 66, 69, 109, 10, 338,
+299, 296, 336, 9; cheeks 118, 119, 100, 126, 209, 49, 129, 203, 205, 50 and 347, 348, 329,
+355, 429, 279, 358, 423, 425, 280. On MediaPipe's canonical face model, 77 % of our forehead
+lies inside theirs; theirs reaches about 1 cm lower, to the eyebrows. Our cheeks are about
+twice their area and sit about 1.1 cm further out, away from the side of the nose. Both
+differences are deliberate: eyebrows are hair and move when talking, the side of the nose is
+shaded, and the same paper finds larger regions do better in harder conditions. The regions
+are kept as they are.
 
 ## 7. Skin mask
 
@@ -197,7 +209,7 @@ A device that reads an unknown value keeps its current setting and publishes a w
 
 `session` is the date and volunteer code. Conditions: `still_lit`, `still_dim`,
 `after_exercise`, `movement_check`, `test`. A condition change inside a session is an event in
-that session's `events.csv`, not a new session. **(proposed)** A `{"cmd":"mark","text":"tap"}`
+that session's `events.csv`, not a new session. A `{"cmd":"mark","text":"tap"}`
 command adds a free-text event, for the tap check and notes.
 
 ### `rppg/hub/hr`
@@ -274,12 +286,10 @@ produce the same bytes.
 
 ## 10. Open questions for the review
 
-1. Flag bit 1 for "exposure and white balance locked": keep or drop?
-2. L3 sends no points: keep (smallest messages) or send the 30 points too (+120 bytes, lets
-   the hub draw the face guide at L3)?
-3. The `mark` session command: keep or drop?
-4. Front or back camera: not part of the format, but it decides whether the preview faces the
-   volunteer. The format is the same either way, because frames are never mirrored.
+1. Decided 2026-12-18: keep the exposure and white balance locked flag (bit 1).
+2. Decided 2026-12-18: L3 sends the 30 points (+120 bytes) so the kiosk can draw the face guide.
+3. Decided 2026-12-18: keep the `mark` session command.
+4. Decided 2026-12-18: back camera (the format is the same either way, because frames are never mirrored).
 5. Region outlines: look at them on your own face on the phone's preview (day 4) before the
    first master recording; changing them afterwards is a version bump.
 6. The extra `rppg/hub/hr` fields (`progress`, `regions`, `wave`, `proc_ms`) and `master` defaulting to true.

@@ -52,7 +52,7 @@ class FramePacker(private val regions: List<Region>) {
                 val pixels = IntArray(bmp.width * bmp.height)
                 bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
                 val means = Regions.regionMeans(pixels, bmp.width, bmp.height, outlines(points))
-                base.copy(payload = Regions.l3Payload(means))
+                base.copy(points = points, payload = Regions.l3Payload(means))
             }
         }
         lastEncodeMs = (System.nanoTime() - start) / 1e6

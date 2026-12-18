@@ -209,6 +209,7 @@ def build(
     else:
         sizes = [len(ids) for _, ids in proto.load_regions()]
         means = regions.region_means(rgb, regions.split_outlines(points, sizes))
+        frame.points = list(points)
         frame.payload = b"".join(proto.L3_REGION.pack(*m) for m in means)
     return frame
 
