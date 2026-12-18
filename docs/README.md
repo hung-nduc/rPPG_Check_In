@@ -13,5 +13,13 @@ here.
 `../PLAN.md` and `../plan.html` are the 2026-12-11 plan, replaced by these pages
 (Hikvision camera, Termux and the H.264 bitrate sweep are no longer in it).
 
-Still to come here, per the development plan: `PROTOCOL.md` (the contract between phone, hub
-and Python), `SETUP.md`, `session-checklist.md`, `consent-form.md`.
+Written here:
+
+| File | What it is |
+| --- | --- |
+| [PROTOCOL.md](PROTOCOL.md) | The contract between phone, hub and Python: message format, regions, MQTT topics. **Draft until Hung's review.** |
+| [SIGNAL.md](SIGNAL.md) | The signal chain step by step, which the Rust hub matches window by window |
+| [SETUP.md](SETUP.md) | Confirmed facts, hub and router steps waiting for approval, how to run things on the laptop |
+| [regions.json](regions.json) | The three face regions as MediaPipe point numbers |
+
+Still to come, per the development plan: `session-checklist.md`, `consent-form.md`.

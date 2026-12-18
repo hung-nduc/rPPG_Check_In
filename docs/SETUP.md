@@ -50,11 +50,32 @@ Nothing below has been done. Each changes the hub or the router, so Hung decides
 
 ## Running on the laptop
 
+Everything below runs on the laptop only; nothing touches the kiosk or the router.
+
 ```powershell
-# hub, no broker, data in hub\data
-cd hub; cargo run --release -- --no-mqtt --listen 127.0.0.1:8080
-# fake phone: synthetic face, or --source 0 for the webcam
-cd analysis; uv run python tools/fake_phone.py --synthetic --seconds 60
+# 1. a throwaway broker (TCP 1883, WebSocket 9001), standing in for the kiosk's Mosquitto
+cd hub; cargo run --release --example dev_broker
+# 2. the hub (another terminal); without a broker add --no-mqtt
+cd hub; cargo run --release -- --listen 127.0.0.1:8080
+# 3a. a fake phone: synthetic face at a set rate, or --source 0 for the webcam
+cd analysis; uv run python tools/fake_phone.py --synthetic --bpm 72 --seconds 60
+# 3b. or the S23 over USB: forward the ports, open the app, host 127.0.0.1, Connect
+adb reverse tcp:8080 tcp:8080; adb reverse tcp:1883 tcp:1883
 ```
 
-With a broker: set `RPPG_MQTT_PASSWORD` in the environment and pass `--mqtt-host`.
+Pages: <http://127.0.0.1:8080/kiosk> and <http://127.0.0.1:8080/admin> (sessions, settings,
+live charts). Use the SDK's adb (`%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`):
+the scrcpy one first on PATH is older.
+
+After a session:
+
+```powershell
+# replay a master at other settings: one CSV per setting in data\results\replay
+cd hub; cargo run --release --bin replay -- data\sessions\<name> --settings base,q70,q50,l2,l3,fps15
+# the Python reference with the finger sensor's error per condition
+cd analysis; uv run python -m rppg_ref ..\hub\data\sessions\<name>
+# after recording your own master: golden files for the Rust tests
+cd analysis; uv run python scripts/00_golden.py --session ..\hub\data\sessions\<name>
+```
+
+With the real broker: set `RPPG_MQTT_PASSWORD` in the environment and pass `--mqtt-host`.
