@@ -1,0 +1,1094 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rPPG experiments</title>
+    <link rel="stylesheet" href="/common.css" />
+    <style>
+      main {
+        max-width: 1392px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 20px 24px;
+      }
+      h1 {
+        font-size: 20px;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      h1 nav {
+        font-size: 15px;
+        gap: 20px;
+      }
+      section {
+        padding: 16px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      h2 {
+        margin: 0;
+        letter-spacing: 0.05em;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+      .fields {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .fields .span2 {
+        grid-column: span 2;
+      }
+      .fields input,
+      .fields select {
+        font-size: 14px;
+        padding: 10px;
+      }
+      input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+        padding: 0;
+        accent-color: var(--s1);
+        flex: none;
+      }
+      label.check {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        min-height: 28px;
+        color: var(--ink);
+        font-size: 14px;
+      }
+      button {
+        min-height: 44px;
+        padding: 10px 14px;
+      }
+      button.primary {
+        font-weight: 600;
+        padding: 10px 18px;
+      }
+      button.danger {
+        color: #ff9b9b;
+        border-color: #6b3434;
+      }
+      .checks {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px 18px;
+      }
+      .checks span {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .checks svg,
+      .ico {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      .btns {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .count {
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .count .big {
+        font-size: 44px;
+      }
+      .line {
+        position: relative;
+      }
+      .segs {
+        display: flex;
+        height: 40px;
+        border-radius: 6px;
+        overflow: hidden;
+        gap: 2px;
+        font-size: 12px;
+      }
+      .segs div {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--ink-2);
+        background: #232323;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        padding: 0 4px;
+      }
+      .segs div.done {
+        background: #1f3a2a;
+        color: #c9c9c9;
+      }
+      .segs div.now {
+        background: #1f2a36;
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .play {
+        position: absolute;
+        top: -6px;
+        bottom: -6px;
+        width: 2px;
+        background: var(--ink);
+        transition: left 0.9s linear;
+      }
+      .ticks {
+        display: flex;
+        justify-content: space-between;
+        color: var(--ink-2);
+        font-size: 12px;
+      }
+      .steps th,
+      .steps td {
+        padding: 8px 10px;
+        border-bottom: 1px solid #2a2a2a;
+      }
+      .steps th {
+        font-weight: 400;
+      }
+      .steps tr.now {
+        background: #1f2a36;
+      }
+      .steps tr.now td:nth-child(2),
+      .steps tr.now td:last-child {
+        font-weight: 600;
+      }
+      .steps code {
+        color: #c9c9c9;
+      }
+      .note {
+        margin: 0;
+        color: var(--ink-2);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .ok {
+        color: var(--good);
+      }
+      .bad {
+        color: var(--weak);
+      }
+      .warn {
+        color: var(--fair);
+      }
+      .ack {
+        min-height: 18px;
+        font-size: 13px;
+        margin: 0;
+      }
+      .marks input {
+        width: 240px;
+        font-size: 14px;
+        padding: 10px;
+      }
+      .main2 {
+        display: grid;
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+        gap: 14px;
+      }
+      #cmpChart {
+        height: 240px;
+        position: relative;
+      }
+      #cmpChart canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #cmpChart .tip {
+        top: 8px;
+      }
+      #soFar th,
+      #soFar td {
+        padding: 8px 10px;
+        border-bottom: 1px solid #2a2a2a;
+      }
+      #soFar th {
+        font-weight: 400;
+      }
+      .after {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 18px;
+      }
+      .after > div {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        align-items: flex-start;
+      }
+      .after code {
+        overflow-wrap: anywhere;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .chips span {
+        background: #232323;
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-size: 12px;
+        color: var(--ink-2);
+      }
+      .chips span.fin {
+        background: #1f3a2a;
+        color: var(--ink);
+      }
+      progress {
+        width: 100%;
+        height: 8px;
+        accent-color: var(--s1);
+      }
+      @media (max-width: 1000px) {
+        .two,
+        .main2,
+        .after,
+        .checks {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>
+        rPPG experiments
+        <nav></nav>
+        <small id="broker"></small>
+      </h1>
+
+      <div class="two">
+        <section>
+          <h2>Volunteer</h2>
+          <div class="fields">
+            <label>Code<input id="code" placeholder="V03" autocomplete="off" /></label>
+            <label
+              >Skin type (Fitzpatrick, self-chosen)
+              <select id="skin">
+                <option>I</option>
+                <option>II</option>
+                <option>III</option>
+                <option selected>IV</option>
+                <option>V</option>
+                <option>VI</option>
+              </select>
+            </label>
+            <label>Room light, lux<input id="lux" type="number" min="0" placeholder="312" /></label>
+            <label class="span2"
+              >Fit 3 clock against laptop clock<input
+                id="fit3"
+                placeholder="watch 09:41:05 = laptop 09:41:07"
+                autocomplete="off"
+            /></label>
+            <label>Session name<input id="session" autocomplete="off" /></label>
+          </div>
+          <label class="check"
+            ><input type="checkbox" id="consent" />Consent form signed and kept apart from the
+            data</label
+          >
+        </section>
+
+        <section>
+          <h2>Before starting</h2>
+          <div class="checks" id="auto"></div>
+          <div class="btns">
+            <button id="apply">Apply study settings</button>
+            <span class="muted" id="cfgLine">–</span>
+          </div>
+          <p class="ack muted" id="applyAck"></p>
+          <label class="check"
+            ><input type="checkbox" data-manual="stand" />Lamp and phone stand on their tape marks,
+            phone 0.6 m away, back camera facing the volunteer, on its charger</label
+          >
+          <label class="check"
+            ><input type="checkbox" data-manual="finger" />Finger sensor on the left index finger,
+            forearm resting on the table</label
+          >
+          <label class="check"
+            ><input type="checkbox" data-manual="fit3" />Fit 3 on the left wrist, workout
+            started</label
+          >
+          <label class="check"
+            ><input type="checkbox" data-manual="disk" />Enough free disk on the hub (about 520 MB
+            for 8:00 at L1)</label
+          >
+        </section>
+      </div>
+
+      <section>
+        <h2 id="protoTitle">Protocol</h2>
+        <div class="head">
+          <div class="count">
+            <span class="big" id="left">–:––</span>
+            <span class="muted" id="leftLabel">8:00 recording, 6 steps</span>
+          </div>
+          <div class="btns">
+            <button class="primary" id="start" disabled>Start study</button>
+            <button id="pause" disabled>Pause</button>
+            <button id="next" disabled>Next step now</button>
+            <button class="danger" id="stop" disabled>Stop and keep data</button>
+          </div>
+        </div>
+        <p class="ack muted" id="startHint"></p>
+        <p class="ack muted" id="studyAck"></p>
+        <div>
+          <div class="line">
+            <div class="segs" id="segs"></div>
+            <div class="play" id="play" hidden></div>
+          </div>
+          <div class="ticks" id="ticks" style="margin-top: 8px"></div>
+        </div>
+        <div style="overflow-x: auto">
+          <table class="steps">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Step and condition tag</th>
+                <th>Length</th>
+                <th>Scored 15 s windows</th>
+                <th>Shown on the kiosk</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p class="note" id="protoNote">
+          Each step changes the condition tag and the kiosk text at its time; marks are added
+          automatically at the sync tap and around the movement step. The hub runs the timer, so
+          this page can be closed or reloaded during a study.
+        </p>
+        <div class="btns marks">
+          <span class="muted" style="font-size: 12px">Add a mark:</span>
+          <button data-mark="sneeze">Sneeze</button>
+          <button data-mark="someone behind">Someone behind</button>
+          <button data-mark="lock lost">Lock lost</button>
+          <label style="display: flex; flex-direction: row; gap: 8px; align-items: center"
+            ><span style="font-size: 12px">Note</span
+            ><input id="note" placeholder="free text, Enter to add" autocomplete="off"
+          /></label>
+        </div>
+        <p class="ack muted" id="markAck"></p>
+      </section>
+
+      <div class="main2">
+        <section>
+          <div class="head">
+            <h2>Camera against finger, this session</h2>
+            <div class="legend" style="margin: 0">
+              <span><i style="background: var(--s1)"></i>Camera (shown on kiosk)</span>
+              <span><i style="background: var(--s2)"></i>Finger sensor</span>
+            </div>
+          </div>
+          <div id="cmpChart"></div>
+        </section>
+        <section>
+          <h2>So far</h2>
+          <table id="soFar">
+            <thead>
+              <tr>
+                <th>Condition</th>
+                <th>Good windows</th>
+                <th>Mean error</th>
+              </tr>
+            </thead>
+            <tbody id="soRows"></tbody>
+          </table>
+          <p class="note">
+            Live figures, for spotting a failed session early. The report's numbers come from the
+            reference check after the session.
+          </p>
+        </section>
+      </div>
+
+      <section>
+        <h2>After the study</h2>
+        <div class="after">
+          <div>
+            <div style="font-weight: 600">1. Reference check</div>
+            <span class="note"
+              >Runs the Python reference on the session folder: windows for every condition, a
+              finger reference for most. On the laptop, in the project folder:</span
+            >
+            <code class="note" id="refCmd"></code>
+          </div>
+          <div>
+            <div style="font-weight: 600">2. Replays of the master</div>
+            <span class="note"
+              >The same heartbeats at other settings: base, q70, q50, l2, l3, fps15. Session:
+              <b id="replayTarget">–</b></span
+            >
+            <button id="replay">Queue the 6 replays</button>
+            <p class="ack muted" id="replayAck"></p>
+            <div id="replays" style="width: 100%; display: grid; gap: 10px"></div>
+          </div>
+          <div>
+            <div style="font-weight: 600">3. Fit 3 and backup</div>
+            <span class="note"
+              >End the workout, sync, put its data in <code id="fitDir">data/fit3/V03/</code>, copy
+              the session folder to the backup drive.</span
+            >
+            <label class="check"><input type="checkbox" data-manual="backup" />Done</label>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Broker</h2>
+        <div class="row">
+          <label>WebSocket URL <input id="url" size="28" /></label>
+          <label>User <input id="user" size="10" /></label>
+          <label>Password <input id="password" type="password" size="12" /></label>
+          <button id="saveBroker">Save and reload</button>
+        </div>
+      </section>
+    </main>
+
+    <script type="module">
+      import {
+        $,
+        css,
+        fmt,
+        time,
+        clock,
+        connectBroker,
+        STUDY_STEPS,
+        studySteps,
+      } from "./common.js";
+
+      const { mqtt, config } = connectBroker();
+      const REPLAYS = ["base", "q70", "q50", "l2", "l3", "fps15"];
+      const STUDY_CONFIG = { level: 1, master: true, phone_hr: true, algo: "pos", win_s: 15 };
+      const STUDY_LINE = "L1 · master recording on · phone heart rate on · POS · 15 s window";
+      const NAME_OK = /^[A-Za-z0-9_-]+$/;
+
+      // ---------------------------------------------------------------- small helpers
+      const el = (tag, props = {}, ...kids) => {
+        const e = document.createElement(tag);
+        Object.assign(e, props);
+        e.append(...kids);
+        return e;
+      };
+      const SVG = {
+        ok: `<svg viewBox="0 0 24 24" stroke="#0aac23" stroke-width="3"><path d="M5 12l5 5 9-10"></path></svg>`,
+        warn: `<svg viewBox="0 0 24 24" stroke="#fbb315" stroke-width="2.5"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18v.5"></path></svg>`,
+      };
+      function say(id, ok, text) {
+        const e = $(id);
+        e.className = `ack ${ok == null ? "muted" : ok ? "ok" : "bad"}`;
+        e.textContent = text;
+      }
+      const todayName = () => {
+        const d = new Date();
+        const p = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_`;
+      };
+
+      // ---------------------------------------------------------------- the form, kept over reloads
+      const KEY = "rppg-experiments";
+      const form = (() => {
+        try {
+          return JSON.parse(localStorage.getItem(KEY) || "{}");
+        } catch {
+          return {};
+        }
+      })();
+      form.manual ??= {};
+      const save = () => localStorage.setItem(KEY, JSON.stringify(form));
+      $("code").value = form.code ?? "";
+      $("skin").value = form.skin ?? "IV";
+      $("lux").value = form.lux ?? "";
+      $("fit3").value = form.fit3 ?? "";
+      $("session").value = form.session ?? todayName() + (form.code ?? "");
+      for (const c of document.querySelectorAll("[data-manual]"))
+        c.checked = !!form.manual[c.dataset.manual];
+      $("code").oninput = () => {
+        form.code = $("code").value.trim();
+        if (!form.sessionEdited) $("session").value = todayName() + form.code;
+        form.session = $("session").value;
+        save();
+        refresh();
+      };
+      $("session").oninput = () => {
+        form.session = $("session").value.trim();
+        form.sessionEdited = true;
+        save();
+        refresh();
+      };
+      for (const id of ["skin", "lux", "fit3"])
+        $(id).oninput = () => {
+          form[id] = $(id).value;
+          save();
+        };
+      $("consent").onchange = refresh;
+      for (const c of document.querySelectorAll("[data-manual]"))
+        c.onchange = () => {
+          form.manual[c.dataset.manual] = c.checked;
+          save();
+        };
+
+      // ---------------------------------------------------------------- live data
+      let statsAt = 0;
+      let stats = null;
+      let health = null;
+      let hr = null;
+      let hrAt = 0;
+      let ref = null; // {bpm, at}
+      let cfg = null;
+      let study = null; // newest rppg/hub/study, with .at (receipt)
+      const seen = {}; // steps of a custom table, learned while they run
+      mqtt.subscribe("rppg/hub/stats", (_, t) => {
+        stats = JSON.parse(t);
+        statsAt = Date.now();
+      });
+      mqtt.subscribe("rppg/phone/health", (_, t) => {
+        health = { ...JSON.parse(t), at: Date.now() };
+      });
+      mqtt.subscribe("rppg/ref/hr", (_, t) => {
+        const v = JSON.parse(t);
+        if (typeof v.bpm === "number") ref = { bpm: v.bpm, at: Date.now() };
+      });
+      mqtt.subscribe("rppg/ref/ppg", () => {
+        ref = { ...(ref ?? {}), ppgAt: Date.now() };
+      });
+      mqtt.subscribe("rppg/hub/hr", (_, t) => {
+        hr = JSON.parse(t);
+        hrAt = Date.now();
+        sample();
+      });
+      config.on((c) => {
+        cfg = c;
+        refresh();
+      });
+
+      // ---------------------------------------------------------------- before starting
+      const isActive = () => study && (study.state === "running" || study.state === "paused");
+      function autoChecks() {
+        const now = Date.now();
+        const list = [];
+        const hubUp = now - statsAt < 5000;
+        list.push([hubUp, hubUp ? "Hub online" : "Hub not sending stats"]);
+        const fps = stats?.fps_in;
+        const phoneOk = hubUp && stats?.phone_connected === true && fps >= 25 && fps <= 35;
+        list.push([
+          phoneOk,
+          !hubUp || !stats?.phone_connected
+            ? "Phone not connected"
+            : `Phone ${fmt(fps)} fps${phoneOk ? "" : ", expected about 30"}`,
+        ]);
+        const face = now - hrAt < 5000 && hr && (hr.progress > 0 || hr.bpm != null);
+        list.push([!!face, face ? "Face found by the camera" : "No face found yet"]);
+        const fresh = health && now - health.at < 5000;
+        const locked = fresh && health.locked === true;
+        list.push([
+          locked,
+          locked
+            ? "Exposure and white balance locked"
+            : fresh
+              ? "Exposure and white balance not locked (switch the lamp on, then lock)"
+              : "No phone health yet",
+        ]);
+        const finger = ref && (now - (ref.at ?? 0) < 5000 || now - (ref.ppgAt ?? 0) < 5000);
+        list.push([
+          !!finger,
+          finger
+            ? `Finger sensor seen${ref.bpm != null && now - ref.at < 5000 ? `, ${fmt(ref.bpm, 0)} bpm` : ""}`
+            : "Finger sensor not seen in the last 5 s",
+        ]);
+        const same = cfg && Object.entries(STUDY_CONFIG).every(([k, v]) => cfg[k] === v);
+        list.push([
+          !!same,
+          !cfg
+            ? "Settings not read yet"
+            : same
+              ? "Settings are the study's"
+              : "Settings differ from the study's",
+        ]);
+        return list;
+      }
+      function showChecks() {
+        const box = $("auto");
+        box.textContent = "";
+        for (const [ok, text] of autoChecks()) {
+          const s = el("span");
+          s.innerHTML = ok ? SVG.ok : SVG.warn;
+          s.append(text);
+          box.append(s);
+        }
+        $("cfgLine").textContent = cfg
+          ? `now: L${cfg.level} · JPEG ${cfg.jpeg_q} · ${cfg.res} · ${cfg.fps} fps · ${String(cfg.detector).toUpperCase()} · ${String(cfg.algo).toUpperCase()} · ${cfg.win_s} s · master ${cfg.master === false ? "off" : "on"} · phone hr ${cfg.phone_hr ? "on" : "off"}`
+          : "settings not read yet";
+      }
+      $("apply").onclick = () => {
+        if (!config.publish(STUDY_CONFIG))
+          return say("applyAck", false, "Not connected to the broker.");
+        say("applyAck", true, `Published: ${STUDY_LINE}.`);
+        refresh();
+      };
+
+      // ---------------------------------------------------------------- study state
+      mqtt.subscribe(
+        "rppg/hub/study",
+        (_, t) => {
+          study = { ...JSON.parse(t), at: Date.now() };
+          if (isActive() && study.session) {
+            form.lastSession = study.session;
+            save();
+          }
+          refresh();
+        },
+        1,
+      );
+      const ctrl = (cmd, extra = {}) => {
+        const ok = mqtt.publish("rppg/ctrl/study", { cmd, ...extra }, { qos: 1 });
+        if (!ok) say("studyAck", false, "Not connected to the broker.");
+        else say("studyAck", null, `${cmd} sent, waiting for the hub…`);
+        return ok;
+      };
+      $("start").onclick = () => {
+        ctrl("start", {
+          session: $("session").value.trim(),
+          volunteer: {
+            code: $("code").value.trim(),
+            skin_type: $("skin").value,
+            lux: $("lux").value === "" ? null : Number($("lux").value),
+            fit3_note: $("fit3").value,
+            consent: $("consent").checked,
+          },
+        });
+      };
+      $("pause").onclick = () => ctrl(study?.state === "paused" ? "resume" : "pause");
+      $("next").onclick = () => ctrl("next");
+      $("stop").onclick = () => {
+        if (confirm("Stop the study now? The data recorded so far is kept.")) ctrl("stop");
+      };
+      function mark(text) {
+        if (!text) return;
+        const ok = mqtt.publish("rppg/ctrl/session", { cmd: "mark", text }, { qos: 1 });
+        say(
+          "markAck",
+          ok ? true : false,
+          ok ? `Mark "${text}" sent (${time(Date.now())}).` : "Not connected to the broker.",
+        );
+      }
+      for (const b of document.querySelectorAll("[data-mark]"))
+        b.onclick = () => mark(b.dataset.mark);
+      $("note").onkeydown = (e) => {
+        if (e.key !== "Enter") return;
+        mark($("note").value.trim());
+        $("note").value = "";
+      };
+
+      // ---------------------------------------------------------------- acks
+      mqtt.subscribe(
+        "rppg/hub/ack",
+        (_, t) => {
+          const a = JSON.parse(t);
+          const target = a.cmd?.startsWith("study.")
+            ? "studyAck"
+            : a.cmd === "replay"
+              ? "replayAck"
+              : null;
+          if (target)
+            say(
+              target,
+              a.ok,
+              `${a.cmd}: ${a.ok ? "ok" : "refused"}, ${a.msg} (${time(a.t ?? Date.now())})`,
+            );
+        },
+        1,
+      );
+
+      // ---------------------------------------------------------------- the protocol view
+            function showProtocol() {
+        const active = isActive();
+        const ended = study && (study.state === "done" || study.state === "stopped");
+        const known = active || ended;
+        const steps = known ? studySteps(study, seen) : STUDY_STEPS;
+        const total = known && study.total_s ? study.total_s : steps.reduce((a, s) => a + s.s, 0);
+        const cur = known ? study.step : 0;
+        const elapsed = known ? study.elapsed_s : 0;
+        $("protoTitle").textContent = active
+          ? `Protocol · ${study.state === "paused" ? "paused" : "recording"} ${clock(elapsed)} of ${clock(total)}`
+          : ended
+            ? `Protocol · ${study.state} at ${clock(elapsed)} of ${clock(total)}`
+            : `Protocol · ${clock(total)} recording`;
+        $("left").textContent = active ? clock(study.step_left_s) : "0:00";
+        $("leftLabel").textContent = active
+          ? `left in step ${cur} of ${study.steps}: ${study.name}${study.state === "paused" ? " (paused)" : ""}`
+          : ended
+            ? `Study ${study.state}. Session ${study.session}.`
+            : `${steps.length} steps, 15 s windows scored on the still steps`;
+        // segments and playhead
+        const segBox = $("segs");
+        segBox.textContent = "";
+        const sum = steps.reduce((a, s) => a + (s.s ?? 0), 0);
+        steps.forEach((s, i) => {
+          const done = known && (i + 1 < cur || (i + 1 === cur && study.state === "done"));
+          const now = active && i + 1 === cur;
+          const w = s.s != null && sum === total ? (s.s / total) * 100 : 100 / steps.length;
+          segBox.append(
+            el("div", {
+              className: done ? "done" : now ? "now" : "",
+              textContent: s.short ?? s.name,
+              title: s.name,
+            }),
+          );
+          segBox.lastChild.style.width = `${w}%`;
+          segBox.lastChild.style.flex = "none";
+        });
+        $("play").hidden = !known;
+        if (known) $("play").style.left = `${Math.min(100, (elapsed / total) * 100)}%`;
+        const ticks = $("ticks");
+        ticks.textContent = "";
+        const every =
+          total > 600 ? 300 : total >= 120 ? 120 : Math.max(10, Math.round(total / 4 / 10) * 10);
+        for (let t = 0; t < total; t += every) ticks.append(el("span", { textContent: clock(t) }));
+        ticks.append(el("span", { textContent: clock(total) }));
+        // table
+        const body = $("rows");
+        body.textContent = "";
+        let scored = 0;
+        steps.forEach((s, i) => {
+          const n = i + 1;
+          const sc = known ? study.scores?.[s.condition] : null;
+          const done = known && (n < cur || (n === cur && study.state === "done"));
+          const now = active && n === cur;
+          const windows = s.scored ? Math.floor(s.s / 15) : null;
+          if (windows) scored += windows;
+          const read = now && study.read ? study.read : s.read;
+          const tr = el("tr", { className: now ? "now" : "" });
+          const status = done
+            ? ["ok", `done${s.scored && sc ? ` · ${sc.good} of ${sc.windows} good` : ""}`]
+            : now
+              ? [
+                  "",
+                  `now · ${clock(study.step_left_s)} left${s.scored && sc ? ` · ${sc.good} of ${sc.windows} good` : ""}`,
+                ]
+              : known && ended && n === cur
+                ? [
+                    "warn",
+                    `stopped here${s.scored && sc ? ` · ${sc.good} of ${sc.windows} good` : ""}`,
+                  ]
+                : active && n === cur + 1
+                  ? ["muted", "next"]
+                  : ["muted", "—"];
+          const td = (c, ...k) => el("td", { className: c ?? "" }, ...k);
+          tr.append(
+            td("", String(n)),
+            td(
+              "",
+              `${s.name}${s.condition ? " · " : ""}`,
+              ...(s.condition ? [el("code", { textContent: s.condition })] : []),
+            ),
+            td("", s.s != null ? clock(s.s) : "?"),
+            s.scored == null
+              ? td("muted", "?")
+              : windows
+                ? td("", String(windows))
+                : td("muted", "not scored"),
+            td(
+              "",
+              s.text || "",
+              ...(read
+                ? [el("details", {}, el("summary", { className: "muted", textContent: "Reading text (Vietnamese)" }), el("div", { className: "muted", style: "max-width:60ch;line-height:1.5;margin-top:4px", textContent: read }))]
+                : []),
+            ),
+            td(status[0], status[1]),
+          );
+          body.append(tr);
+        });
+        $("protoNote").textContent =
+          `Each step changes the condition tag and the kiosk text at its time; marks are added automatically at the sync tap and around the movement step. The hub runs the timer, so this page can be closed or reloaded during a study.${
+            sum === total && scored ? ` ${scored} scored windows per volunteer.` : ""
+          }`;
+        // buttons
+        $("pause").textContent = study?.state === "paused" ? "Resume" : "Pause";
+        $("pause").disabled = !active;
+        $("next").disabled = !active;
+        $("stop").disabled = !active;
+        showSoFar(steps, known);
+      }
+
+      function showSoFar(steps, known) {
+        const conds = [];
+        for (const s of steps)
+          if (s.scored && !conds.includes(s.condition)) conds.push(s.condition);
+        for (const c of Object.keys(known ? (study.scores ?? {}) : {}))
+          if (!conds.includes(c)) conds.push(c);
+        const body = $("soRows");
+        body.textContent = "";
+        for (const c of conds) {
+          const sc = known ? study.scores?.[c] : null;
+          const planned = steps
+            .filter((s) => s.scored && s.condition === c)
+            .reduce((a, s) => a + Math.floor(s.s / 15), 0);
+          const dash = (t) => el("td", { className: "muted", textContent: t });
+          body.append(
+            el(
+              "tr",
+              {},
+              el("td", { textContent: c }),
+              sc
+                ? el("td", {
+                    textContent: `${sc.good} of ${sc.windows}${planned > sc.windows ? " so far" : ""}`,
+                  })
+                : dash("—"),
+              sc && sc.mean_abs_err != null
+                ? el("td", { textContent: `${fmt(sc.mean_abs_err)} bpm` })
+                : dash("—"),
+            ),
+          );
+        }
+      }
+
+      // ---------------------------------------------------------------- start button and hints
+      function refresh() {
+        const name = $("session").value.trim();
+        const missing = [];
+        if (!$("consent").checked) missing.push("consent");
+        if (!$("code").value.trim()) missing.push("a volunteer code");
+        if (!name || !NAME_OK.test(name)) missing.push("a session name (letters, digits, _ and -)");
+        $("start").disabled = missing.length > 0 || isActive();
+        $("start").title = missing.length ? `Needs ${missing.join(", ")}` : "";
+        $("startHint").textContent =
+          missing.length && !isActive() ? `Start needs ${missing.join(", ")}.` : "";
+        $("apply").disabled = isActive();
+        $("fitDir").textContent = `data/fit3/${$("code").value.trim() || "V03"}/`;
+        const target = replayTarget();
+        $("replayTarget").textContent = target || "–";
+        $("refCmd").textContent =
+          `cd analysis; uv run python -m rppg_ref ..\\hub\\data\\sessions\\${target || "<name>"}`;
+        $("replay").disabled = !target || isActive();
+        showChecks();
+        showProtocol();
+        drawChart();
+      }
+      const replayTarget = () => {
+        const s = study?.session ?? form.lastSession ?? $("session").value.trim();
+        return NAME_OK.test(s ?? "") ? s : "";
+      };
+      setInterval(refresh, 1000);
+
+      // ---------------------------------------------------------------- camera against finger
+      const trace = { session: null, cam: [], ref: [] };
+      function loadTrace(session) {
+        trace.session = session;
+        trace.cam = [];
+        trace.ref = [];
+        try {
+          const v = JSON.parse(localStorage.getItem("rppg-experiments-trace") || "null");
+          if (v?.session === session) Object.assign(trace, v);
+        } catch {}
+      }
+      let lastSave = 0;
+      function sample() {
+        if (!study || study.state !== "running" || !study.session) return;
+        if (trace.session !== study.session) loadTrace(study.session);
+        const e = Math.min(study.total_s, study.elapsed_s + (Date.now() - study.at) / 1000);
+        const bpm = hr?.shown?.bpm;
+        if (typeof bpm === "number") trace.cam.push([e, bpm]);
+        if (ref?.bpm != null && Date.now() - ref.at < 3000) trace.ref.push([e, ref.bpm]);
+        if (Date.now() - lastSave > 5000) {
+          lastSave = Date.now();
+          localStorage.setItem("rppg-experiments-trace", JSON.stringify(trace));
+        }
+        drawChart();
+      }
+      const cmp = $("cmpChart");
+      const cv = el("canvas");
+      cmp.append(cv);
+      new ResizeObserver(() => drawChart()).observe(cmp);
+      function drawChart() {
+        const known = study && (isActive() || study.state === "done" || study.state === "stopped");
+        if (known && trace.session !== study.session) loadTrace(study.session);
+        const dpr = devicePixelRatio || 1;
+        const w = cmp.clientWidth;
+        const h = cmp.clientHeight;
+        if (!w || !h) return;
+        cv.width = w * dpr;
+        cv.height = h * dpr;
+        const g = cv.getContext("2d");
+        g.scale(dpr, dpr);
+        const steps = known ? studySteps(study, seen) : STUDY_STEPS;
+        const total = known && study.total_s ? study.total_s : 480;
+        const L = 40;
+        const R = 16;
+        const T = 8;
+        const B = 22;
+        const X = (e) => L + (e / total) * (w - L - R);
+        const vals = [...trace.cam, ...trace.ref].map((p) => p[1]);
+        let lo = vals.length ? Math.min(...vals) - 3 : 55;
+        let hi = vals.length ? Math.max(...vals) + 3 : 95;
+        lo = Math.floor(lo / 5) * 5;
+        hi = Math.ceil(hi / 5) * 5;
+        if (hi - lo < 20) hi = lo + 20;
+        const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * (h - T - B);
+        // step shading and dashed boundaries
+        let acc = 0;
+        const shade = ["#1f3a2a", "#1f2a36"];
+        steps.forEach((s, i) => {
+          const len = s.s ?? total / steps.length;
+          g.fillStyle = shade[i % 2];
+          g.globalAlpha = 0.45;
+          g.fillRect(X(acc), T, X(acc + len) - X(acc), h - T - B);
+          g.globalAlpha = 1;
+          acc += len;
+        });
+        g.font = "11px system-ui, sans-serif";
+        g.textAlign = "right";
+        g.textBaseline = "middle";
+        g.lineWidth = 1;
+        const step = (hi - lo) / 4;
+        for (let v = lo; v <= hi + 0.1; v += step) {
+          g.strokeStyle = css("--grid");
+          g.beginPath();
+          g.moveTo(L, Y(v));
+          g.lineTo(w - R, Y(v));
+          g.stroke();
+          g.fillStyle = css("--ink-2");
+          g.fillText(String(Math.round(v)), L - 6, Y(v));
+        }
+        g.setLineDash([4, 5]);
+        g.strokeStyle = "#6b6b6b";
+        acc = 0;
+        for (const s of steps.slice(0, -1)) {
+          acc += s.s ?? total / steps.length;
+          g.beginPath();
+          g.moveTo(X(acc), T);
+          g.lineTo(X(acc), h - B);
+          g.stroke();
+        }
+        g.setLineDash([]);
+        g.textAlign = "center";
+        g.textBaseline = "top";
+        g.fillStyle = css("--ink-2");
+        const every = total > 600 ? 300 : total >= 120 ? 120 : 20;
+        for (let t = 0; t <= total; t += every) g.fillText(clock(t), X(t), h - B + 6);
+        const line = (pts, color) => {
+          g.strokeStyle = css(color);
+          g.lineWidth = 2;
+          g.lineJoin = "round";
+          g.beginPath();
+          let prev = null;
+          for (const [e, v] of pts) {
+            prev != null && e - prev < 5 ? g.lineTo(X(e), Y(v)) : g.moveTo(X(e), Y(v));
+            prev = e;
+          }
+          g.stroke();
+        };
+        line(trace.ref, "--s2");
+        line(trace.cam, "--s1");
+        if (known) {
+          g.strokeStyle = css("--ink");
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.moveTo(X(study.elapsed_s), T);
+          g.lineTo(X(study.elapsed_s), h - B);
+          g.stroke();
+        }
+      }
+
+      // ---------------------------------------------------------------- replays
+      const jobs = {}; // session -> {state, done, total, finished, msg}
+      $("replay").onclick = () => {
+        const session = replayTarget();
+        if (!session) return;
+        const ok = mqtt.publish(
+          "rppg/ctrl/hub",
+          { cmd: "replay", session, settings: REPLAYS },
+          { qos: 1 },
+        );
+        say(
+          "replayAck",
+          ok ? null : false,
+          ok ? "replay sent, waiting for the hub…" : "Not connected to the broker.",
+        );
+      };
+      mqtt.subscribe(
+        "rppg/hub/replay",
+        (_, t) => {
+          const m = JSON.parse(t);
+          let j = jobs[m.session];
+          if (
+            !j ||
+            m.state === "queued" ||
+            (j.state === "done" && m.state === "running" && m.done === 0)
+          )
+            j = jobs[m.session] = { finished: [], total: m.total };
+          j.state = m.state;
+          j.total = m.total;
+          j.done = m.done;
+          j.msg = m.msg;
+          if (m.done > 0 && !j.finished.includes(m.setting)) j.finished.push(m.setting);
+          showReplays();
+        },
+        1,
+      );
+      function showReplays() {
+        const box = $("replays");
+        box.textContent = "";
+        const order = Object.keys(jobs);
+        for (const session of order) {
+          const j = jobs[session];
+          const label =
+            { queued: "queued", running: "running", done: "done", failed: "failed" }[j.state] ??
+            j.state;
+          const bar = el("progress", {
+            max: j.total || 1,
+            value: j.state === "done" ? j.total : (j.done ?? 0),
+          });
+          const chips = el("div", { className: "chips" });
+          const names = [...REPLAYS];
+          for (const f of j.finished) if (!names.includes(f)) names.push(f);
+          for (const n of names)
+            chips.append(
+              el("span", { className: j.finished.includes(n) ? "fin" : "", textContent: n }),
+            );
+          box.append(
+            el(
+              "div",
+              { style: "display:grid;gap:6px" },
+              el(
+                "div",
+                { className: j.state === "failed" ? "bad" : j.state === "done" ? "ok" : "" },
+                `${session}: ${label}, ${j.done ?? 0} of ${j.total} finished${j.msg ? ` (${j.msg})` : ""}`,
+              ),
+              bar,
+              chips,
+            ),
+          );
+        }
+      }
+
+      refresh();
+    </script>
+  </body>
+</html>

@@ -48,6 +48,46 @@
       .scroll {
         overflow-x: auto;
       }
+      .bz {
+        display: grid;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        gap: 24px;
+      }
+      @media (max-width: 1000px) {
+        .bz {
+          grid-template-columns: 1fr;
+        }
+      }
+      .bz table th,
+      .bz table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid #2a2a2a;
+        vertical-align: middle;
+      }
+      .bz button {
+        white-space: nowrap;
+      }
+      .bz tr.sos td {
+        background: #2a1d1d;
+      }
+      .bz input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+        padding: 0;
+        accent-color: var(--s1);
+      }
+      .bz .side {
+        display: grid;
+        gap: 10px;
+        align-content: start;
+      }
+      .bz .chk {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        color: var(--ink);
+        font-size: 14px;
+      }
       #benchTable th,
       #benchTable td {
         padding: 3px 10px 3px 0;
@@ -239,6 +279,60 @@
       </section>
 
       <section class="w12">
+        <h2>Kiosk buzzer</h2>
+        <div class="bz">
+          <table id="bzTable">
+            <thead>
+              <tr>
+                <th>On</th>
+                <th>Event</th>
+                <th>Sound</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><input type="checkbox" id="bzReady" aria-label="Sound when a reading is ready" /></td>
+                <td>A reading is ready (first good estimate)</td>
+                <td class="muted">chime: two rising tones</td>
+                <td><button data-beep="chime">Play test</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" id="bzStep" aria-label="Sound when the next study step starts" /></td>
+                <td>Study: next step starts</td>
+                <td class="muted">one short beep</td>
+                <td><button data-beep="step">Play test</button></td>
+              </tr>
+              <tr class="sos">
+                <td><input type="checkbox" id="bzSos" aria-label="SOS when the phone is not found" /></td>
+                <td>Phone not found for 30 s</td>
+                <td class="muted">SOS ··· ––– ···, repeated every 2 min until the phone is back</td>
+                <td><button data-beep="sos">Play test</button></td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="side">
+            <div class="chk">
+              <input type="checkbox" id="bzQuiet" />
+              <label for="bzQuiet" style="display: inline; color: var(--ink); font-size: 14px"
+                >Quiet hours</label
+              >
+              <input type="time" id="bzFrom" value="22:00" />–<input type="time" id="bzTo" value="07:00" />
+              <span class="muted">(no sound)</span>
+            </div>
+            <div class="row" style="align-items: center">
+              <button id="bzMute">Mute for 1 hour</button>
+              <span id="bzMuted" class="warn"></span>
+              <button id="bzUnmute" hidden>Unmute</button>
+            </div>
+            <div id="bzStatus" class="muted">Waiting for the hub…</div>
+            <div id="bzSosNow" class="bad" hidden>Phone not found: SOS sounding</div>
+            <p class="muted" id="bzAck" style="margin: 0; min-height: 18px"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="w12">
         <h2>Broker</h2>
         <div class="row">
           <label>WebSocket URL <input id="url" size="28" /></label>
@@ -312,6 +406,74 @@
         send("bench", n >= 1 ? { frames: n } : {});
       };
 
+      // ---------------------------------------------------------------- kiosk buzzer
+      const BZ_DEFAULT = { on: true, ready: true, step: true, sos: true, quiet: "22:00-07:00", mute_until: null };
+      let bz = { ...BZ_DEFAULT };
+      const hhmm = (ms) =>
+        new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+      function showBuzzer() {
+        $("bzReady").checked = bz.ready !== false;
+        $("bzStep").checked = bz.step !== false;
+        $("bzSos").checked = bz.sos !== false;
+        const q = typeof bz.quiet === "string" ? bz.quiet : "";
+        const m = /^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(q);
+        if (m) {
+          $("bzFrom").value = m[1];
+          $("bzTo").value = m[2];
+        }
+        $("bzQuiet").checked = !!m;
+        $("bzFrom").disabled = $("bzTo").disabled = !m;
+        const muted = typeof bz.mute_until === "number" && bz.mute_until > Date.now();
+        $("bzMuted").textContent = muted ? `Muted until ${hhmm(bz.mute_until)}` : "";
+        $("bzUnmute").hidden = !muted;
+        $("bzMute").hidden = muted;
+      }
+      const setBuzzer = (patch) => {
+        const next = { ...bz, ...patch };
+        if (!config.publish({ buzzer: next })) {
+          $("bzAck").className = "bad";
+          $("bzAck").textContent = "Not connected to the broker.";
+          return;
+        }
+        bz = next;
+        showBuzzer();
+      };
+      $("bzReady").onchange = () => setBuzzer({ ready: $("bzReady").checked });
+      $("bzStep").onchange = () => setBuzzer({ step: $("bzStep").checked });
+      $("bzSos").onchange = () => setBuzzer({ sos: $("bzSos").checked });
+      $("bzQuiet").onchange = () =>
+        setBuzzer({ quiet: $("bzQuiet").checked ? `${$("bzFrom").value}-${$("bzTo").value}` : "" });
+      const quietTimes = () => {
+        if ($("bzFrom").value && $("bzTo").value)
+          setBuzzer({ quiet: `${$("bzFrom").value}-${$("bzTo").value}` });
+      };
+      $("bzFrom").onchange = quietTimes;
+      $("bzTo").onchange = quietTimes;
+      $("bzMute").onclick = () => setBuzzer({ mute_until: Date.now() + 3600 * 1000 });
+      $("bzUnmute").onclick = () => setBuzzer({ mute_until: null });
+      for (const b of document.querySelectorAll("[data-beep]"))
+        b.onclick = () => {
+          const ok = mqtt.publish("rppg/ctrl/hub", { cmd: "beep", sound: b.dataset.beep }, { qos: 1 });
+          $("bzAck").className = ok ? "muted" : "bad";
+          $("bzAck").textContent = ok ? `${b.dataset.beep} sent, waiting for the hub…` : "Not connected to the broker.";
+        };
+      mqtt.subscribe(
+        "rppg/hub/ack",
+        (_, text) => {
+          const a = JSON.parse(text);
+          if (a.cmd !== "beep") return;
+          $("bzAck").className = a.ok ? "ok" : "warn";
+          $("bzAck").textContent = `beep: ${a.ok ? "played" : "not played"}, ${a.msg} (${time(Date.now())})`;
+        },
+        1,
+      );
+      const SPEAKER = {
+        ok: ["Speaker ready", "ok"],
+        none: ["No speaker on this machine (silent)", "muted"],
+        denied: ["Speaker not permitted", "warn"],
+      };
+      setInterval(showBuzzer, 1000);
+
       // ---------------------------------------------------------------- phone health
       const runningName = (v) => (v.startsWith("npu") ? `qnn-${v}` : v);
       let configured = null;
@@ -366,6 +528,8 @@
         }
       });
       config.on((c) => {
+        bz = { ...BZ_DEFAULT, ...(c.buzzer ?? {}) };
+        showBuzzer();
         configured = c.detector ?? configured;
         showDetector();
         previewUntil = typeof c.preview_until === "number" ? c.preview_until : null;
@@ -412,6 +576,10 @@
         const v = JSON.parse(text);
         const now = Date.now();
         previewOn = v.preview === true;
+        const [sp, cls] = SPEAKER[v.buzzer] ?? ["Speaker state unknown", "muted"];
+        $("bzStatus").textContent = sp;
+        $("bzStatus").className = cls;
+        $("bzSosNow").hidden = v.sos !== true;
         if (num(v.delay_ms_p50) != null) cDelay.add(0, now, v.delay_ms_p50);
         if (num(v.delay_ms_p95) != null) cDelay.add(1, now, v.delay_ms_p95);
         $("n_delay").textContent =

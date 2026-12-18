@@ -286,6 +286,10 @@ pub fn router(app: Arc<App>) -> Router {
             get(|| async { page(include_str!("../web/admin.html")) }),
         )
         .route(
+            "/experiments",
+            get(|| async { page(include_str!("../web/experiments.html")) }),
+        )
+        .route(
             "/signal",
             get(|| async { page(include_str!("../web/signal.html")) }),
         )

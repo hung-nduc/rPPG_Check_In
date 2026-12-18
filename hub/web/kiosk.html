@@ -167,6 +167,180 @@
         color: var(--ink-2);
         z-index: 1;
       }
+      /* study layout */
+      #lower {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        gap: 20px;
+      }
+      #lower .zone {
+        flex: 1;
+        min-width: 0;
+      }
+      #readCard {
+        flex: 1;
+        min-width: 0;
+        background: var(--surface);
+        border-radius: 14px;
+        padding: 16px 22px;
+        font-family: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+        font-size: 25px;
+        line-height: 1.5;
+        max-width: 60ch;
+        overflow: hidden;
+      }
+      #readCard .turn {
+        display: inline-block;
+        background: #3a2c08;
+        color: var(--fair);
+        border: 1.5px solid var(--fair);
+        border-radius: 999px;
+        padding: 0 12px;
+        font-size: 20px;
+        line-height: 1.4;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      #stage.readmode #lower .zone {
+        flex: none;
+        width: 380px;
+      }
+      #stage.readmode .cam {
+        width: 372px;
+        height: 279px;
+      }
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 16px;
+        color: #c9c9c9;
+      }
+      .status i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--weak);
+      }
+      #bar {
+        height: 6px;
+        background: var(--grid);
+        border-radius: 3px;
+        overflow: hidden;
+        flex: none;
+      }
+      #barFill {
+        height: 100%;
+        width: 0;
+        background: var(--wave);
+        transition: width 0.9s linear;
+      }
+      .sband {
+        display: grid;
+        grid-template-columns: 200px minmax(0, 1fr) 300px;
+        gap: 24px;
+        align-items: center;
+        height: 190px;
+      }
+      .count {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      #left {
+        font-size: 76px;
+        font-weight: 600;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+      }
+      .count div:last-child {
+        font-size: 15px;
+        color: var(--ink-2);
+      }
+      .mid {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+      }
+      #getReady {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 8px 14px;
+        border-radius: 10px;
+        background: #3a2c08;
+        border: 2px solid var(--fair);
+        color: #ffd978;
+        font-size: 17px;
+      }
+      .mid.ready #stepText {
+        font-size: 26px;
+      }
+      .mid.ready {
+        gap: 6px;
+      }
+      #grHead {
+        font-size: 20px;
+        color: var(--fair);
+      }
+      #stepText {
+        font-size: 32px;
+        font-weight: 600;
+        line-height: 1.15;
+      }
+      #stepList {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      #stepList div {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 4px 8px;
+        font-size: 14px;
+        color: var(--ink-2);
+        border-radius: 6px;
+      }
+      #stepList div.now {
+        color: var(--ink);
+        font-weight: 600;
+        background: #1f2a36;
+      }
+      #stepList .mk {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        color: #6b6b6b;
+      }
+      #stepList .mk svg {
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: var(--good);
+        stroke-width: 3;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #stepList .mk i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--wave);
+      }
+      #stepList .nm {
+        flex: 1;
+      }
+      #stepList .len {
+        font-variant-numeric: tabular-nums;
+      }
       .zone {
         flex: 1;
         min-height: 0;
@@ -261,12 +435,31 @@
   </head>
   <body>
     <div id="stage">
-      <header>
+      <header id="hdrCheck">
         <h1>Heart rate check-in</h1>
         <span id="clock"></span>
       </header>
+      <header id="hdrStudy" hidden>
+        <h1>Heart rate study</h1>
+        <span class="status"><i id="stDot"></i><span id="stText"></span></span>
+      </header>
+      <div id="bar" hidden><div id="barFill"></div></div>
+      <div class="sband" id="bandStudy" hidden>
+        <div class="count">
+          <div id="left">0:00</div>
+          <div>left in this step</div>
+        </div>
+        <div class="mid">
+          <div id="getReady" hidden>
+            <b id="grHead"></b>
+            <span id="grText"></span>
+          </div>
+          <div id="stepText"></div>
+        </div>
+        <div id="stepList"></div>
+      </div>
 
-      <div class="band">
+      <div class="band" id="bandCheck">
         <div class="ring" aria-hidden="true">
           <svg viewBox="0 0 100 100">
             <circle class="track" cx="50" cy="50" r="46" />
@@ -291,6 +484,8 @@
         </div>
       </div>
 
+      <div id="lower">
+      <div id="readCard" hidden></div>
       <div class="zone">
         <div class="cam">
           <canvas
@@ -311,17 +506,18 @@
         </div>
         <div id="legend"></div>
       </div>
+      </div>
 
       <footer>
         <span id="how">Starting…</span>
-        <span>The camera is just below this screen</span>
-        <span>Check-in reading, not a medical measurement</span>
+        <span id="fMid">The camera is just below this screen</span>
+        <span id="fRight">Check-in reading, not a medical measurement</span>
       </footer>
     </div>
 
     <script type="module">
       import { Mqtt, brokerSettings } from "./mqtt-lite.js";
-      import { $, Picture } from "./common.js";
+      import { $, Picture, clock, studySteps } from "./common.js";
 
       // ---------------------------------------------------------------- stage scale
       let scale = 1;
@@ -339,6 +535,7 @@
       let hr = null; // newest rppg/hub/hr
       let stats = null;
       let health = null; // newest rppg/phone/health, with .at
+      let study = null; // newest rppg/hub/study, with .at
       let lastFrame = born; // ms: when frames were last seen coming
       let lastSeen = null; // ms: same, only if ever
       let wave = [];
@@ -380,6 +577,20 @@
 
       // ---------------------------------------------------------------- the reading
       function render() {
+        const inStudy = studyOn();
+        for (const id of ["hdrCheck", "bandCheck"]) $(id).hidden = inStudy;
+        for (const id of ["hdrStudy", "bar", "bandStudy"]) $(id).hidden = !inStudy;
+        $("fMid").textContent = inStudy
+          ? "Your reading is shown when the study ends"
+          : "The camera is just below this screen";
+        $("fRight").textContent = inStudy
+          ? "The camera is just below this screen"
+          : "Check-in reading, not a medical measurement";
+        if (!inStudy) {
+          $("stage").classList.remove("readmode");
+          $("readCard").hidden = true;
+        }
+        if (inStudy) return renderStudy();
         if (!connected()) return notConnected();
         const hubBpm = hr?.bpm ?? null;
         const shown =
@@ -437,6 +648,69 @@
         drawWave();
         camera(true);
         footer(true, shown);
+      }
+
+      // ---------------------------------------------------------------- the study screen
+      const STUDY_STALE_MS = 8000;
+      const seen = {};
+      const studyOn = () =>
+        study &&
+        (study.state === "running" || study.state === "paused") &&
+        Date.now() - study.at < STUDY_STALE_MS;
+      const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>';
+      function renderStudy() {
+        const st = study;
+        const paused = st.state === "paused";
+        $("stDot").style.background = paused ? FAIR : WEAK;
+        $("stText").textContent = paused ? "Paused" : `Recording · step ${st.step} of ${st.steps}`;
+        $("barFill").style.width = `${Math.min(100, (100 * st.elapsed_s) / (st.total_s || 1))}%`;
+        $("left").textContent = clock(st.step_left_s);
+        $("stepText").textContent = st.text || st.name || "";
+        const reading = !!st.read;
+        $("stage").classList.toggle("readmode", reading);
+        $("readCard").hidden = !reading;
+        if (reading && $("readCard").dataset.src !== st.read) {
+          $("readCard").dataset.src = st.read;
+          $("readCard").textContent = "";
+          st.read.split("↻").forEach((part, i, all) => {
+            $("readCard").append(part);
+            if (i < all.length - 1) {
+              const b = document.createElement("span");
+              b.className = "turn";
+              b.textContent = "↻ quay đầu";
+              $("readCard").append(b);
+            }
+          });
+        }
+        const nx = st.next;
+        $("getReady").hidden = !nx;
+        document.querySelector(".mid").classList.toggle("ready", !!nx);
+        if (nx) {
+          $("grHead").textContent = `Get ready · Next: ${nx.name} in ${nx.in_s} s`;
+          $("grText").textContent = nx.text ?? "";
+        }
+        const list = $("stepList");
+        list.textContent = "";
+        studySteps(st, seen).forEach((s, i) => {
+          const n = i + 1;
+          const row = document.createElement("div");
+          if (n === st.step) row.className = "now";
+          const mk = document.createElement("span");
+          mk.className = "mk";
+          if (n < st.step) mk.innerHTML = TICK;
+          else if (n === st.step) mk.innerHTML = "<i></i>";
+          else mk.textContent = n;
+          const nm = document.createElement("span");
+          nm.className = "nm";
+          nm.textContent = s.name;
+          const len = document.createElement("span");
+          len.className = "len";
+          len.textContent = s.s == null ? "" : clock(s.s);
+          row.append(mk, nm, len);
+          list.append(row);
+        });
+        camera(connected());
+        $("how").textContent = `${st.code || st.session} · ${clock(st.elapsed_s)} of ${clock(st.total_s)}`;
       }
 
       function notConnected() {
@@ -608,6 +882,14 @@
           lastSeen = lastFrame;
         }
       });
+      mqtt.subscribe(
+        "rppg/hub/study",
+        (_, text) => {
+          study = { ...JSON.parse(text), at: Date.now() };
+          render();
+        },
+        1,
+      );
       mqtt.subscribe("rppg/phone/health", (_, text) => {
         health = { ...JSON.parse(text), at: Date.now() };
       });

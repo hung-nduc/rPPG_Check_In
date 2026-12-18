@@ -371,6 +371,7 @@ export class Picture {
 const PAGES = [
   ["Kiosk", "/kiosk"],
   ["Session", "/admin"],
+  ["Experiments", "/experiments"],
   ["Signal", "/signal"],
   ["System", "/system"],
 ];
@@ -425,4 +426,44 @@ export function connectBroker({ onDown } = {}) {
     badge.hidden = JSON.parse(text).preview !== true;
   });
   return { mqtt, settings, config: new Config(mqtt) };
+}
+
+// ------------------------------------------------------------ study protocol (docs/PROTOCOL.md 13)
+/** The hub's default 8:00 table. The study state carries only the current step, so screens use
+ *  this table when the study has 6 steps and 480 s, and what they saw of the steps otherwise. */
+export const STUDY_STEPS = [
+  { name: "Sync tap", short: "sync", condition: "still_lit", s: 30, scored: false, text: "Tap the finger sensor once in front of the camera" },
+  { name: "Still, lamp on", short: "still, lamp on", condition: "still_lit", s: 120, scored: true, text: "Keep still and look at the camera view" },
+  { name: "Lamp off, still", short: "lamp off, still", condition: "still_dim", s: 120, scored: true, text: "Lamp off: keep still" },
+  { name: "Squats", short: "squats", condition: "exercise", s: 30, scored: false, text: "Stand up and do squats until the timer ends" },
+  { name: "Still after squats", short: "still after squats", condition: "after_exercise", s: 150, scored: true, text: "Sit down and keep still" },
+  { name: "Talk and turn the head", short: "move", condition: "movement_check", s: 30, scored: false, text: "Read the text aloud; at each ↻ turn your head slowly left, then right",
+    read: "Hà Nội có bốn mùa rõ rệt. Mùa xuân thường có mưa phùn nhẹ và độ ẩm cao. Mùa hè kéo dài từ tháng năm đến tháng tám, trời nắng và nóng. ↻ Mùa thu bắt đầu vào khoảng tháng chín, trời trong và có gió nhẹ. Mùa đông lạnh và khô, ban đêm có khi dưới mười lăm độ. ↻ Nhiều người đi làm bằng xe máy, một số người đi xe buýt hoặc tàu điện. Thư viện thành phố mở cửa từ bảy giờ sáng đến năm giờ chiều, trừ ngày thứ hai. ↻",
+  },
+];
+
+/** m:ss */
+export const clock = (s) => {
+  s = Math.max(0, Math.round(s));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+/**
+ * The steps of the study in `st` (a rppg/hub/study payload): the default table, or for another
+ * table what `seen` (an object kept by the caller, filled here) has learned of each step so far.
+ * Unknown lengths are null.
+ */
+export function studySteps(st, seen) {
+  if (!st || !st.steps) return STUDY_STEPS;
+  if (st.steps === STUDY_STEPS.length && st.total_s === 480) return STUDY_STEPS;
+  if (st.step) seen[st.step] = { name: st.name, condition: st.condition, text: st.text };
+  return Array.from({ length: st.steps }, (_, i) => ({
+    name: `Step ${i + 1}`,
+    short: `step ${i + 1}`,
+    condition: "",
+    s: null,
+    scored: null,
+    text: "",
+    ...seen[i + 1],
+  }));
 }
