@@ -27,49 +27,60 @@
       body {
         margin: 0;
         height: 100%;
+        overflow: hidden;
         background: var(--page);
         color: var(--ink);
-        font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+        font-family: Inter, system-ui, "Segoe UI", Roboto, sans-serif;
       }
-      main {
-        height: 100%;
-        display: grid;
-        grid-template-rows: auto 1fr auto;
-        padding: 3vh 4vw;
-        gap: 2vh;
+      /* A fixed 1024 x 768 stage, scaled to fit the window. */
+      #stage {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 1024px;
+        height: 768px;
+        transform-origin: 0 0;
+        padding: 20px 24px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
       }
       header {
         display: flex;
         justify-content: space-between;
         align-items: baseline;
-        color: var(--ink-2);
-        font-size: clamp(14px, 2.2vh, 22px);
       }
       header h1 {
         margin: 0;
+        font-size: 24px;
         font-weight: 600;
-        font-size: clamp(18px, 3vh, 30px);
-        color: var(--ink);
       }
-      .centre {
+      #clock {
+        font-size: 18px;
+        color: var(--ink-2);
+      }
+      .band {
         display: grid;
-        grid-template-columns: auto 1fr;
+        grid-template-columns: 184px minmax(0, 1fr) 400px;
+        gap: 24px;
         align-items: center;
-        gap: 5vw;
+        height: 200px;
       }
       .ring {
         position: relative;
-        width: min(52vh, 40vw);
-        aspect-ratio: 1;
+        width: 184px;
+        height: 184px;
       }
       .ring svg {
+        position: absolute;
+        inset: 0;
         width: 100%;
         height: 100%;
         transform: rotate(-90deg);
       }
       .ring circle {
         fill: none;
-        stroke-width: 6;
+        stroke-width: 5;
       }
       .ring .track {
         stroke: var(--grid);
@@ -84,86 +95,178 @@
       .reading {
         position: absolute;
         inset: 0;
-        display: grid;
-        place-content: center;
-        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
       }
       #bpm {
-        font-size: min(17vh, 13vw);
+        font-size: 70px;
         font-weight: 600;
         line-height: 1;
+        letter-spacing: -0.03em;
         font-variant-numeric: tabular-nums;
-        letter-spacing: -0.02em;
       }
       #unit {
-        font-size: clamp(16px, 3vh, 30px);
+        font-size: 14px;
         color: var(--ink-2);
-        margin-top: 1vh;
+        margin-top: 4px;
       }
       .side {
-        display: grid;
-        gap: 3vh;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
       }
       #message {
-        font-size: clamp(22px, 5vh, 52px);
+        font-size: 28px;
         font-weight: 600;
         line-height: 1.15;
-      }
-      #hint {
-        font-size: clamp(16px, 2.6vh, 26px);
-        color: var(--ink-2);
-        line-height: 1.4;
-        max-width: 34ch;
       }
       .chip {
         display: inline-flex;
         align-items: center;
-        gap: 0.5em;
+        gap: 8px;
         width: fit-content;
-        padding: 0.35em 0.9em;
+        padding: 6px 14px;
         border-radius: 999px;
         background: var(--surface);
-        font-size: clamp(16px, 2.6vh, 26px);
+        font-size: 17px;
       }
-      .chip i {
-        width: 0.75em;
-        height: 0.75em;
-        border-radius: 50%;
-        background: var(--ink-2);
+      .chip svg {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke-width: 3;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #hint {
+        margin: 0;
+        font-size: 16px;
+        color: var(--ink-2);
+        line-height: 1.4;
       }
       .wave {
-        height: 18vh;
+        height: 120px;
         background: var(--surface);
         border-radius: 12px;
         position: relative;
+        overflow: hidden;
       }
       .wave canvas {
+        position: absolute;
+        inset: 0;
         width: 100%;
         height: 100%;
-        display: block;
       }
       .wave span {
         position: absolute;
-        left: 16px;
+        left: 14px;
         top: 10px;
+        font-size: 13px;
         color: var(--ink-2);
-        font-size: 14px;
+        z-index: 1;
+      }
+      .zone {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 8px;
+      }
+      .cam {
+        position: relative;
+        width: 544px;
+        height: 408px;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #1c1d20;
+      }
+      .cam canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .pill {
+        position: absolute;
+        top: 12px;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(11, 11, 11, 0.7);
+        font-size: 13px;
+      }
+      .pill i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+      }
+      #tagL {
+        left: 12px;
+      }
+      #tagR {
+        right: 12px;
+        color: #c9c9c9;
+      }
+      #nocam {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: #141414;
+        font-size: 17px;
+        color: #c9c9c9;
+      }
+      #nocam svg {
+        width: 88px;
+        height: 88px;
+        fill: none;
+        stroke: var(--fair);
+        stroke-width: 1.5;
+        stroke-linecap: round;
+      }
+      #legend {
+        display: flex;
+        gap: 18px;
+        justify-content: center;
+        font-size: 13px;
+        color: var(--ink-2);
+        flex-wrap: wrap;
+        min-height: 16px;
+      }
+      #legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        vertical-align: middle;
+        margin-right: 6px;
       }
       footer {
-        color: var(--ink-2);
-        font-size: 14px;
         display: flex;
         justify-content: space-between;
+        font-size: 12px;
+        color: var(--ink-2);
+        gap: 16px;
       }
     </style>
   </head>
   <body>
-    <main>
+    <div id="stage">
       <header>
         <h1>Heart rate check-in</h1>
         <span id="clock"></span>
       </header>
-      <section class="centre">
+
+      <div class="band">
         <div class="ring" aria-hidden="true">
           <svg viewBox="0 0 100 100">
             <circle class="track" cx="50" cy="50" r="46" />
@@ -176,139 +279,349 @@
         </div>
         <div class="side">
           <div id="message" role="status" aria-live="polite">Starting…</div>
-          <div class="chip" id="quality" hidden><i></i><span></span></div>
-          <div id="hint"></div>
+          <div class="chip" id="chip" hidden>
+            <svg id="chipIcon" viewBox="0 0 24 24" aria-hidden="true"></svg>
+            <span id="chipText"></span>
+          </div>
+          <p id="hint"></p>
         </div>
-      </section>
-      <div>
         <div class="wave">
-          <canvas id="wave" aria-label="Pulse wave, last 10 seconds"></canvas>
           <span>Pulse, last 10 s</span>
+          <canvas id="wave" aria-label="Pulse wave, last 10 seconds"></canvas>
         </div>
       </div>
+
+      <div class="zone">
+        <div class="cam">
+          <canvas
+            id="cam"
+            role="img"
+            aria-label="Live camera view with the forehead and both cheek regions outlined"
+          ></canvas>
+          <div id="nocam" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="7" y="2" width="10" height="20" rx="2" />
+              <path d="M11 18h2" />
+              <path d="M3 9l3 3M3 15l3-3" />
+            </svg>
+            <div>No frames from the phone for 5 s</div>
+          </div>
+          <div class="pill" id="tagL"><i id="tagDot"></i><span id="tagText"></span></div>
+          <div class="pill" id="tagR" hidden></div>
+        </div>
+        <div id="legend"></div>
+      </div>
+
       <footer>
-        <span id="link"></span>
-        <span>Camera reading for a check-in, not a medical measurement</span>
+        <span id="how">Starting…</span>
+        <span>The camera is just below this screen</span>
+        <span>Check-in reading, not a medical measurement</span>
       </footer>
-    </main>
+    </div>
+
     <script type="module">
       import { Mqtt, brokerSettings } from "./mqtt-lite.js";
+      import { $, Picture } from "./common.js";
 
-      const $ = (id) => document.getElementById(id);
-      const arc = $("arc");
-      const R = 46;
-      const C = 2 * Math.PI * R;
-      arc.style.strokeDasharray = C;
-      arc.style.strokeDashoffset = C;
+      // ---------------------------------------------------------------- stage scale
+      let scale = 1;
+      function fit() {
+        scale = Math.min(innerWidth / 1024, innerHeight / 768);
+        $("stage").style.transform =
+          `translate(${(innerWidth - 1024 * scale) / 2}px, ${(innerHeight - 768 * scale) / 2}px) scale(${scale})`;
+        drawWave();
+        pic.draw();
+      }
 
-      const QUALITY = {
-        good: ["var(--good)", "Good signal"],
-        fair: ["var(--fair)", "Fair signal"],
-        weak: ["var(--weak)", "Weak signal"],
-      };
-      let last = 0; // ms of the last hr message
-      let phone = false;
+      // ---------------------------------------------------------------- state
+      const NOT_CONNECTED_MS = 5000;
+      const born = Date.now();
+      let hr = null; // newest rppg/hub/hr
+      let stats = null;
+      let health = null; // newest rppg/phone/health, with .at
+      let lastFrame = born; // ms: when frames were last seen coming
+      let lastSeen = null; // ms: same, only if ever
       let wave = [];
+      let waveColor = "#338ced";
 
-      function setRing(share, colour) {
+      const C = 2 * Math.PI * 46;
+      const arc = $("arc");
+      arc.style.strokeDasharray = C;
+      const GOOD = "#0aac23";
+      const FAIR = "#fbb315";
+      const WEAK = "#dc3c3d";
+      const BLUE = "#338ced";
+      const ICONS = {
+        check: '<path d="M5 12l5 5 9-10"></path>',
+        cross: '<path d="M6 6l12 12M18 6L6 18"></path>',
+        clock: '<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>',
+        warn: '<path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18v.5"></path>',
+      };
+      function chip(icon, colour, text) {
+        $("chip").hidden = !text;
+        const svg = $("chipIcon");
+        svg.innerHTML = ICONS[icon] ?? "";
+        svg.style.stroke = colour;
+        svg.style.strokeWidth = icon === "clock" ? 2.5 : 3;
+        $("chipText").textContent = text;
+      }
+      function ring(share, colour) {
         arc.style.strokeDashoffset = C * (1 - Math.max(0, Math.min(1, share)));
         arc.style.stroke = colour;
       }
-
-      function show(hr) {
-        last = Date.now();
-        const q = $("quality");
-        if (hr.bpm != null && hr.quality !== "weak") {
-          const [colour, label] = QUALITY[hr.quality];
-          $("bpm").textContent = Math.round(hr.bpm);
-          $("message").textContent = "Your heart rate";
-          $("hint").textContent =
-            hr.quality === "good"
-              ? "Keep still for a steady reading."
-              : "Reading is fair: keep still and face the light.";
-          q.hidden = false;
-          q.querySelector("i").style.background = colour;
-          q.querySelector("span").textContent = label;
-          setRing(1, colour);
-        } else if (hr.progress != null && hr.progress < 1 && hr.bpm == null) {
-          $("bpm").textContent = "--";
-          $("message").textContent = hr.progress > 0 ? "Measuring…" : "Look at the camera";
-          $("hint").textContent =
-            hr.progress > 0
-              ? `Hold still, about ${Math.ceil((1 - hr.progress) * 17)} s to go.`
-              : "Sit in front of the phone with your face in the frame.";
-          q.hidden = true;
-          setRing(hr.progress, "var(--wave)");
-        } else {
-          $("bpm").textContent = "--";
-          $("message").textContent = "Hold still";
-          $("hint").textContent = "The signal is too weak. Keep your head still and face the lamp.";
-          const [colour, label] = QUALITY.weak;
-          q.hidden = false;
-          q.querySelector("i").style.background = colour;
-          q.querySelector("span").textContent = label;
-          setRing(1, colour);
-        }
-        if (Array.isArray(hr.wave) && hr.quality !== "weak") wave = hr.wave;
-        else if (hr.bpm == null) wave = [];
-        draw();
+      function number(text, dim) {
+        $("bpm").textContent = text;
+        $("bpm").style.color = dim ? "#6b6b6b" : "";
       }
 
-      function draw() {
+      const standalone = () =>
+        health && Date.now() - health.at < NOT_CONNECTED_MS ? (health.standalone ?? "off") : "off";
+      const connected = () => Date.now() - lastFrame <= NOT_CONNECTED_MS && standalone() === "off";
+
+      // ---------------------------------------------------------------- the reading
+      function render() {
+        if (!connected()) return notConnected();
+        const hubBpm = hr?.bpm ?? null;
+        const shown =
+          hr?.shown ?? (hr ? { bpm: hr.bpm, quality: hr.quality, source: "hub" } : null);
+        const bpm = shown?.bpm ?? null;
+        const quality = shown?.quality ?? hr?.quality ?? "weak";
+        const progress = hr?.progress ?? 0;
+        if (!hr) {
+          number("--", true);
+          $("message").textContent = "Starting…";
+          $("hint").textContent = "";
+          chip("", "", "");
+          ring(0, BLUE);
+          waveColor = BLUE;
+        } else if (bpm == null && hubBpm == null && progress < 1) {
+          number("--", true);
+          ring(progress, BLUE);
+          waveColor = BLUE;
+          if (progress > 0) {
+            const left = Math.max(1, Math.ceil((1 - progress) * (hr.win_s ?? 15)));
+            $("message").textContent = "Measuring…";
+            chip("clock", BLUE, `About ${left} s to go`);
+            $("hint").textContent = "Hold still and look at the camera view below.";
+          } else {
+            $("message").textContent = "Look at the camera";
+            chip("clock", BLUE, "Waiting for your face");
+            $("hint").textContent =
+              "Sit in front of the screen with your face inside the dashed frame.";
+          }
+        } else if (bpm != null && quality !== "weak") {
+          const colour = quality === "good" ? GOOD : FAIR;
+          number(String(Math.round(bpm)), false);
+          $("message").textContent = "Your heart rate";
+          chip(
+            quality === "good" ? "check" : "warn",
+            colour,
+            quality === "good" ? "Good signal" : "Fair signal",
+          );
+          $("hint").textContent =
+            quality === "good"
+              ? "Keep still for a steady reading. You can step away now."
+              : "The reading is fair: keep still and face the light.";
+          ring(1, colour);
+          waveColor = BLUE;
+        } else {
+          number("--", true);
+          $("message").textContent = "Hold still";
+          chip("cross", WEAK, "Weak signal");
+          $("hint").textContent = "Keep your head still and face the light.";
+          ring(1, WEAK);
+          waveColor = "#6b6b6b";
+        }
+        if (hr && Array.isArray(hr.wave) && hr.wave.length > 1) wave = hr.wave;
+        else if (!hr || hr.bpm == null) wave = [];
+        drawWave();
+        camera(true);
+        footer(true, shown);
+      }
+
+      function notConnected() {
+        number("--", true);
+        ring(0, BLUE);
+        $("message").textContent = "Camera not connected";
+        const alone = standalone() !== "off";
+        chip("warn", FAIR, alone ? "Phone working on its own" : "No frames from the phone");
+        $("hint").textContent = alone
+          ? "Please ask the staff. The phone keeps measuring on its own screen until the hub is back."
+          : "Please ask the staff.";
+        wave = [];
+        drawWave();
+        camera(false);
+        footer(false);
+      }
+
+      // ---------------------------------------------------------------- the camera zone
+      const pic = new Picture($("cam"), {
+        scale: () => scale,
+        onMeta: () => (lastFrameMeta = Date.now()),
+      });
+      let lastFrameMeta = 0;
+      const LEGEND = [
+        ["#338ced", "Forehead"],
+        ["#00a888", "Cheeks"],
+      ];
+      function setLegend(guide) {
+        const el = $("legend");
+        el.textContent = "";
+        if (guide !== "none") {
+          for (const [c, t] of LEGEND) {
+            const s = document.createElement("span");
+            const i = document.createElement("i");
+            i.style.background = c;
+            s.append(i, t);
+            el.append(s);
+          }
+        }
+        if (guide === "frame") {
+          const s = document.createElement("span");
+          s.textContent = "Face inside the dashed frame";
+          el.append(s);
+        }
+        if (guide === "none") {
+          const s = document.createElement("span");
+          s.textContent =
+            standalone() !== "off"
+              ? "The phone switched to standalone mode"
+              : "Waiting for the phone";
+          el.append(s);
+        }
+      }
+      function tags(dot, text, right) {
+        $("tagDot").style.background = dot;
+        $("tagText").textContent = text;
+        $("tagR").hidden = !right;
+        $("tagR").textContent = right ?? "";
+      }
+      function camera(on) {
+        $("nocam").hidden = on;
+        $("cam").hidden = !on;
+        if (!on) {
+          tags("#6b6b6b", "No camera", "");
+          setLegend("none");
+          return;
+        }
+        const mode = pic.mode;
+        const m = pic.meta;
+        if (mode === "picture") {
+          tags(WEAK, "Live camera", m?.locked ? "Exposure locked" : "");
+          setLegend("frame");
+        } else if (mode === "crop") {
+          tags("#9c9c9c", "Face crop", "Only the face is sent");
+          setLegend("regions");
+        } else {
+          tags("#9c9c9c", "Face points", "No video sent");
+          setLegend("frame");
+        }
+      }
+
+      // ---------------------------------------------------------------- footer
+      const DETECTORS = {
+        gpu: "GPU",
+        cpu: "CPU",
+        "qnn-npu": "NPU",
+        "qnn-npu-w8a8": "NPU 8-bit",
+        "qnn-gpu": "Qualcomm GPU",
+        "qnn-cpu": "Qualcomm CPU",
+      };
+      const LEVELS = { 1: "L1", 2: "L2, face crop", 3: "L3, averages and 30 points" };
+      function footer(on, shown) {
+        if (!on) {
+          $("how").textContent = lastSeen
+            ? `Phone not connected · last seen ${new Date(lastSeen).toLocaleTimeString([], { hour12: false })}`
+            : "Phone not connected";
+          return;
+        }
+        const src = shown?.source ?? "hub";
+        const where =
+          src === "phone"
+            ? "Worked out on phone"
+            : src === "hub"
+              ? "Worked out on hub"
+              : "Worked out on hub and phone";
+        const fresh = health && Date.now() - health.at < 5000;
+        const parts = [where];
+        if (fresh && health.device) parts.push(health.device);
+        if (fresh && health.detector) parts.push(DETECTORS[health.detector] ?? health.detector);
+        const level = hr?.level ?? (fresh ? health.level : null);
+        if (level) parts.push(LEVELS[level] ?? `L${level}`);
+        $("how").textContent = parts.join(" · ");
+      }
+
+      // ---------------------------------------------------------------- the pulse box
+      function drawWave() {
         const cv = $("wave");
-        const dpr = window.devicePixelRatio || 1;
         const w = cv.clientWidth;
         const h = cv.clientHeight;
-        cv.width = w * dpr;
-        cv.height = h * dpr;
+        const k = scale * (devicePixelRatio || 1);
+        cv.width = Math.round(w * k);
+        cv.height = Math.round(h * k);
         const g = cv.getContext("2d");
-        g.scale(dpr, dpr);
-        g.clearRect(0, 0, w, h);
-        g.strokeStyle = getComputedStyle(document.body).getPropertyValue("--grid");
-        g.lineWidth = 1;
+        g.scale(k, k);
+        const y0 = h * 0.6;
+        g.strokeStyle = "#303030";
+        g.lineWidth = 2;
         g.beginPath();
-        g.moveTo(16, h / 2 + 8);
-        g.lineTo(w - 16, h / 2 + 8);
+        g.moveTo(5, y0);
+        g.lineTo(w - 5, y0);
         g.stroke();
         if (wave.length < 2) return;
         const peak = Math.max(...wave.map(Math.abs)) || 1;
-        g.strokeStyle = getComputedStyle(document.body).getPropertyValue("--wave");
-        g.lineWidth = 2;
+        g.strokeStyle = waveColor;
+        g.lineWidth = 2.5;
         g.lineJoin = "round";
         g.beginPath();
         wave.forEach((v, i) => {
-          const x = 16 + (i / (wave.length - 1)) * (w - 32);
-          const y = h / 2 + 8 - (v / peak) * (h * 0.3);
+          const x = 5 + (i / (wave.length - 1)) * (w - 10);
+          const y = y0 - (v / peak) * (h * 0.3);
           i ? g.lineTo(x, y) : g.moveTo(x, y);
         });
         g.stroke();
       }
 
-      setInterval(() => {
+      // ---------------------------------------------------------------- clock and timers
+      function tick() {
         $("clock").textContent = new Date().toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
+          hour12: false,
         });
-        if (Date.now() - last > 3000) {
-          $("bpm").textContent = "--";
-          $("message").textContent = phone ? "Waiting for the hub…" : "Camera not connected";
-          $("hint").textContent = phone ? "" : "Ask the staff to start the phone.";
-          $("quality").hidden = true;
-          setRing(0, "var(--wave)");
-          wave = [];
-          draw();
-        }
-      }, 1000);
-      window.addEventListener("resize", draw);
+        render();
+      }
+      setInterval(tick, 1000);
+      addEventListener("resize", fit);
 
+      // ---------------------------------------------------------------- broker
       const s = brokerSettings();
-      const mqtt = new Mqtt(s.url, {
-        user: s.user,
-        password: s.password,
-        onStatus: (text) => ($("link").textContent = text),
+      const mqtt = new Mqtt(s.url, { user: s.user, password: s.password, onStatus: () => {} });
+      mqtt.subscribe("rppg/hub/hr", (_, text) => {
+        hr = JSON.parse(text);
+        render();
       });
-      mqtt.subscribe("rppg/hub/hr", (_, text) => show(JSON.parse(text)));
-      mqtt.subscribe("rppg/hub/stats", (_, text) => (phone = !!JSON.parse(text).phone_connected));
+      mqtt.subscribe("rppg/hub/stats", (_, text) => {
+        stats = JSON.parse(text);
+        if (stats.phone_connected && stats.fps_in > 0) {
+          lastFrame = Date.now();
+          lastSeen = lastFrame;
+        }
+      });
+      mqtt.subscribe("rppg/phone/health", (_, text) => {
+        health = { ...JSON.parse(text), at: Date.now() };
+      });
+      // The picture stream counts as frames too.
+      setInterval(() => {
+        if (Date.now() - lastFrameMeta < 1500 && stats?.phone_connected !== false) {
+          lastFrame = Date.now();
+          lastSeen = lastFrame;
+        }
+      }, 500);
+
+      fit();
+      pic.open();
+      tick();
     </script>
   </body>
 </html>

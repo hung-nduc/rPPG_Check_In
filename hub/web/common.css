@@ -51,6 +51,14 @@ h1 {
   justify-content: space-between;
   align-items: baseline;
 }
+h1 .badge-live {
+  background: var(--weak);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
 h1 small {
   color: var(--ink-2);
   font-weight: 400;
@@ -232,4 +240,64 @@ nav a.here {
 }
 nav a:hover {
   color: var(--ink);
+}
+
+.cards {
+  display: grid;
+  gap: 12px;
+}
+.seg {
+  display: inline-flex;
+  background: #0f0f0f;
+  border-radius: 8px;
+  padding: 3px;
+}
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  padding: 6px 14px;
+  border-radius: 6px;
+}
+.seg button[aria-pressed="true"] {
+  background: var(--s1);
+  color: #fff;
+  font-weight: 600;
+}
+.sw {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+.sw input {
+  appearance: none;
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  background: #3a3a3a;
+  border: 0;
+  position: relative;
+  cursor: pointer;
+  flex: none;
+}
+.sw input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 0.15s;
+}
+.sw input:checked {
+  background: var(--weak);
+}
+.sw input:checked::after {
+  left: 21px;
 }

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>rPPG diagnostics</title>
+    <title>rPPG system</title>
     <link rel="stylesheet" href="/common.css" />
     <style>
       .state {
@@ -24,6 +24,27 @@
         height: 8px;
         accent-color: var(--s1);
       }
+      .pbox {
+        position: relative;
+        margin-top: 10px;
+        aspect-ratio: 4 / 3;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #141414;
+      }
+      .pbox canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .pbox span {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        color: var(--ink-2);
+      }
       .scroll {
         overflow-x: auto;
       }
@@ -40,15 +61,12 @@
   <body>
     <main>
       <h1>
-        rPPG diagnostics
-        <nav>
-          <a href="/kiosk">Kiosk</a><a href="/admin">Admin</a
-          ><a class="here" href="/diagnostics">Diagnostics</a>
-        </nav>
+        rPPG system
+        <nav></nav>
         <small id="broker"></small>
       </h1>
 
-      <section class="w4">
+      <section class="w3">
         <h2>Exposure and white balance</h2>
         <div class="state" id="lockState">--</div>
         <p class="muted" id="lockDetail" style="margin: 2px 0 8px">requested: --, camera: --</p>
@@ -59,7 +77,7 @@
         <p class="muted" id="lockAck" style="margin: 8px 0 0"></p>
       </section>
 
-      <section class="w4">
+      <section class="w3">
         <h2>Face detector</h2>
         <div class="state" id="detRunning">--</div>
         <p class="muted" id="detDetail" style="margin: 2px 0 8px">configured: --</p>
@@ -80,7 +98,7 @@
         <p class="muted" id="detAck" style="margin: 8px 0 0"></p>
       </section>
 
-      <section class="w4">
+      <section class="w3">
         <h2>Benchmark</h2>
         <div class="state" id="benchState">idle</div>
         <progress id="benchBar" max="1" value="0"></progress>
@@ -99,6 +117,22 @@
         </div>
         <p class="muted" id="benchAck" style="margin: 8px 0 0">
           Takes about a minute for all backends; face detection pauses meanwhile.
+        </p>
+      </section>
+
+      <section class="w3">
+        <h2>Camera preview on this laptop</h2>
+        <label class="sw"
+          ><input type="checkbox" id="previewSw" /><span id="previewLabel"
+            >Show the camera here for 10 minutes</span
+          ></label
+        >
+        <div class="pbox"><canvas id="previewCv"></canvas><span id="previewOff">Preview off</span></div>
+        <p class="muted" style="margin: 8px 0 0; font-size: 12px">
+          The volunteer agreed to being recorded and analysed, not to being watched from another
+          computer. By default only the kiosk screen shows the picture. Switch this on to see it
+          here for tuning: it ends by itself after 10 minutes and every management page shows a red
+          badge meanwhile.
         </p>
       </section>
 
@@ -216,9 +250,9 @@
     </main>
 
     <script type="module">
-      import { $, fmt, time, LineChart, connectBroker } from "./common.js";
+      import { $, fmt, time, LineChart, Picture, connectBroker } from "./common.js";
 
-      const { mqtt } = connectBroker();
+      const { mqtt, config } = connectBroker();
       const span = 120000;
       const chart = (id, series, unit = "ms") =>
         new LineChart($(id), series, { spanMs: span, yMin: 0, yMax: 5, unit });
@@ -331,14 +365,41 @@
           $("detector").value = opt.value;
         }
       });
-      mqtt.subscribe(
-        "rppg/ctrl/config",
-        (_, text) => {
-          configured = JSON.parse(text).detector ?? configured;
-          showDetector();
-        },
-        1,
-      );
+      config.on((c) => {
+        configured = c.detector ?? configured;
+        showDetector();
+        previewUntil = typeof c.preview_until === "number" ? c.preview_until : null;
+        showPreview();
+      });
+
+      // ---------------------------------------------------------------- camera preview
+      const picture = new Picture($("previewCv"));
+      let previewUntil = null;
+      let previewOn = false; // the hub says the picture may be seen here
+      function showPreview() {
+        const asked = previewUntil != null && previewUntil > Date.now();
+        $("previewSw").checked = asked;
+        const left = asked ? Math.max(0, Math.round((previewUntil - Date.now()) / 1000)) : 0;
+        $("previewLabel").textContent = asked
+          ? `Preview on, ends in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+          : "Show the camera here for 10 minutes";
+        const show = asked && previewOn;
+        $("previewOff").hidden = show;
+        $("previewOff").textContent = asked ? "Waiting for the hub…" : "Preview off";
+        if (show) picture.open();
+        else picture.close();
+      }
+      setInterval(showPreview, 1000);
+      $("previewSw").onchange = () => {
+        const on = $("previewSw").checked;
+        const ok = config.publish({ preview_until: on ? Date.now() + 10 * 60 * 1000 : null });
+        if (!ok) {
+          $("previewSw").checked = !on;
+          alert("Not connected to the broker.");
+        }
+        showPreview();
+      };
+
       mqtt.subscribe("rppg/phone/hr", (_, text) => {
         const v = JSON.parse(text);
         const now = Date.now();
@@ -350,6 +411,7 @@
       mqtt.subscribe("rppg/hub/stats", (_, text) => {
         const v = JSON.parse(text);
         const now = Date.now();
+        previewOn = v.preview === true;
         if (num(v.delay_ms_p50) != null) cDelay.add(0, now, v.delay_ms_p50);
         if (num(v.delay_ms_p95) != null) cDelay.add(1, now, v.delay_ms_p95);
         $("n_delay").textContent =

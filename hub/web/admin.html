@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>rPPG admin</title>
+    <title>rPPG session</title>
     <link rel="stylesheet" href="/common.css" />
     <style>
       #log {
@@ -20,17 +20,66 @@
       #log .error {
         color: var(--weak);
       }
-          
+      .trio {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+      }
+      .trio .big {
+        font-size: 32px;
+      }
+      .modes {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 18px;
+      }
+      @media (max-width: 1100px) {
+        .modes {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      .modes h3 {
+        margin: 0 0 8px;
+        font-size: 14px;
+      }
+      .modes .col {
+        display: grid;
+        gap: 8px;
+        align-content: start;
+      }
+      .modes select {
+        width: 100%;
+      }
+      .modes small {
+        color: var(--ink-2);
+        font-size: 12px;
+      }
+      .sum {
+        font-variant-numeric: tabular-nums;
+        background: #0f0f0f;
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 13px;
+      }
+      input[type="range"] {
+        width: 100%;
+        padding: 0;
+        accent-color: var(--s1);
+      }
+      .check {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        color: var(--ink);
+        font-size: 14px;
+      }
     </style>
   </head>
   <body>
     <main>
       <h1>
-        rPPG admin
-        <nav>
-          <a href="/kiosk">Kiosk</a><a class="here" href="/admin">Admin</a
-          ><a href="/diagnostics">Diagnostics</a>
-        </nav>
+        rPPG session
+        <nav></nav>
         <small id="broker"></small>
       </h1>
 
@@ -39,16 +88,31 @@
         <div class="devices" id="devices"></div>
       </section>
 
-      <section class="w4">
+      <section class="w5">
         <h2>Heart rate</h2>
-        <div class="big" id="bpm">--</div>
-        <div class="chip">
-          <span class="dot" id="qdot"></span><span id="qtext">no reading</span>
+        <div class="trio">
+          <div>
+            <div class="muted">Hub (camera)</div>
+            <div class="big" id="bpm">--</div>
+            <div class="chip">
+              <span class="dot" id="qdot"></span><span id="qtext">no reading</span>
+            </div>
+          </div>
+          <div>
+            <div class="muted">Phone</div>
+            <div class="big" id="phoneBpm">--</div>
+            <div class="chip muted" id="phoneQ">no reading</div>
+          </div>
+          <div>
+            <div class="muted">Finger sensor</div>
+            <div class="big" id="ref">--</div>
+            <div class="chip muted">reference</div>
+          </div>
         </div>
         <table style="margin-top: 8px">
           <tr>
-            <th>Finger sensor</th>
-            <td class="n" id="ref">--</td>
+            <th>Shown on the kiosk</th>
+            <td class="n" id="shownNow">--</td>
           </tr>
           <tr>
             <th>SNR</th>
@@ -65,7 +129,7 @@
         </table>
       </section>
 
-      <section class="w8">
+      <section class="w7">
         <h2>Heart rate, last 5 minutes</h2>
         <div class="legend">
           <span><i style="background: var(--s1)"></i>Camera (good or fair)</span>
@@ -73,6 +137,84 @@
           <span><i style="background: var(--s3)"></i>Phone only (good or fair)</span>
         </div>
         <div class="chart" id="hrChart"></div>
+      </section>
+
+      <section class="w12">
+        <h2>
+          Compute modes
+          <span class="muted" style="text-transform: none">(rppg/ctrl/config, retained)</span>
+        </h2>
+        <div class="modes">
+          <div class="col">
+            <h3>Face detection on the phone</h3>
+            <label
+              >Processor
+              <select id="proc_sel">
+                <option value="cpu">CPU</option>
+                <option value="gpu">GPU</option>
+                <option value="npu">NPU</option>
+              </select>
+            </label>
+            <label
+              >Model
+              <select id="model_sel">
+                <option value="mediapipe">MediaPipe</option>
+                <option value="qnn">Qualcomm float</option>
+                <option value="qnn8">Qualcomm 8-bit</option>
+              </select>
+            </label>
+            <small id="detInfo"></small>
+          </div>
+          <div class="col">
+            <h3>What the phone sends</h3>
+            <label
+              >Level
+              <select id="level">
+                <option value="1">L1, full frame (JPEG)</option>
+                <option value="2">L2, face crop (JPEG)</option>
+                <option value="3">L3, colour averages and 30 points</option>
+              </select>
+            </label>
+            <small>L1 and L2 let the kiosk draw the picture; L3 sends no video.</small>
+          </div>
+          <div class="col">
+            <h3>Heart rate</h3>
+            <div class="check"><input type="checkbox" checked disabled />Computed on the hub (always)</div>
+            <label class="check"
+              ><input type="checkbox" id="phone_hr" />Computed on the phone too</label
+            >
+            <label
+              >Shown on the kiosk
+              <select id="kiosk_source">
+                <option value="hub">Hub</option>
+                <option value="phone">Phone</option>
+                <option value="quality">By signal quality</option>
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+            <label
+              >Hub share: <b id="shareText">50 %</b>
+              <input id="hub_share" type="range" min="0" max="100" step="5" value="50" />
+            </label>
+            <div class="row">
+              <button id="shareReset">Reset to 50/50 (average)</button>
+            </div>
+            <div class="sum" id="sum">no reading yet</div>
+          </div>
+          <div class="col">
+            <h3>Standalone (debugging)</h3>
+            <div>Phone: <b id="standState">unknown</b></div>
+            <div class="row">
+              <button id="standBtn">Force standalone</button>
+            </div>
+            <small id="standAck">The phone measures on its own screen, without the hub. Not for
+              medical use.</small>
+          </div>
+        </div>
+        <div class="row" style="margin-top: 12px">
+          <button class="primary" id="applyModes">Apply</button>
+          <span class="muted" id="modesState"></span>
+        </div>
       </section>
 
       <section class="w6">
@@ -106,14 +248,7 @@
           <span class="muted" style="text-transform: none">(rppg/ctrl/config, retained)</span>
         </h2>
         <div class="row">
-          <label
-            >Level
-            <select id="level">
-              <option value="1">L1 full</option>
-              <option value="2">L2 crop</option>
-              <option value="3">L3 means</option>
-            </select>
-          </label>
+          
           <label
             >JPEG q
             <input id="jpeg_q" type="number" min="1" max="100" value="95" style="width: 5em"
@@ -134,14 +269,7 @@
               <option>10</option>
             </select>
           </label>
-          <label
-            >Detector
-            <select id="detector">
-              <option>gpu</option>
-              <option>cpu</option>
-              <option>npu</option>
-            </select>
-          </label>
+          
           <label
             >Method
             <select id="algo">
@@ -156,16 +284,10 @@
               <option value="false">no</option>
             </select>
           </label>
-          <label
-            >Phone HR
-            <select id="phone_hr">
-              <option value="false">off</option>
-              <option value="true">on</option>
-            </select>
-          </label>
+          
           <button class="primary" id="apply">Apply</button>
         </div>
-        <p class="muted" id="configState" style="margin: 8px 0 0"></p>
+        <p class="muted" id="configState" style="margin: 8px 0 0; overflow-wrap: anywhere"></p>
       </section>
 
       <section class="w7">
@@ -252,7 +374,7 @@
     <script type="module">
       import { $, css, fmt, time, LineChart, connectBroker } from "./common.js";
 
-      const { mqtt } = connectBroker({
+      const { mqtt, config } = connectBroker({
         onDown: (text) => addLog({ t: Date.now(), src: "page", level: "warn", msg: text }),
       });
 
@@ -298,9 +420,12 @@
         1,
       );
 
+      let phoneHealth = null;
       const Q = { good: ["--good", "good"], fair: ["--fair", "fair"], weak: ["--weak", "weak"] };
+      let lastHr = null;
       mqtt.subscribe("rppg/hub/hr", (_, text) => {
         const hr = JSON.parse(text);
+        lastHr = hr;
         const shown = hr.bpm != null && hr.quality !== "weak";
         $("bpm").textContent = shown ? fmt(hr.bpm) : "--";
         const [c, label] = Q[hr.quality] || Q.weak;
@@ -309,6 +434,14 @@
           hr.bpm == null && hr.progress != null && hr.progress < 1
             ? `measuring, ${Math.round(hr.progress * 100)} %`
             : `${label}${hr.bpm != null && !shown ? ` (${fmt(hr.bpm)} hidden)` : ""}`;
+        const p = hr.phone;
+        const pOk = p && p.bpm != null && p.quality !== "weak";
+        $("phoneBpm").textContent = pOk ? fmt(p.bpm) : "--";
+        $("phoneQ").textContent = p ? `${p.quality ?? "no reading"}${p.snr_db != null ? `, SNR ${fmt(p.snr_db)} dB` : ""}` : "no reading";
+        $("shownNow").textContent =
+          hr.shown && hr.shown.bpm != null
+            ? `${fmt(hr.shown.bpm)} bpm (${hr.shown.source})`
+            : "--";
         $("snr").textContent = hr.snr_db == null ? "--" : `${fmt(hr.snr_db)} dB`;
         $("regions").textContent = hr.regions
           ? Object.entries(hr.regions)
@@ -317,6 +450,7 @@
           : "--";
         if (hr.proc_ms != null) $("proc").textContent = `${fmt(hr.proc_ms)} ms`;
         if (hr.regions) hrChart.add(0, hr.t, shown ? hr.bpm : null);
+        showSum();
       });
       mqtt.subscribe("rppg/phone/hr", (_, text) => {
         const hr = JSON.parse(text);
@@ -347,6 +481,9 @@
         $("p_temp").textContent =
           `${fmt(v.temp_c)} °C, ${v.battery_pct} %${v.charging ? " charging" : ""}`;
         $("p_level").textContent = `L${v.level}, ${v.locked ? "locked" : "NOT locked"}`;
+        phoneHealth = v;
+        showDetector();
+        showStandalone();
         const dev = devices.phone?.querySelector("span:last-child");
         if (dev && v.device) {
           let tag = dev.querySelector(".model");
@@ -358,14 +495,144 @@
           tag.textContent = `${v.device} · ${v.soc ?? ""}`;
         }
       });
+      config.on((c, text) => {
+        for (const k of ["jpeg_q", "res", "fps", "algo", "master"]) {
+          if (c[k] != null) $(k).value = String(c[k]);
+        }
+        $("configState").textContent = `current: ${text}`;
+        if (!modesDirty) loadModes(c);
+      });
+
+      // ------------------------------------------------------------ compute modes
+      // detector value <-> (processor, model)
+      const DET = {
+        cpu: ["cpu", "mediapipe"],
+        gpu: ["gpu", "mediapipe"],
+        "qnn-cpu": ["cpu", "qnn"],
+        "qnn-gpu": ["gpu", "qnn"],
+        npu: ["npu", "qnn"],
+        "npu-w8a8": ["npu", "qnn8"],
+      };
+      const detectorOf = (proc, model) =>
+        Object.keys(DET).find((k) => DET[k][0] === proc && DET[k][1] === model);
+      let modesDirty = false;
+      const dirty = () => {
+        modesDirty = true;
+        $("modesState").textContent = "Changed, not applied yet.";
+        showSum();
+      };
+      function fixModels() {
+        const proc = $("proc_sel").value;
+        const sel = $("model_sel");
+        for (const o of sel.options) o.disabled = !detectorOf(proc, o.value);
+        if (sel.selectedOptions[0].disabled) sel.value = "qnn";
+      }
+      function showDetector() {
+        const d = detectorOf($("proc_sel").value, $("model_sel").value);
+        const run = phoneHealth?.detector;
+        $("detInfo").textContent =
+          `Config value: ${d}. NPU runs the Qualcomm models only; 8-bit exists on the NPU only.` +
+          (run ? ` Running now: ${run}.` : "");
+      }
+      function loadModes(c) {
+        const [proc, model] = DET[c.detector ?? "gpu"] ?? DET.gpu;
+        $("proc_sel").value = proc;
+        fixModels();
+        $("model_sel").value = model;
+        $("level").value = String(c.level ?? 1);
+        $("phone_hr").checked = c.phone_hr === true;
+        $("kiosk_source").value = c.kiosk_source ?? "hub";
+        $("hub_share").value = String(Math.round((c.hub_share ?? 0.5) * 100));
+        showDetector();
+        showSum();
+      }
+      $("proc_sel").onchange = () => {
+        fixModels();
+        showDetector();
+        dirty();
+      };
+      $("model_sel").onchange = () => {
+        showDetector();
+        dirty();
+      };
+      for (const id of ["level", "phone_hr", "kiosk_source"]) $(id).onchange = dirty;
+      $("hub_share").oninput = dirty;
+      $("shareReset").onclick = () => {
+        $("hub_share").value = "50";
+        dirty();
+      };
+      // The live sum, from the latest hub message and the chosen (maybe not yet applied) mode.
+      function showSum() {
+        const share = Number($("hub_share").value) / 100;
+        $("shareText").textContent = `${Math.round(share * 100)} %`;
+        $("hub_share").disabled = $("kiosk_source").value !== "custom";
+        const hr = lastHr;
+        const out = $("sum");
+        if (!hr) return (out.textContent = "no reading yet");
+        const hub = hr.bpm != null && hr.quality !== "weak" ? hr.bpm : null;
+        const ph = hr.phone && hr.phone.bpm != null && hr.phone.quality !== "weak" ? hr.phone.bpm : null;
+        const src = $("kiosk_source").value;
+        let w;
+        if (src === "hub") w = 1;
+        else if (src === "phone") w = 0;
+        else if (src === "custom") w = share;
+        else {
+          const lin = (x) => (x?.snr_db == null ? null : 10 ** (x.snr_db / 10));
+          const a = lin(hr);
+          const b = lin(hr.phone);
+          w = a != null && b != null ? a / (a + b) : 0.5;
+        }
+        // a side that does not count is left out, as the hub does
+        if (src === "hub" || src === "phone") {
+          if (src === "hub" ? hub == null : ph == null)
+            return (out.textContent = `${src} has no usable reading: nothing on the kiosk`);
+        } else if (hub == null && ph == null) {
+          return (out.textContent = "no usable reading: nothing on the kiosk");
+        } else if (hub == null) w = 0;
+        else if (ph == null) w = 1;
+        if (w === 1) return (out.textContent = `Hub only: ${fmt(hub)} bpm on the kiosk`);
+        if (w === 0) return (out.textContent = `Phone only: ${fmt(ph)} bpm on the kiosk`);
+        out.textContent = `${+w.toFixed(2)} × ${fmt(hub)} + ${+(1 - w).toFixed(2)} × ${fmt(ph)} = ${fmt(w * hub + (1 - w) * ph)} bpm on the kiosk`;
+      }
+      $("applyModes").onclick = () => {
+        const detector = detectorOf($("proc_sel").value, $("model_sel").value);
+        const ok = config.publish({
+          detector,
+          level: Number($("level").value),
+          phone_hr: $("phone_hr").checked,
+          kiosk_source: $("kiosk_source").value,
+          hub_share: Number($("hub_share").value) / 100,
+        });
+        if (!ok) return alert("Not connected to the broker.");
+        modesDirty = false;
+        $("modesState").textContent = `Applied at ${time(Date.now())}.`;
+      };
+
+      // ------------------------------------------------------------ standalone
+      function showStandalone() {
+        const st = phoneHealth?.standalone;
+        $("standState").textContent =
+          st === "forced"
+            ? "forced standalone"
+            : st === "auto"
+              ? "standalone (hub lost)"
+              : st === "off"
+                ? "off (normal)"
+                : "unknown";
+        $("standBtn").textContent = st === "forced" ? "Stop forcing" : "Force standalone";
+      }
+      $("standBtn").onclick = () => {
+        const on = phoneHealth?.standalone !== "forced";
+        if (!mqtt.publish("rppg/ctrl/phone", { cmd: "standalone", on }, { qos: 1 }))
+          return alert("Not connected to the broker.");
+        $("standAck").textContent = `standalone ${on ? "on" : "off"} sent at ${time(Date.now())}`;
+      };
       mqtt.subscribe(
-        "rppg/ctrl/config",
+        "rppg/phone/ack",
         (_, text) => {
-          const c = JSON.parse(text);
-          for (const k of ["level", "jpeg_q", "res", "fps", "detector", "algo", "master", "phone_hr"]) {
-            if (c[k] != null) $(k).value = String(c[k]);
-          }
-          $("configState").textContent = `current: ${text}`;
+          const a = JSON.parse(text);
+          if (a.cmd === "standalone")
+            $("standAck").textContent = `standalone: ${a.ok ? "ok" : "refused"}, ${a.msg} (${time(Date.now())})`;
         },
         1,
       );
@@ -417,19 +684,17 @@
         $("markText").value = "";
       };
       $("apply").onclick = () => {
-        const c = {
-          level: Number($("level").value),
+        const ok = config.publish({
           jpeg_q: Number($("jpeg_q").value),
           res: $("res").value,
           fps: Number($("fps").value),
-          detector: $("detector").value,
           algo: $("algo").value,
-          win_s: 15,
           master: $("master").value === "true",
-          phone_hr: $("phone_hr").value === "true",
-        };
-        send("rppg/ctrl/config", c, { qos: 1, retain: true });
+        });
+        if (!ok) alert("Not connected to the broker.");
       };
+      loadModes({});
+      showSum();
     </script>
   </body>
 </html>

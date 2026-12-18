@@ -1,5 +1,5 @@
-// Shared by the admin and diagnostics pages: small helpers, the hover line chart, and the broker
-// connection with its saved settings.
+// Shared by the kiosk and the management pages (session, signal, system): small helpers, the hover
+// line chart, the settings object, the camera picture view, and the broker connection.
 import { Mqtt, brokerSettings, saveBrokerSettings } from "./mqtt-lite.js";
 
 export const $ = (id) => document.getElementById(id);
@@ -9,8 +9,8 @@ export const time = (ms) => new Date(ms).toLocaleTimeString();
 
 // ------------------------------------------------------------ line chart with hover
 export class LineChart {
-  constructor(el, series, { spanMs, yMin, yMax, unit }) {
-    Object.assign(this, { el, series, spanMs, yMin, yMax, unit });
+  constructor(el, series, { spanMs, yMin, yMax, unit, refs = [] }) {
+    Object.assign(this, { el, series, spanMs, yMin, yMax, unit, refs });
     this.cv = document.createElement("canvas");
     this.tip = document.createElement("div");
     this.tip.className = "tip";
@@ -85,6 +85,19 @@ export class LineChart {
       const t = t0 + (k * this.spanMs) / 4;
       g.fillText(k === 4 ? "now" : `-${Math.round((now - t) / 1000)} s`, X(t), h - B + 5);
     }
+    // dashed reference lines, e.g. {v: 3, color: "--good"}
+    g.setLineDash([6, 6]);
+    for (const r of this.refs) {
+      if (r.v < lo || r.v > hi) continue;
+      g.strokeStyle = css(r.color);
+      g.globalAlpha = 0.7;
+      g.beginPath();
+      g.moveTo(L, Y(r.v));
+      g.lineTo(w - Rr, Y(r.v));
+      g.stroke();
+      g.globalAlpha = 1;
+    }
+    g.setLineDash([]);
     this.series.forEach((s, i) => {
       g.strokeStyle = css(s.color);
       g.lineWidth = 2;
@@ -153,13 +166,245 @@ function fmtTick(v, step) {
   return step >= 1 ? Math.round(v).toString() : v.toFixed(1);
 }
 
+// ------------------------------------------------------------ settings (rppg/ctrl/config)
+const CONFIG_DEFAULTS = {
+  level: 1,
+  jpeg_q: 95,
+  res: "640x480",
+  fps: 30,
+  detector: "gpu",
+  algo: "pos",
+  win_s: 15,
+  master: true,
+};
+
+/**
+ * The retained settings object. publish(patch) sends the whole object again with the patch on
+ * top, so fields this page does not know (and ones another page set) are kept.
+ */
+export class Config {
+  constructor(mqtt) {
+    this.mqtt = mqtt;
+    this.value = {};
+    this.got = false;
+    this.subs = [];
+    mqtt.subscribe(
+      "rppg/ctrl/config",
+      (_, text) => {
+        this.value = JSON.parse(text);
+        this.got = true;
+        this.subs.forEach((f) => f(this.value, text));
+      },
+      1,
+    );
+  }
+  /** fn(config, text) now (if known) and on every change. */
+  on(fn) {
+    this.subs.push(fn);
+    if (this.got) fn(this.value, JSON.stringify(this.value));
+  }
+  publish(patch) {
+    const next = { ...CONFIG_DEFAULTS, ...this.value, ...patch };
+    const ok = this.mqtt.publish("rppg/ctrl/config", next, { qos: 1, retain: true });
+    if (ok) this.value = next;
+    return ok;
+  }
+}
+
+// ------------------------------------------------------------ camera picture (/picture)
+// The 30 points are three outlines of 10 (docs/PROTOCOL.md section 6): forehead, right cheek,
+// left cheek.
+export const REGIONS = [
+  { key: "forehead", label: "Forehead", color: "#338ced" },
+  { key: "cheek_right", label: "Right cheek", color: "#00a888" },
+  { key: "cheek_left", label: "Left cheek", color: "#00a888" },
+];
+
+/**
+ * Draws what the hub sends on /picture into a canvas: the JPEG (L1: the full frame; L2: the crop,
+ * enlarged), the three skin regions from the 30 points, and the dashed guide frame; with no
+ * picture (L3, or a screen that may not see it) a face guide and the points alone.
+ * scale() is the CSS scale the canvas sits under (the kiosk stage). onMeta(meta) gets every
+ * message header. Connects with back-off while open.
+ */
+export class Picture {
+  constructor(canvas, { scale = () => 1, onMeta } = {}) {
+    Object.assign(this, { cv: canvas, scale, onMeta });
+    this.meta = null;
+    this.bitmap = null;
+    this.ws = null;
+    this.wanted = false;
+    this.delay = 1000;
+  }
+  open() {
+    this.wanted = true;
+    if (!this.ws) this.connect();
+    this.draw();
+  }
+  close() {
+    this.wanted = false;
+    clearTimeout(this.timer);
+    if (this.ws) this.ws.close();
+    this.ws = null;
+    this.meta = null;
+    this.bitmap = null;
+    this.cv.width = this.cv.width; // clear
+  }
+  connect() {
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/picture`;
+    const ws = new WebSocket(url);
+    ws.binaryType = "blob";
+    this.ws = ws;
+    ws.onmessage = async (e) => {
+      this.delay = 1000;
+      if (typeof e.data === "string") {
+        this.meta = JSON.parse(e.data);
+        this.onMeta?.(this.meta);
+        if (!this.meta.picture) {
+          this.bitmap = null;
+          this.draw();
+        }
+      } else {
+        try {
+          const bmp = await createImageBitmap(e.data);
+          this.bitmap?.close();
+          this.bitmap = bmp;
+          this.draw();
+        } catch (err) {
+          console.error("picture", err);
+        }
+      }
+    };
+    ws.onclose = () => {
+      if (this.ws === ws) this.ws = null;
+      if (!this.wanted) return;
+      this.timer = setTimeout(() => this.connect(), this.delay);
+      this.delay = Math.min(this.delay * 2, 10000);
+    };
+    ws.onerror = () => ws.close();
+  }
+  /** "picture", "crop" or "points": what is on screen now. */
+  get mode() {
+    const m = this.meta;
+    if (!m || !m.picture || !this.bitmap) return "points";
+    return m.level === 2 ? "crop" : "picture";
+  }
+  draw() {
+    const { cv, meta } = this;
+    const w = cv.clientWidth;
+    const h = cv.clientHeight;
+    if (!w || !h) return;
+    const k = this.scale() * (devicePixelRatio || 1);
+    cv.width = Math.round(w * k);
+    cv.height = Math.round(h * k);
+    const g = cv.getContext("2d");
+    g.scale(k, k);
+    const mode = this.mode;
+    g.fillStyle = mode === "crop" ? "#0f0f10" : "#1c1d20";
+    g.fillRect(0, 0, w, h);
+    const pts = meta?.points ?? [];
+    // where the frame (or the crop) sits in the canvas
+    let map = null;
+    if (mode === "crop") {
+      const bw = this.bitmap.width;
+      const bh = this.bitmap.height;
+      const s = Math.min((0.946 * h) / bh, (0.8 * w) / bw);
+      const x0 = (w - bw * s) / 2;
+      const y0 = (h - bh * s) / 2;
+      g.drawImage(this.bitmap, x0, y0, bw * s, bh * s);
+      g.strokeStyle = "#474747";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.roundRect(x0, y0, bw * s, bh * s, 10);
+      g.stroke();
+      map = ([x, y]) => [x0 + (x - (meta.crop_x ?? 0)) * s, y0 + (y - (meta.crop_y ?? 0)) * s];
+    } else if (meta?.width && meta?.height) {
+      const s = Math.min(w / meta.width, h / meta.height);
+      const x0 = (w - meta.width * s) / 2;
+      const y0 = (h - meta.height * s) / 2;
+      if (mode === "picture") g.drawImage(this.bitmap, x0, y0, meta.width * s, meta.height * s);
+      map = ([x, y]) => [x0 + x * s, y0 + y * s];
+    }
+    if (mode === "points") {
+      g.strokeStyle = "#6b6b6b";
+      g.lineWidth = 2;
+      g.setLineDash([4, 6]);
+      g.beginPath();
+      g.ellipse(w / 2, 0.45 * h, 0.176 * w, 0.302 * h, 0, 0, 2 * Math.PI);
+      g.stroke();
+      g.setLineDash([]);
+    }
+    if (map && pts.length >= 30) {
+      REGIONS.forEach((r, i) => {
+        const poly = pts.slice(i * 10, i * 10 + 10).map(map);
+        g.beginPath();
+        poly.forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y)));
+        g.closePath();
+        g.fillStyle = `${r.color}47`;
+        g.fill();
+        g.strokeStyle = r.color;
+        g.lineWidth = 2;
+        g.stroke();
+        if (mode === "points") {
+          g.fillStyle = "#c9c9c9";
+          for (const [x, y] of poly) {
+            g.beginPath();
+            g.arc(x, y, 3, 0, 2 * Math.PI);
+            g.fill();
+          }
+        }
+      });
+    }
+    if (mode !== "crop") {
+      g.strokeStyle = "rgba(239,239,239,0.55)";
+      g.lineWidth = 2;
+      g.setLineDash([10, 8]);
+      g.beginPath();
+      g.roundRect(0.314 * w, 0.131 * h, 0.372 * w, 0.667 * h, 14);
+      g.stroke();
+      g.setLineDash([]);
+    }
+  }
+}
+
+// ------------------------------------------------------------ management page header
+const PAGES = [
+  ["Kiosk", "/kiosk"],
+  ["Session", "/admin"],
+  ["Signal", "/signal"],
+  ["System", "/system"],
+];
+
+function header() {
+  const nav = document.querySelector("nav");
+  if (nav) {
+    nav.textContent = "";
+    for (const [name, href] of PAGES) {
+      const a = document.createElement("a");
+      a.href = href;
+      a.textContent = name;
+      if (location.pathname === href) a.className = "here";
+      nav.append(a);
+    }
+  }
+  const badge = document.createElement("span");
+  badge.className = "badge-live";
+  badge.textContent = "Camera visible on laptop";
+  badge.hidden = true;
+  const small = $("broker");
+  small.parentElement.insertBefore(badge, small);
+  return badge;
+}
+
 /**
  * Connects to the broker with the saved settings and wires the #url, #user, #password and
- * #saveBroker fields of the page. onDown(text) is called when the link drops; the text also goes
- * into #broker.
+ * #saveBroker fields of the page, fills the nav and the "Camera visible on laptop" badge of the
+ * header, and returns the settings object (config) too. onDown(text) is called when the link
+ * drops; the text also goes into #broker.
  */
 export function connectBroker({ onDown } = {}) {
   const settings = brokerSettings();
+  const badge = header();
   $("url").value = settings.url;
   $("user").value = settings.user;
   $("password").value = settings.password;
@@ -175,5 +420,9 @@ export function connectBroker({ onDown } = {}) {
       if (!up && onDown) onDown(text);
     },
   });
-  return { mqtt, settings };
+  // red badge on every management page while the picture may be seen on this laptop
+  mqtt.subscribe("rppg/hub/stats", (_, text) => {
+    badge.hidden = JSON.parse(text).preview !== true;
+  });
+  return { mqtt, settings, config: new Config(mqtt) };
 }

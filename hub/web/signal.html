@@ -3,11 +3,559 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Signal</title>
+    <title>rPPG signal</title>
     <link rel="stylesheet" href="/common.css" />
+    <style>
+      main {
+        max-width: 1392px;
+      }
+      .card .num {
+        font-size: 30px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .card .num small {
+        font-size: 15px;
+        color: var(--ink-2);
+        font-weight: 400;
+      }
+      .card .sub {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: #c9c9c9;
+        min-height: 20px;
+      }
+      .card svg {
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke-width: 3;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      section h2 {
+        margin-bottom: 6px;
+      }
+      .note {
+        margin: 6px 0 0;
+        color: var(--ink-2);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .head span {
+        color: var(--ink-2);
+        font-size: 12px;
+      }
+      #spec {
+        width: 100%;
+        height: auto;
+      }
+      #wave {
+        width: 100%;
+        height: 240px;
+        display: block;
+      }
+      .seg button {
+        min-height: 40px;
+        padding: 8px 16px;
+      }
+      .proc {
+        display: grid;
+        gap: 14px;
+      }
+      .proc table td:first-child {
+        color: var(--ink-2);
+        white-space: nowrap;
+        padding-right: 14px;
+      }
+      #regionTable th,
+      #regionTable td {
+        padding: 8px 10px;
+        border-bottom: 1px solid #2a2a2a;
+        text-align: right;
+        white-space: nowrap;
+      }
+      #regionTable th:first-child,
+      #regionTable td:first-child {
+        text-align: left;
+      }
+      #regionTable i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        margin-right: 8px;
+      }
+      pre {
+        margin: 0;
+        padding: 8px 10px;
+        background: #0f0f0f;
+        border-radius: 6px;
+        white-space: pre-wrap;
+        word-break: break-all;
+        font:
+          12px/1.45 ui-monospace,
+          Consolas,
+          monospace;
+        user-select: all;
+      }
+    </style>
   </head>
   <body>
-    <h1>Signal</h1>
-    <p>Placeholder: the signal page (signal quality, SNR, method and window) is written separately.</p>
+    <main>
+      <h1>
+        rPPG signal
+        <nav></nav>
+        <small id="broker"></small>
+      </h1>
+
+      <section class="w3 card">
+        <h2>Hub</h2>
+        <div class="num"><span id="hubBpm">--</span> <small>bpm</small></div>
+        <div class="sub" id="hubSub">no reading</div>
+      </section>
+      <section class="w3 card">
+        <h2>Phone</h2>
+        <div class="num"><span id="phBpm">--</span> <small>bpm</small></div>
+        <div class="sub" id="phSub">no reading</div>
+      </section>
+      <section class="w3 card">
+        <h2>Finger sensor (reference)</h2>
+        <div class="num"><span id="refBpm">--</span> <small>bpm</small></div>
+        <div class="sub" id="refSub">no reading</div>
+      </section>
+      <section class="w3 card">
+        <h2>Shown on the kiosk</h2>
+        <div class="num"><span id="shBpm">--</span> <small>bpm</small></div>
+        <div class="sub" id="shSub">no reading</div>
+      </section>
+
+      <section class="w7">
+        <div class="head">
+          <h2 id="specTitle">Spectrum of the fused pulse (Welch, last 15 s)</h2>
+          <span>Shaded: the bands SNR counts as signal (±0.1 Hz at the peak and its harmonic)</span>
+        </div>
+        <svg
+          id="spec"
+          viewBox="0 0 760 260"
+          role="img"
+          aria-label="Power spectrum of the fused pulse from 0.7 to 4 Hz"
+        ></svg>
+        <p class="note" id="halfNote">Waiting for an estimate.</p>
+      </section>
+
+      <section class="w5 proc">
+        <h2>Processing</h2>
+        <div>
+          <div class="muted" style="font-size: 12px; margin-bottom: 6px">Method</div>
+          <div class="seg" id="algoSeg" role="group" aria-label="Method">
+            <button data-v="pos" aria-pressed="false">POS</button>
+            <button data-v="chrom" aria-pressed="false">CHROM</button>
+          </div>
+        </div>
+        <div>
+          <div class="muted" style="font-size: 12px; margin-bottom: 6px">Window</div>
+          <div class="seg" id="winSeg" role="group" aria-label="Window">
+            <button data-v="10" aria-pressed="false">10 s</button>
+            <button data-v="15" aria-pressed="false">15 s</button>
+            <button data-v="20" aria-pressed="false">20 s</button>
+          </div>
+        </div>
+        <table>
+          <tr>
+            <td>Band-pass</td>
+            <td>0.7–4 Hz, Butterworth</td>
+          </tr>
+          <tr>
+            <td>Region fusion</td>
+            <td>weighted by SNR</td>
+          </tr>
+          <tr>
+            <td>Quality</td>
+            <td>good ≥ 3 dB · fair ≥ 0 dB</td>
+          </tr>
+          <tr>
+            <td>New estimate</td>
+            <td>every 1 s, 2.1 s behind</td>
+          </tr>
+        </table>
+        <p class="note" style="margin: 0">
+          Method and window go to the hub (and the phone, in phone-only mode). The rest is fixed by
+          docs/SIGNAL.md. This page cannot run programs: to replay a stored session with the method
+          chosen above, run this on the hub PC. The replay tool has no window option yet.
+        </p>
+        <pre id="replayCmd"></pre>
+        <div class="row">
+          <button id="copyCmd">Copy the command</button>
+        </div>
+      </section>
+
+      <section class="w5">
+        <h2>Face regions</h2>
+        <div style="overflow-x: auto">
+          <table id="regionTable">
+            <thead>
+              <tr class="muted">
+                <th>Region</th>
+                <th>bpm</th>
+                <th>SNR, dB</th>
+                <th>Weight</th>
+              </tr>
+            </thead>
+            <tbody id="regionRows">
+              <tr>
+                <td colspan="4" class="muted">No estimate yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note" id="regionNote">Weight follows each region's SNR.</p>
+      </section>
+
+      <section class="w7">
+        <div class="head">
+          <h2>Fused pulse, last 10 s (filtered)</h2>
+          <span
+            >The hub sends only the fused wave; the pulse of each region is not available here</span
+          >
+        </div>
+        <canvas id="wave" aria-label="Fused pulse over the last 10 seconds"></canvas>
+      </section>
+
+      <section class="w12">
+        <div class="head">
+          <h2>SNR, last 5 minutes</h2>
+          <div class="legend" style="margin: 0">
+            <span><i style="background: var(--s1)"></i>Hub</span>
+            <span><i style="background: var(--s3)"></i>Phone</span>
+            <span>Dashed lines: good 3 dB, fair 0 dB</span>
+          </div>
+        </div>
+        <div class="chart" id="snrChart" style="height: 200px"></div>
+      </section>
+
+      <section class="w12">
+        <h2>Broker</h2>
+        <div class="row">
+          <label>WebSocket URL <input id="url" size="28" /></label>
+          <label>User <input id="user" size="10" /></label>
+          <label>Password <input id="password" type="password" size="12" /></label>
+          <button id="saveBroker">Save and reload</button>
+        </div>
+      </section>
+    </main>
+
+    <script type="module">
+      import { $, css, fmt, LineChart, REGIONS, connectBroker } from "./common.js";
+
+      const { mqtt, config } = connectBroker();
+      const ICONS = {
+        good: ["#0aac23", '<path d="M5 12l5 5 9-10"></path>'],
+        fair: ["#fbb315", '<path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18v.5"></path>'],
+        weak: ["#dc3c3d", '<path d="M6 6l12 12M18 6L6 18"></path>'],
+      };
+      const NAMES = { good: "Good", fair: "Fair", weak: "Weak" };
+      const q = (quality, snr) => {
+        const [c, path] = ICONS[quality] ?? ICONS.weak;
+        const svg = `<svg viewBox="0 0 24 24" stroke="${c}" aria-hidden="true">${path}</svg>`;
+        return `${svg}${NAMES[quality] ?? "Weak"}${snr != null ? ` · SNR ${fmt(snr)} dB` : ""}`;
+      };
+      const ok = (bpm, quality) => bpm != null && quality !== "weak";
+
+      // ------------------------------------------------------------ SNR chart
+      const snrChart = new LineChart(
+        $("snrChart"),
+        [
+          { name: "Hub", color: "--s1" },
+          { name: "Phone", color: "--s3" },
+        ],
+        {
+          spanMs: 300000,
+          yMin: -3,
+          yMax: 9,
+          unit: "dB",
+          refs: [
+            { v: 3, color: "--good" },
+            { v: 0, color: "--fair" },
+          ],
+        },
+      );
+      setInterval(() => snrChart.draw(), 1000);
+
+      // ------------------------------------------------------------ the cards
+      let lastRef = null; // [bpm, ms]
+      let lastHr = null;
+      function cards() {
+        const hr = lastHr;
+        if (!hr) return;
+        const hub = ok(hr.bpm, hr.quality) ? hr.bpm : null;
+        $("hubBpm").textContent = hub != null ? fmt(hub) : "--";
+        $("hubSub").innerHTML =
+          hr.bpm == null
+            ? `measuring, ${Math.round((hr.progress ?? 0) * 100)} %`
+            : q(hr.quality, hr.snr_db);
+        const p = hr.phone;
+        const ph = p && ok(p.bpm, p.quality) ? p.bpm : null;
+        $("phBpm").textContent = ph != null ? fmt(ph) : "--";
+        $("phSub").innerHTML = p ? q(p.quality, p.snr_db) : "no reading (phone-only mode off?)";
+        const ref = lastRef && Date.now() - lastRef[1] < 5000 ? lastRef[0] : null;
+        $("refBpm").textContent = ref != null ? fmt(ref, 0) : "--";
+        $("refSub").textContent =
+          ref != null && hub != null
+            ? `Hub − finger: ${hub - ref >= 0 ? "+" : "−"}${fmt(Math.abs(hub - ref))} bpm`
+            : ref != null
+              ? "reference"
+              : "no reading";
+        const sh = hr.shown;
+        $("shBpm").textContent = sh && sh.bpm != null ? fmt(sh.bpm) : "--";
+        const SRC = { hub: "Hub", phone: "Phone", quality: "By signal quality", custom: "Custom" };
+        $("shSub").textContent = sh
+          ? `${SRC[sh.source] ?? sh.source}${sh.hub_share != null ? ` · ${Math.round(sh.hub_share * 100)} % hub, ${Math.round((1 - sh.hub_share) * 100)} % phone` : ""}`
+          : "no reading";
+      }
+      mqtt.subscribe("rppg/ref/hr", (_, text) => {
+        lastRef = [JSON.parse(text).bpm, Date.now()];
+        cards();
+      });
+
+      // ------------------------------------------------------------ spectrum
+      const X0 = 40;
+      const X1 = 740;
+      const F0 = 0.7;
+      const F1 = 4;
+      const SY0 = 220; // power 0
+      const SY1 = 32; // power 1
+      const fx = (f) => X0 + ((f - F0) / (F1 - F0)) * (X1 - X0);
+      const NS = "http://www.w3.org/2000/svg";
+      function el(name, attrs, text) {
+        const e = document.createElementNS(NS, name);
+        for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+        if (text != null) e.textContent = text;
+        return e;
+      }
+      function drawSpectrum(hr) {
+        const svg = $("spec");
+        svg.textContent = "";
+        const sp = hr?.spectrum;
+        for (const y of [220, 160, 100, 40])
+          svg.append(el("line", { x1: X0, x2: X1, y1: y, y2: y, stroke: "#303030" }));
+        for (const f of [0.7, 1, 1.5, 2, 2.5, 3, 3.5, 4]) {
+          svg.append(
+            el(
+              "text",
+              { x: fx(f), y: 240, fill: "#9c9c9c", "font-size": 11, "text-anchor": "middle" },
+              f === 4 ? "4.0 Hz" : f === 0.7 ? "0.7 Hz" : f.toFixed(1),
+            ),
+          );
+        }
+        if (!sp || !Array.isArray(sp.power)) {
+          svg.append(
+            el(
+              "text",
+              { x: 390, y: 130, fill: "#9c9c9c", "font-size": 13, "text-anchor": "middle" },
+              "No estimate yet",
+            ),
+          );
+          return;
+        }
+        const peak = hr.peak_hz;
+        if (peak != null) {
+          for (const f of [peak, 2 * peak]) {
+            const a = Math.max(F0, f - 0.1);
+            const b = Math.min(F1, f + 0.1);
+            if (b <= a) continue;
+            svg.append(
+              el("rect", {
+                x: fx(a),
+                y: 20,
+                width: fx(b) - fx(a),
+                height: 200,
+                fill: "#338ced",
+                "fill-opacity": 0.14,
+              }),
+            );
+          }
+        }
+        const fy = (v) => SY0 + (SY1 - SY0) * Math.min(1, Math.max(0, v));
+        const pts = sp.power.map(
+          (v, i) => `${fx(sp.f0_hz + i * sp.df_hz).toFixed(1)} ${fy(v).toFixed(1)}`,
+        );
+        svg.append(
+          el("path", {
+            d: `M${pts.join(" L")}`,
+            fill: "none",
+            stroke: "#338ced",
+            "stroke-width": 2.5,
+          }),
+        );
+        if (peak != null) {
+          const i = Math.round((peak - sp.f0_hz) / sp.df_hz);
+          const v = sp.power[Math.min(sp.power.length - 1, Math.max(0, i))] ?? 1;
+          svg.append(
+            el("circle", {
+              cx: fx(peak),
+              cy: fy(v),
+              r: 5,
+              fill: "#338ced",
+              stroke: "#191919",
+              "stroke-width": 2,
+            }),
+          );
+          const right = fx(peak) < 560;
+          svg.append(
+            el(
+              "text",
+              {
+                x: fx(peak) + (right ? 10 : -10),
+                y: fy(v) + 4,
+                fill: "#efefef",
+                "font-size": 12,
+                "text-anchor": right ? "start" : "end",
+              },
+              `peak ${peak.toFixed(2)} Hz · ${Math.round(peak * 60)} bpm`,
+            ),
+          );
+          for (const f of [peak, 2 * peak]) {
+            if (f > F1) continue;
+            svg.append(
+              el(
+                "text",
+                { x: fx(f), y: 256, fill: "#9c9c9c", "font-size": 11, "text-anchor": "middle" },
+                `${Math.round(f * 60)} bpm`,
+              ),
+            );
+          }
+        }
+      }
+      function halfNote(hr) {
+        const note = $("halfNote");
+        if (hr.peak_hz == null) return (note.textContent = "Waiting for an estimate.");
+        const half = hr.peak_hz / 2;
+        note.textContent = hr.halved
+          ? `Half-frequency check: a peak at ${half.toFixed(2)} Hz is above 30 % of the main one, so the reading was moved down to ${Math.round(half * 60)} bpm.`
+          : `Half-frequency check: no peak at ${half.toFixed(2)} Hz above 30 % of the main peak, so ${Math.round(hr.peak_hz * 60)} bpm is kept.`;
+      }
+
+      // ------------------------------------------------------------ regions and wave
+      function regions(hr) {
+        const rs = hr.region_stats;
+        const body = $("regionRows");
+        if (!rs) return;
+        body.textContent = "";
+        let low = null;
+        for (const r of REGIONS) {
+          const v = rs[r.key];
+          if (!v) continue;
+          if (!low || v.snr_db < low.v.snr_db) low = { r, v };
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td><i style="background:${r.color}"></i>${r.label}</td><td>${fmt(v.bpm)}</td><td>${fmt(v.snr_db)}</td><td>${Math.round((v.weight ?? 0) * 100)} %</td>`;
+          body.append(tr);
+        }
+        const tr = document.createElement("tr");
+        tr.style.fontWeight = 600;
+        tr.innerHTML = `<td>Fused</td><td>${fmt(hr.bpm)}</td><td>${fmt(hr.snr_db)}</td><td>–</td>`;
+        body.append(tr);
+        $("regionNote").textContent = low
+          ? `${low.r.label} has the lowest SNR (${fmt(low.v.snr_db)} dB). Weight follows each region's SNR.`
+          : "Weight follows each region's SNR.";
+      }
+      let wave = [];
+      function drawWave() {
+        const cv = $("wave");
+        const dpr = devicePixelRatio || 1;
+        const w = cv.clientWidth;
+        const h = cv.clientHeight;
+        cv.width = w * dpr;
+        cv.height = h * dpr;
+        const g = cv.getContext("2d");
+        g.scale(dpr, dpr);
+        g.strokeStyle = css("--grid");
+        g.lineWidth = 1;
+        for (const y of [0.2, 0.5, 0.8]) {
+          g.beginPath();
+          g.moveTo(0, y * h);
+          g.lineTo(w, y * h);
+          g.stroke();
+        }
+        g.fillStyle = css("--ink-2");
+        g.font = "11px system-ui, sans-serif";
+        g.textAlign = "right";
+        [0, 5, 10].forEach((s) => {
+          g.textAlign = s === 0 ? "left" : s === 10 ? "right" : "center";
+          g.fillText(
+            s === 10 ? "now" : `-${10 - s} s`,
+            (s / 10) * (w - 4) + (s === 0 ? 2 : 0),
+            h - 4,
+          );
+        });
+        if (wave.length < 2) return;
+        const peak = Math.max(...wave.map(Math.abs)) || 1;
+        g.strokeStyle = css("--s1");
+        g.lineWidth = 2;
+        g.lineJoin = "round";
+        g.beginPath();
+        wave.forEach((v, i) => {
+          const x = (i / (wave.length - 1)) * w;
+          const y = h * 0.5 - (v / peak) * h * 0.36;
+          i ? g.lineTo(x, y) : g.moveTo(x, y);
+        });
+        g.stroke();
+      }
+      new ResizeObserver(drawWave).observe($("wave"));
+
+      mqtt.subscribe("rppg/hub/hr", (_, text) => {
+        const hr = JSON.parse(text);
+        lastHr = hr;
+        cards();
+        if (hr.snr_db != null) snrChart.add(0, Date.now(), hr.snr_db);
+        if (hr.phone?.snr_db != null) snrChart.add(1, Date.now(), hr.phone.snr_db);
+        if (hr.bpm != null) {
+          $("specTitle").textContent =
+            `Spectrum of the fused pulse (Welch, last ${hr.win_s ?? 15} s)`;
+          drawSpectrum(hr);
+          halfNote(hr);
+          regions(hr);
+          if (Array.isArray(hr.wave)) {
+            wave = hr.wave;
+            drawWave();
+          }
+        }
+      });
+      setInterval(cards, 1000);
+      drawSpectrum(null);
+
+      // ------------------------------------------------------------ processing
+      function press(group, value) {
+        for (const b of $(group).children)
+          b.setAttribute("aria-pressed", String(b.dataset.v === String(value)));
+      }
+      function command(algo) {
+        $("replayCmd").textContent =
+          `cargo run --release --bin replay -- data\\sessions\\<name> --settings base --algo ${algo}`;
+      }
+      config.on((c) => {
+        press("algoSeg", c.algo ?? "pos");
+        press("winSeg", c.win_s ?? 15);
+        command(c.algo ?? "pos");
+      });
+      for (const b of $("algoSeg").children)
+        b.onclick = () =>
+          config.publish({ algo: b.dataset.v }) || alert("Not connected to the broker.");
+      for (const b of $("winSeg").children)
+        b.onclick = () =>
+          config.publish({ win_s: Number(b.dataset.v) }) || alert("Not connected to the broker.");
+      $("copyCmd").onclick = () => navigator.clipboard?.writeText($("replayCmd").textContent);
+      press("algoSeg", "pos");
+      press("winSeg", 15);
+      command("pos");
+    </script>
   </body>
 </html>
