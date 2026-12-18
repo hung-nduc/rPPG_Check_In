@@ -201,6 +201,8 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | win_s | 10, 15, 20 | hub |
 | master | true: the hub keeps every frame message of the session for replay (default true when absent) | hub |
 | phone_hr | **(proposed)** true: phone-only heart rate mode, below (default false when absent) | phone |
+| kiosk_source | **(proposed)** which heart rate the kiosk shows: `"hub"` (default when absent), `"phone"`, `"quality"` (weighted by each side's SNR) or `"custom"` (weighted by `hub_share`); rules under `rppg/hub/hr`, `shown` | hub |
+| hub_share | **(proposed)** 0 to 1, the hub's share for `"custom"`; the phone gets the rest (default 0.5, the plain average) | hub |
 | preview_until | **(proposed)** ms since 1970 until which other devices may see the camera picture (section 11); null or absent: off | hub |
 
 A device that reads an unknown value keeps its current setting and publishes a warning on
@@ -230,6 +232,7 @@ a command, as before.
 {"cmd":"unlock"}
 {"cmd":"detector","value":"npu"}
 {"cmd":"bench","frames":60}
+{"cmd":"standalone","on":true}
 ```
 
 | Command | Effect on the phone |
@@ -237,6 +240,7 @@ a command, as before.
 | `lock`, `unlock` | The same as the app's Lock and Unlock button: exposure and white balance locked or released at once (the button label follows). |
 | `detector` | The same path as the app's GPU/NPU button and the config `detector`: `value` is any config value; the choice is saved on the phone; if it fails to start the phone falls back to `"gpu"`. Refused while a benchmark runs. |
 | `bench` | Starts the in-app benchmark (docs/SETUP.md "NPU test") on live camera frames, as `--es bench 1` does over adb. `frames` (1 to 120, default 60) is how many camera frames it collects first. Face detection and frame sending pause until it ends (about a minute per backend). Refused while one is running. |
+| `standalone` | **(proposed)** `on` true forces standalone mode (section 12) until a `standalone` with `on` false, or the app's own switch, ends it. |
 
 ### `rppg/phone/ack` **(proposed)**
 
@@ -284,6 +288,11 @@ a number. `bpm` is `null` only when the window has too little signal to compute 
 | `regions` | Weight of each region used, e.g. `{"forehead":0.36,"cheek_left":0.38,"cheek_right":0.26}`. Present only on real estimates. |
 | `wave` | The last 10 s of the fused pulse at 15 Hz (150 numbers, unitless), for the kiosk. |
 | `proc_ms` | Mean hub time per frame to decode the JPEG and average the regions. |
+| `region_stats` | **(proposed)** Per region used: `{"forehead":{"bpm":72.0,"snr_db":5.1,"weight":0.44},...}`. Each region's own heart rate (the same Welch peak and half-frequency check as the fused pulse) and SNR (at the fused peak, the value its weight comes from). Present only on real estimates. |
+| `spectrum` | **(proposed)** The Welch spectrum of the fused pulse, for the signal page: `{"f0_hz":0.7,"df_hz":0.033,"power":[...]}`, 100 values from 0.7 to 4 Hz, each the largest bin in its step, scaled so the largest is 1. Present only on real estimates. |
+| `peak_hz`, `halved` | **(proposed)** Frequency of the chosen peak, and whether the half-frequency check moved it down. Present only on real estimates. |
+| `phone` | **(proposed)** The newest `rppg/phone/hr` the hub has, if it arrived in the last 3 s and carries a `bpm`: `{"bpm":71.7,"snr_db":4.3,"quality":"good","age_s":0.4}`; otherwise `null`. On every message, also while waiting. |
+| `shown` | **(proposed)** The number the kiosk shows, by `kiosk_source`: `{"bpm":71.9,"quality":"good","source":"custom","hub_share":0.5}`. `"hub"` and `"phone"` take that side alone. `"quality"` weighs the two by linear SNR (10^(snr_db/10)) and reports those shares in `hub_share`; `"custom"` uses the configured `hub_share`. A side counts only when its `bpm` is not null and its quality is not `weak`; if only one side counts, it is shown alone (`hub_share` 1 or 0), and if neither counts, `bpm` is `null`. `quality` is the worse of the sides used. On every message, also while waiting. |
 
 `t` lags the newest frame by about 2.1 s: a window is computed only when later frames can no
 longer change it, so the live value equals a replay of the session (docs/SIGNAL.md).
@@ -296,7 +305,7 @@ longer change it, so the live value equals a replay of the session (docs/SIGNAL.
 
 Counts are since the session started (or since the hub started, outside a session). `late`
 counts frames received more than 500 ms after capture. Delay is t3 − t0 on the hub clock over
-the last second.
+the last second. **(proposed)** `preview` (bool): the laptop camera preview is on (section 11).
 
 ### `rppg/phone/health`
 
@@ -317,6 +326,7 @@ the camera reports back; they differ for a moment after a change.
 is, `Build.MODEL` (for example `"SM-S911U"`), `Build.SOC_MODEL` (`"SM8550"`; `Build.HARDWARE` below
 Android 12) and the API level (`Build.VERSION.SDK_INT`), so results of different phones can be
 compared. The hub appends `device` and `soc` to the end of `phone_health.csv`.
+**(proposed)** `standalone` (string, optional): `"off"`, `"auto"` (the hub was lost) or `"forced"` (section 12).
 
 ### `rppg/phone/hr` **(proposed)**
 
@@ -398,6 +408,9 @@ produce the same bytes.
     compared; the hub does not yet copy them into a session's `config.json`.
 11. **(proposed)** Camera picture on screens (section 11): the kiosk shows the face, other
     devices see it only while the laptop preview is on.
+12. **(proposed)** Modes from the approved mockups (2026-12-19): `kiosk_source` and `hub_share`;
+    `region_stats`, `spectrum`, `peak_hz`, `halved`, `phone` and `shown` in `rppg/hub/hr`; the
+    `standalone` command and health field (section 12).
 
 ## 11. Camera picture on screens **(proposed)**
 
@@ -423,3 +436,30 @@ copy of the frames).
 - While it is on, `rppg/hub/stats` carries `"preview": true`, and every management page shows a
   red "Camera visible on laptop" badge.
 - The admin and diagnostics pages never show the picture except through this preview.
+
+**Messages.** For every frame forwarded, the hub sends a text message, then, if this connection
+may see the picture and the frame carries one (L1, L2), a binary message with the JPEG bytes.
+
+```json
+{"t":1767071234000,"level":2,"width":640,"height":480,"face":true,"locked":true,"crop_x":212,"crop_y":96,"points":[[x,y],...],"picture":true}
+```
+
+`points` are the 30 points in full-frame pixels (section 6), empty without a face; `crop_x`,
+`crop_y` only at L2; `picture` says whether a binary message follows. A page draws the points over
+the JPEG (L1), over the crop placed at `crop_x`, `crop_y` (L2), or alone as the face guide (L3, and
+whenever `picture` is false).
+
+## 12. Standalone mode on the phone **(proposed)**
+
+For debugging without a hub, not for medical use. The phone finds the face and its points, works
+out the heart rate with the chain of docs/SIGNAL.md (as in `phone_hr`), and shows the reading,
+its quality and the face outline on its own screen.
+
+- **Auto:** the phone switches to standalone when it has heard nothing from the hub on the frame
+  link (no time ping reply, or the connection is down) for 5 s, and back when the link works
+  again. Its `standalone` reads `"auto"`.
+- **Forced:** the app's Standalone switch, or `{"cmd":"standalone","on":true}` on
+  `rppg/ctrl/phone`. Frames keep going to the hub if it is there. Its `standalone` reads
+  `"forced"` until switched off.
+- While standalone, the phone keeps trying to reconnect, as always. The kiosk shows its "Camera
+  not connected" state when no frames have arrived for 5 s.
