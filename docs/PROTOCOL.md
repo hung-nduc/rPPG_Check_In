@@ -15,7 +15,8 @@ development plan's table and need an explicit yes or no.
 | --- | --- | --- |
 | Frames | `ws://<hub>:8080/ingest` (USB baseline: `adb reverse tcp:8080 tcp:8080`, then `ws://127.0.0.1:8080/ingest`) | Binary frame messages, phone to hub; text time pings both ways |
 | MQTT | `<hub>:1883` (MQTT 3.1.1), browsers on `ws://<hub>:9001` | Commands, results, health, finger sensor, status, logs |
-| Web | `http://<hub>:8080/` | Kiosk page `/kiosk`, admin page `/admin`, diagnostics page `/diagnostics` **(proposed)**, session downloads |
+| Web | `http://<hub>:8080/` | Kiosk page `/kiosk`, admin page `/admin`, diagnostics pages **(proposed)**: `/signal` (signal quality, SNR, method and window) and `/system` (devices, models, tests, camera, network; today's `/diagnostics`), session downloads |
+| Camera picture | `ws://<hub>:8080/picture` **(proposed)** | Hub to web pages only: the kiosk's camera zone and the laptop preview, under the rule of section 11 |
 
 One phone connects to `/ingest` at a time. A second connection replaces the first and the hub
 logs it.
@@ -200,6 +201,7 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | win_s | 10, 15, 20 | hub |
 | master | true: the hub keeps every frame message of the session for replay (default true when absent) | hub |
 | phone_hr | **(proposed)** true: phone-only heart rate mode, below (default false when absent) | phone |
+| preview_until | **(proposed)** ms since 1970 until which other devices may see the camera picture (section 11); null or absent: off | hub |
 
 A device that reads an unknown value keeps its current setting and publishes a warning on
 `rppg/log`.
@@ -394,3 +396,30 @@ produce the same bytes.
 10. **(proposed)** Phone identity: `device`, `soc` and `android` in `rppg/phone/health`, and
     `device`, `soc` columns in `bench.csv` and `phone_health.csv`, so S23 and S25 results can be
     compared; the hub does not yet copy them into a session's `config.json`.
+11. **(proposed)** Camera picture on screens (section 11): the kiosk shows the face, other
+    devices see it only while the laptop preview is on.
+
+## 11. Camera picture on screens **(proposed)**
+
+The volunteer agreed to being recorded and analysed, not to being watched from another computer.
+So the picture the phone sends goes to one screen by default: the kiosk's own.
+
+**What is sent.** The hub serves `ws://<hub>:8080/picture`. At L1 each message is the frame's
+JPEG; at L2 it is the crop's JPEG with `crop_x`, `crop_y`; at L3 there is no picture and each
+message carries only the 30 points. The hub forwards at most 10 messages a second, the newest
+frame each time, and keeps none of them (the master recording of section 8 is the only stored
+copy of the frames).
+
+**Who gets it.**
+
+- A page whose connection comes from the hub machine itself (loopback, `127.0.0.1` or `::1`)
+  gets the stream. That is the kiosk screen. During development, when the hub runs on the laptop,
+  the laptop is the kiosk.
+- Any other address gets only the points, at every level, unless the laptop preview is on.
+- The preview is switched on from the diagnostics page with `{"preview_until": <ms since 1970>}`
+  in `rppg/ctrl/config`, at most 10 minutes ahead. The hub ignores a later time, ends the preview
+  at that time on its own, and closes picture streams to other addresses then. `null` or a past
+  time switches it off.
+- While it is on, `rppg/hub/stats` carries `"preview": true`, and every management page shows a
+  red "Camera visible on laptop" badge.
+- The admin and diagnostics pages never show the picture except through this preview.
