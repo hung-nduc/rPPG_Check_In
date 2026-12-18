@@ -112,10 +112,10 @@ class MainActivity : ComponentActivity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         val connect = Button(this).apply { text = "Connect"; setOnClickListener { connectLinks() } }
-        lockButton = Button(this).apply { text = "Unlock"; setOnClickListener { toggleLock() } }
+        lockButton = Button(this).apply { text = "Lock"; setOnClickListener { toggleLock() } }
         val flip = Button(this).apply {
             text = "Front/back"
-            setOnClickListener { camera.rebind(front = !camera.useFront); scheduleLock() }
+            setOnClickListener { camera.rebind(front = !camera.useFront) }
         }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -136,28 +136,20 @@ class MainActivity : ComponentActivity() {
             },
         )
 
-        camera = CameraController(this, this, preview, analysis, ::onFrame)
+        camera = CameraController(this, this, preview, analysis, ::onFrame) { locked ->
+            lockButton.text = if (locked) "Unlock" else "Lock"
+        }
         analysis.execute { tracker = MediaPipeFaceTracker(this, settings.gpu, regions.flatMap { it.points }) }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             camera.start()
         } else {
             askCamera.launch(Manifest.permission.CAMERA)
         }
-        scheduleLock()
         if (prefs.getBoolean("autoconnect", false)) connectLinks()
         main.post(everySecond)
     }
 
-    /** Exposure and white balance settle for 2 s with the lamp on the face, then lock. */
-    private fun scheduleLock() {
-        main.postDelayed({ camera.setLock(true); lockButton.text = "Unlock" }, 2000)
-    }
-
-    private fun toggleLock() {
-        val lock = lockButton.text == "Lock"
-        camera.setLock(lock)
-        lockButton.text = if (lock) "Unlock" else "Lock"
-    }
+    private fun toggleLock() = camera.setLock(!camera.lockWanted)
 
     private fun connectLinks() {
         val host = hostField.text.toString().trim()
@@ -181,7 +173,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (new.width != old.width || new.height != old.height) {
-            main.post { camera.rebind(newSize = Size(new.width, new.height)); scheduleLock() }
+            main.post { camera.rebind(newSize = Size(new.width, new.height)) }
         }
         Log.i(TAG, "settings $new")
     }

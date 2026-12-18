@@ -49,13 +49,18 @@ class CameraController(
     private val previewView: PreviewView,
     private val analysisExecutor: ExecutorService,
     private val onFrame: (CameraFrame) -> Unit,
+    /** Called on the main thread whenever the wanted lock state changes. */
+    private val onLockChange: (Boolean) -> Unit = {},
 ) {
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val autoLock = Runnable { setLock(true) }
     var camera: Camera? = null
         private set
     var useFront = false
     var size = Size(640, 480)
     private var fps = 30
-    private var lockWanted = false
+    var lockWanted = false
+        private set
     private val locked = AtomicBoolean(false)
 
     @Volatile var exposureNs: Long = 0
@@ -114,14 +119,18 @@ class CameraController(
             .getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
         realtimeStamps = source == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         Log.i(TAG, "camera bound: front=$useFront size=$size fps=$fps realtime stamps=$realtimeStamps")
-        lockWanted = false
-        applyOptions()
+        // Exposure and white balance settle for 2 s after the camera starts, then lock.
+        mainHandler.removeCallbacks(autoLock)
+        setLock(false)
+        mainHandler.postDelayed(autoLock, AUTO_LOCK_MS)
     }
 
     /** Lock (true) or release (false) exposure and white balance at their current values. */
     fun setLock(lock: Boolean) {
+        if (!lock) mainHandler.removeCallbacks(autoLock)
         lockWanted = lock
         applyOptions()
+        onLockChange(lock)
     }
 
     fun setFrameRate(newFps: Int) {
@@ -173,5 +182,6 @@ class CameraController(
 
     companion object {
         const val TAG = "rppg.camera"
+        const val AUTO_LOCK_MS = 2000L
     }
 }
