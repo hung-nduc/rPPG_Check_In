@@ -387,6 +387,17 @@
         right: 12px;
         color: #c9c9c9;
       }
+      #tagFlash {
+        right: 12px;
+        top: auto;
+        bottom: 12px;
+        color: #f5b13d;
+      }
+      #tagFlash svg {
+        width: 14px;
+        height: 14px;
+        fill: currentColor;
+      }
       #nocam {
         position: absolute;
         inset: 0;
@@ -503,6 +514,10 @@
           </div>
           <div class="pill" id="tagL"><i id="tagDot"></i><span id="tagText"></span></div>
           <div class="pill" id="tagR" hidden></div>
+          <div class="pill" id="tagFlash" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6z" /></svg>
+            Flash on
+          </div>
         </div>
         <div id="legend"></div>
       </div>
@@ -892,7 +907,12 @@
       );
       mqtt.subscribe("rppg/phone/health", (_, text) => {
         health = { ...JSON.parse(text), at: Date.now() };
+        showFlash();
       });
+      function showFlash() {
+        $("tagFlash").hidden = !(health && Date.now() - health.at < 5000 && health.torch === true);
+      }
+      setInterval(showFlash, 1000);
       // The picture stream counts as frames too.
       setInterval(() => {
         if (Date.now() - lastFrameMeta < 1500 && stats?.phone_connected !== false) {

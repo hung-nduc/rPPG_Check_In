@@ -615,6 +615,10 @@
               ? "Exposure and white balance not locked (switch the lamp on, then lock)"
               : "No phone health yet",
         ]);
+        list.push([
+          true,
+          !fresh ? "Phone flash unknown (no health)" : health.torch === true ? "Phone flash on" : "Phone flash off",
+        ]);
         const finger = ref && (now - (ref.at ?? 0) < 5000 || now - (ref.ppgAt ?? 0) < 5000);
         list.push([
           !!finger,

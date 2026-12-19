@@ -209,6 +209,13 @@
             </div>
             <small id="standAck">The phone measures on its own screen, without the hub. Not for
               medical use.</small>
+            <h3 style="margin-top: 14px">Phone flash</h3>
+            <div>Flash: <b id="torchState">unknown</b></div>
+            <div class="row">
+              <button id="torchBtn">Flash on</button>
+            </div>
+            <small id="torchAck">The flash changes the lighting on the face. For studies leave it
+              as the protocol says.</small>
           </div>
         </div>
         <div class="row" style="margin-top: 12px">
@@ -484,6 +491,7 @@
         phoneHealth = v;
         showDetector();
         showStandalone();
+        showTorch();
         const dev = devices.phone?.querySelector("span:last-child");
         if (dev && v.device) {
           let tag = dev.querySelector(".model");
@@ -627,10 +635,25 @@
           return alert("Not connected to the broker.");
         $("standAck").textContent = `standalone ${on ? "on" : "off"} sent at ${time(Date.now())}`;
       };
+      function showTorch() {
+        const t = phoneHealth?.torch;
+        $("torchState").textContent = !phoneHealth ? "unknown" : t === true ? "on" : "off";
+        $("torchBtn").textContent = t === true ? "Flash off" : "Flash on";
+      }
+      $("torchBtn").onclick = () => {
+        const on = phoneHealth?.torch !== true;
+        if (!mqtt.publish("rppg/ctrl/phone", { cmd: "torch", on }, { qos: 1 }))
+          return alert("Not connected to the broker.");
+        $("torchAck").textContent = `flash ${on ? "on" : "off"} sent at ${time(Date.now())}`;
+      };
       mqtt.subscribe(
         "rppg/phone/ack",
         (_, text) => {
           const a = JSON.parse(text);
+          if (a.cmd === "torch")
+            $("torchAck").textContent = a.ok
+              ? `flash: ok, ${a.msg ?? ""} (${time(Date.now())})`
+              : `flash refused: ${a.msg || "no flash on this camera"} (${time(Date.now())})`;
           if (a.cmd === "standalone")
             $("standAck").textContent = `standalone: ${a.ok ? "ok" : "refused"}, ${a.msg} (${time(Date.now())})`;
         },
