@@ -235,6 +235,7 @@ a command, as before.
 {"cmd":"bench","frames":60}
 {"cmd":"standalone","on":true}
 {"cmd":"rotation","value":"portrait"}
+{"cmd":"torch","on":true}
 ```
 
 | Command | Effect on the phone |
@@ -243,6 +244,7 @@ a command, as before.
 | `detector` | The same path as the app's GPU/NPU button and the config `detector`: `value` is any config value; the choice is saved on the phone; if it fails to start the phone falls back to `"gpu"`. Refused while a benchmark runs. |
 | `bench` | Starts the in-app benchmark (docs/SETUP.md "NPU test") on live camera frames, as `--es bench 1` does over adb. `frames` (1 to 120, default 60) is how many camera frames it collects first. Face detection and frame sending pause until it ends (about a minute per backend). Refused while one is running. |
 | `rotation` | **(proposed)** The app's screen orientation: `"landscape"` (default), `"portrait"`, `"reverse_landscape"`, `"reverse_portrait"` or `"auto"` (follows the phone's sensor). Saved on the phone, the same as the app's Rotation button. Frames stay upright as the screen shows them, so in portrait `width` and `height` swap (480 × 640). |
+| `torch` | **(proposed)** The phone's flash LED as a steady light: `on` true or false. Switched from the Session page or the app's Flash button; the kiosk only shows its state (from health). Only where the active camera has a flash (the back camera on the S23); otherwise the ack is `ok:false`, "no flash on this camera". Not saved: the app starts with it off, and it goes off when the camera is switched. If the exposure is locked, the phone unlocks it and locks it again 1 s after the light changes, so the new brightness is not clipped, and logs `torch on`/`torch off` on `rppg/log`. |
 | `standalone` | **(proposed)** `on` true forces standalone mode (section 12) until a `standalone` with `on` false, or the app's own switch, ends it. |
 
 ### `rppg/phone/ack` **(proposed)**
@@ -330,6 +332,7 @@ is, `Build.MODEL` (for example `"SM-S911U"`), `Build.SOC_MODEL` (`"SM8550"`; `Bu
 Android 12) and the API level (`Build.VERSION.SDK_INT`), so results of different phones can be
 compared. The hub appends `device` and `soc` to the end of `phone_health.csv`.
 **(proposed)** `standalone` (string, optional): `"off"`, `"auto"` (the hub was lost) or `"forced"` (section 12).
+**(proposed)** `torch` (bool, optional): the flash LED is on; absent or false on a camera without one.
 **(proposed)** `rotation` (string, optional): the setting above; `width` and `height` of the frames tell the current shape.
 
 ### `rppg/phone/hr` **(proposed)**
