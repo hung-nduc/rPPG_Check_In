@@ -20,6 +20,9 @@ sealed class PhoneCommand {
     /** The screen orientation setting (see ScreenRotation). */
     data class Rotation(val value: ScreenRotation) : PhoneCommand()
 
+    /** The flash LED as a steady light. */
+    data class Torch(val on: Boolean) : PhoneCommand()
+
     /** Anything the phone cannot act on; `msg` goes back in the ack. */
     data class Invalid(val cmd: String, val msg: String) : PhoneCommand()
 
@@ -46,6 +49,10 @@ sealed class PhoneCommand {
                 "standalone" -> {
                     val on = json.opt("on")
                     if (on is Boolean) Standalone(on) else Invalid(cmd, "on must be true or false")
+                }
+                "torch" -> {
+                    val on = json.opt("on")
+                    if (on is Boolean) Torch(on) else Invalid(cmd, "on must be true or false")
                 }
                 "rotation" -> {
                     val v = json.optString("value")

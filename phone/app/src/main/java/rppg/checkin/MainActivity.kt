@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var detectorButton: Button
     private lateinit var standaloneButton: Button
     private lateinit var rotationButton: Button
+    private lateinit var torchButton: Button
     private lateinit var standalonePanel: LinearLayout
     private lateinit var bigBpm: TextView
     private lateinit var bigQuality: TextView
@@ -163,6 +164,10 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { camera.rebind(front = !camera.useFront) }
         }
         rotationButton = Button(this).apply { setOnClickListener { setRotation(screenRotation.next(), "the button") } }
+        torchButton = Button(this).apply {
+            text = "Flash: off"
+            setOnClickListener { setTorch(!camera.torchOn, "the button") }
+        }
         standaloneButton = Button(this).apply {
             text = "Standalone: off"
             setOnClickListener { setForcedStandalone(!standaloneState.forced) }
@@ -213,9 +218,10 @@ class MainActivity : ComponentActivity() {
         }
         val buttonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            for (b in listOf(lockButton, detectorButton, flip, rotationButton, standaloneButton)) {
+            for (b in listOf(lockButton, detectorButton, flip, rotationButton, torchButton, standaloneButton)) {
                 b.isAllCaps = false
                 b.setTextColor(Color.WHITE)
+                b.textSize = 11f
                 b.minWidth = 0
                 b.minimumWidth = 0
                 b.setPadding((4 * dp).toInt(), b.paddingTop, (4 * dp).toInt(), b.paddingBottom)
@@ -245,9 +251,11 @@ class MainActivity : ComponentActivity() {
             },
         )
 
-        camera = CameraController(this, this, preview, analysis, ::onFrame) { locked ->
-            lockButton.text = if (locked) "Unlock" else "Lock"
-        }
+        camera = CameraController(
+            this, this, preview, analysis, ::onFrame,
+            onLockChange = { locked -> lockButton.text = if (locked) "Unlock" else "Lock" },
+            onTorchChange = { on -> torchButton.text = if (on) "Flash: ON" else "Flash: off" },
+        )
         // `--es detector npu` on the adb start command picks the detector until the hub's config replaces it.
         // The last choice of the GPU/NPU button comes from the preferences; the intent extra beats it.
         prefs.getString("detector", null)?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
@@ -485,6 +493,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The Flash button and the `torch` command (main thread); false if the camera has no flash. */
+    private fun setTorch(on: Boolean, by: String): Boolean {
+        val ok = camera.setTorch(on)
+        if (ok) control?.log("info", "torch ${if (on) "on" else "off"} by $by")
+        return ok
+    }
+
     private fun toggleLock() = camera.setLock(!camera.lockWanted)
 
     /** A command from rppg/ctrl/phone, on the MQTT thread; every command gets an ack on rppg/phone/ack. */
@@ -506,6 +521,10 @@ class MainActivity : ComponentActivity() {
                     val running = tracker?.name
                     ack("detector", settings.detector == cmd.value, "requested ${cmd.value}, running $running")
                 }
+            }
+            is PhoneCommand.Torch -> main.post {
+                val ok = setTorch(cmd.on, "a command")
+                ack("torch", ok, if (!ok) "no flash on this camera" else if (cmd.on) "torch on" else "torch off")
             }
             is PhoneCommand.Rotation -> {
                 main.post { setRotation(cmd.value, "a command") }
@@ -643,6 +662,7 @@ class MainActivity : ComponentActivity() {
                     .put("level", s.level)
                     .put("locked", camera.isLocked)
                     .put("lock_requested", camera.lockWanted)
+                    .put("torch", camera.torchOn)
                     .put("phone_hr", s.phoneHr)
                     .put("standalone", standaloneMode)
                     .put("device", DeviceInfo.device)

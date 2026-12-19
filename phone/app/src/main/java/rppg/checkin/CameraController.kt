@@ -51,9 +51,22 @@ class CameraController(
     private val onFrame: (CameraFrame) -> Unit,
     /** Called on the main thread whenever the wanted lock state changes. */
     private val onLockChange: (Boolean) -> Unit = {},
+    /** Called on the main thread whenever CameraX reports a new torch (flash LED) state. */
+    private val onTorchChange: (Boolean) -> Unit = {},
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val autoLock = Runnable { setLock(true) }
+    private val relock = Runnable { setLock(true) }
+    private var torchSource: androidx.lifecycle.LiveData<Int>? = null
+    private val torchObserver = androidx.lifecycle.Observer<Int> { state ->
+        val on = state == androidx.camera.core.TorchState.ON
+        torchOnFlag = on
+        onTorchChange(on)
+    }
+
+    /** The real torch state as CameraX reports it (false after every bind). */
+    @Volatile private var torchOnFlag = false
+    val torchOn: Boolean get() = torchOnFlag
     var camera: Camera? = null
         private set
     var useFront = false
@@ -125,6 +138,12 @@ class CameraController(
         val cameraSelector = if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         val cam = provider.bindToLifecycle(owner, cameraSelector, preview, analysis)
         camera = cam
+        // A new binding starts with the torch off; follow the new camera's torch state.
+        mainHandler.removeCallbacks(relock)
+        torchSource?.removeObserver(torchObserver)
+        torchOnFlag = false
+        onTorchChange(false)
+        torchSource = cam.cameraInfo.torchState.also { it.observeForever(torchObserver) }
         val source = Camera2CameraInfo.from(cam.cameraInfo)
             .getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
         realtimeStamps = source == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
@@ -148,10 +167,30 @@ class CameraController(
 
     /** Lock (true) or release (false) exposure and white balance at their current values. */
     fun setLock(lock: Boolean) {
+        mainHandler.removeCallbacks(relock)
         if (!lock) mainHandler.removeCallbacks(autoLock)
         lockWanted = lock
         applyOptions()
         onLockChange(lock)
+    }
+
+    /** True if the active camera has a flash LED. */
+    val hasFlash: Boolean get() = camera?.cameraInfo?.hasFlashUnit() == true
+
+    /**
+     * Switch the torch (main thread); false if the active camera has no flash. When exposure is
+     * locked it is released now and locked again 1 s after the light changes, so the new
+     * brightness is not clipped.
+     */
+    fun setTorch(on: Boolean): Boolean {
+        val cam = camera ?: return false
+        if (!cam.cameraInfo.hasFlashUnit()) return false
+        cam.cameraControl.enableTorch(on)
+        if (lockWanted) {
+            setLock(false)
+            mainHandler.postDelayed(relock, RELOCK_MS)
+        }
+        return true
     }
 
     fun setFrameRate(newFps: Int) {
@@ -204,5 +243,6 @@ class CameraController(
     companion object {
         const val TAG = "rppg.camera"
         const val AUTO_LOCK_MS = 2000L
+        const val RELOCK_MS = 1000L
     }
 }

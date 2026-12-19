@@ -40,6 +40,23 @@ class CommandsTest {
     }
 
     @Test
+    fun torchNeedsABoolean() {
+        assertEquals(PhoneCommand.Torch(true), parse("""{"cmd":"torch","on":true}"""))
+        assertEquals(PhoneCommand.Torch(false), parse("""{"cmd":"torch","on":false}"""))
+        assertTrue(parse("""{"cmd":"torch"}""") is PhoneCommand.Invalid)
+        assertTrue(parse("""{"cmd":"torch","on":"yes"}""") is PhoneCommand.Invalid)
+        assertTrue(parse("""{"cmd":"torch","on":1}""") is PhoneCommand.Invalid)
+    }
+
+    @Test
+    fun torchNoFlashAckPayload() {
+        val a = PhoneReplies.ack(9L, "torch", false, "no flash on this camera")
+        assertEquals("torch", a.getString("cmd"))
+        assertFalse(a.getBoolean("ok"))
+        assertEquals("no flash on this camera", a.getString("msg"))
+    }
+
+    @Test
     fun standaloneAckPayload() {
         val a = PhoneReplies.ack(7L, "standalone", true, "standalone forced")
         assertEquals("standalone", a.getString("cmd"))
