@@ -1,0 +1,349 @@
+//! Pairing, login, devices and broker routes (docs/PROTOCOL.md section 15).
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{ConnectInfo, Extension, Path, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{delete, get, post};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::pairing::{self, Outcome};
+use crate::security::{self, SecConfig, Via, is_admin};
+use crate::shown::is_loopback;
+use crate::tls::{hub_id, lan_ipv4, short_fp};
+use crate::{App, Level, now_ns};
+
+fn now_ms() -> i64 {
+    now_ns() / 1_000_000
+}
+
+fn err(status: StatusCode, msg: &str) -> Response {
+    (status, Json(json!({"error": msg}))).into_response()
+}
+
+fn admin(app: &App, addr: SocketAddr, headers: &HeaderMap) -> bool {
+    is_admin(
+        is_loopback(addr.ip()),
+        app.sec.session_valid(headers, now_ms()),
+    )
+}
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/login", get(login_page))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/pair", get(pair_status).post(pair))
+        .route("/api/pair/open", post(pair_open))
+        .route("/api/pair/close", post(pair_close))
+        .route("/api/pair/qr.svg", get(pair_qr))
+        .route("/api/broker", get(broker))
+        .route("/api/devices", get(devices))
+        .route("/api/devices/{id}", delete(revoke_device))
+}
+
+/// Middleware for the management pages: a visitor without a session goes to `/login`.
+pub async fn require_admin_page(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let loopback = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|c| is_loopback(c.0.ip()));
+    if is_admin(loopback, app.sec.session_valid(req.headers(), now_ms())) {
+        return next.run(req).await;
+    }
+    let target = req
+        .uri()
+        .path_and_query()
+        .map_or("/admin", |p| p.as_str())
+        .to_string();
+    Redirect::to(&format!("/login?next={}", pairing::pct_encode(&target))).into_response()
+}
+
+async fn login_page() -> axum::response::Html<&'static str> {
+    axum::response::Html(include_str!("../web/login.html"))
+}
+
+#[derive(Deserialize)]
+struct LoginReq {
+    password: String,
+}
+
+async fn login(State(app): State<Arc<App>>, Json(req): Json<LoginReq>) -> Response {
+    if !app.sec.check_password(&req.password) {
+        // a pause makes guessing slow
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        return err(StatusCode::UNAUTHORIZED, "wrong password");
+    }
+    let token = app.sec.login(now_ms());
+    (
+        [(header::SET_COOKIE, security::set_cookie(&token))],
+        Json(json!({"ok": true})),
+    )
+        .into_response()
+}
+
+async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
+    if let Some(t) = security::cookie_value(&headers, security::COOKIE) {
+        app.sec.logout(t);
+    }
+    (
+        [(header::SET_COOKIE, security::clear_cookie())],
+        Json(json!({"ok": true})),
+    )
+        .into_response()
+}
+
+fn pair_info(cfg: &SecConfig, code: &str, expires_ms: i64) -> Value {
+    let fp = &cfg.identity.fingerprint;
+    let host = lan_ipv4().map_or_else(|| "127.0.0.1".to_string(), |a| a.to_string());
+    json!({
+        "code": code,
+        "expires_ms": expires_ms,
+        "hub_id": hub_id(fp),
+        "short_fp": short_fp(fp),
+        "qr": pairing::qr_text(&host, cfg.tls_port, &hub_id(fp), fp, code, &cfg.name),
+    })
+}
+
+async fn pair_open(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    let Some(cfg) = app.sec.cfg() else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
+    };
+    let st = app
+        .sec
+        .pairing
+        .lock()
+        .unwrap()
+        .open(now_ms(), security::new_code());
+    app.log(Level::Info, "pairing opened for 120 s");
+    Json(pair_info(cfg, &st.code, st.expires_ms)).into_response()
+}
+
+async fn pair_close(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    app.sec.pairing.lock().unwrap().close();
+    app.log(Level::Info, "pairing closed");
+    Json(json!({"open": false})).into_response()
+}
+
+async fn pair_status(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let st = app.sec.pairing.lock().unwrap().status(now_ms());
+    let sf = app.sec.cfg().map(|c| short_fp(&c.identity.fingerprint));
+    let mut v = json!({
+        "open": st.is_some(),
+        "expires_ms": st.as_ref().map(|s| s.expires_ms),
+        "short_fp": sf,
+    });
+    if let Some(s) = st
+        && admin(&app, addr, &headers)
+    {
+        v["code"] = json!(s.code);
+    }
+    Json(v).into_response()
+}
+
+async fn pair_qr(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    let st = app.sec.pairing.lock().unwrap().status(now_ms());
+    let (Some(st), Some(cfg)) = (st, app.sec.cfg()) else {
+        return err(StatusCode::NOT_FOUND, "pairing is closed");
+    };
+    let text = pair_info(cfg, &st.code, st.expires_ms)["qr"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    match pairing::qr_svg(&text) {
+        Ok(svg) => (
+            [
+                (header::CONTENT_TYPE, "image/svg+xml"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            svg,
+        )
+            .into_response(),
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "qr failed"),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct DeviceInfo {
+    name: Option<String>,
+    model: Option<String>,
+    android: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct PairReq {
+    code: String,
+    #[serde(default)]
+    device: DeviceInfo,
+}
+
+fn clip(s: Option<String>, fallback: &str) -> String {
+    s.map(|s| s.chars().take(64).collect::<String>())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+/// `POST /api/pair`, on the TLS port only.
+async fn pair(
+    State(app): State<Arc<App>>,
+    Extension(via): Extension<Via>,
+    Json(req): Json<PairReq>,
+) -> Response {
+    if via != Via::Tls {
+        return err(StatusCode::NOT_FOUND, "pairing is on the TLS port only");
+    }
+    let Some(cfg) = app.sec.cfg() else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
+    };
+    let outcome =
+        app.sec
+            .pairing
+            .lock()
+            .unwrap()
+            .attempt(now_ms(), req.code.trim(), security::ct_eq);
+    match outcome {
+        Outcome::Closed => err(StatusCode::FORBIDDEN, "pairing is not open"),
+        Outcome::LockedOut => err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many wrong codes, open pairing again",
+        ),
+        Outcome::Wrong { left } => {
+            app.log(
+                Level::Warn,
+                format!("wrong pairing code ({left} tries left)"),
+            );
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "wrong code", "left": left})),
+            )
+                .into_response()
+        }
+        Outcome::Paired => {
+            let token = security::new_token();
+            let name = clip(req.device.name, "phone");
+            let model = clip(req.device.model, "");
+            let id = match cfg.devices.add(&name, &model, &token, now_ms()) {
+                Ok(id) => id,
+                Err(e) => {
+                    app.log(Level::Error, format!("saving the device failed: {e}"));
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "could not save the device",
+                    );
+                }
+            };
+            app.log(
+                Level::Info,
+                format!(
+                    "paired {name} ({model}, android {:?}) as {}",
+                    req.device.android,
+                    security::device_label(id)
+                ),
+            );
+            let fp = &cfg.identity.fingerprint;
+            Json(json!({
+                "device_id": security::device_label(id),
+                "token": token,
+                "hub_id": hub_id(fp),
+                "hub_name": cfg.name,
+                "fp": fp,
+                "mqtt": {"port": 8883, "tls": true, "user": "phone",
+                         "password": cfg.mqtt.password("phone")},
+            }))
+            .into_response()
+        }
+    }
+}
+
+async fn broker(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    let Some(cfg) = app.sec.cfg() else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
+    };
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .map(|h| {
+            // drop the port, keep an IPv6 literal's brackets
+            if h.starts_with('[') {
+                h.split_once("]:")
+                    .map_or(h.to_string(), |(a, _)| format!("{a}]"))
+            } else {
+                h.split(':').next().unwrap_or(h).to_string()
+            }
+        })
+        .unwrap_or_else(|| "127.0.0.1".into());
+    Json(json!({
+        "ws_url": format!("ws://{host}:9001"),
+        "user": "admin",
+        "password": cfg.mqtt.password("admin"),
+    }))
+    .into_response()
+}
+
+async fn devices(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    let list = app.sec.cfg().map(|c| c.devices.list()).unwrap_or_default();
+    Json(list).into_response()
+}
+
+async fn revoke_device(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    match security::parse_device_id(&id) {
+        Some(n) if app.sec.revoke(n) => {
+            app.log(Level::Info, format!("device {id} revoked"));
+            Json(json!({"ok": true})).into_response()
+        }
+        _ => err(StatusCode::NOT_FOUND, "no such device"),
+    }
+}

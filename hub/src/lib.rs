@@ -1,20 +1,25 @@
 //! rppg-hub: receives frames from the phone, turns them into heart rate, stores and publishes.
 //! The contract with every other part is docs/PROTOCOL.md.
 
+pub mod api;
 pub mod buzzer;
+pub mod discovery;
 pub mod hubcmd;
 pub mod ingest;
 pub mod live;
 pub mod mqtt;
+pub mod pairing;
 pub mod picture;
 pub mod proto;
 pub mod regions;
 pub mod replay;
+pub mod security;
 pub mod shown;
 pub mod signal;
 pub mod store;
 pub mod study;
 pub mod sysload;
+pub mod tls;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -103,6 +108,8 @@ pub struct App {
     /// `"ok"`, `"none"` or `"denied"` (see buzzer), and whether the SOS alarm is active.
     pub buzzer_status: Mutex<&'static str>,
     pub sos: AtomicBool,
+    /// Pairing, sessions, paired devices (docs/PROTOCOL.md section 15).
+    pub sec: security::Security,
     log_tx: mpsc::Sender<LogLine>,
     log_rx: Mutex<Option<mpsc::Receiver<LogLine>>>,
 }
@@ -143,6 +150,7 @@ impl App {
             buzz_rx: Mutex::new(Some(buzz_rx)),
             buzzer_status: Mutex::new("none"),
             sos: AtomicBool::new(false),
+            sec: security::Security::default(),
             log_tx,
             log_rx: Mutex::new(Some(log_rx)),
         })
@@ -246,6 +254,7 @@ pub fn spawn_stats(app: Arc<App>) {
             payload["preview"] = serde_json::json!(app.preview_active(now_ms));
             payload["buzzer"] = serde_json::json!(*app.buzzer_status.lock().unwrap());
             payload["sos"] = serde_json::json!(app.sos.load(Ordering::SeqCst));
+            payload["pairing"] = serde_json::json!(app.sec.pairing_open(now_ms));
             let _ = app.stats.send(payload);
         }
     });
@@ -269,18 +278,15 @@ fn asset(
     )
 }
 
+/// The routes of the plain listener (8080).
 pub fn router(app: Arc<App>) -> Router {
-    Router::new()
-        .route("/ingest", get(ingest::route))
-        .route("/health", get(|| async { "ok" }))
-        .route(
-            "/",
-            get(|| async { axum::response::Redirect::temporary("/kiosk") }),
-        )
-        .route(
-            "/kiosk",
-            get(|| async { page(include_str!("../web/kiosk.html")) }),
-        )
+    router_via(app, security::Via::Plain)
+}
+
+/// The same routes for the listener the request comes in on.
+pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
+    // Management pages: a visitor without a login goes to /login (loopback is exempt).
+    let pages = Router::new()
         .route(
             "/admin",
             get(|| async { page(include_str!("../web/admin.html")) }),
@@ -297,6 +303,22 @@ pub fn router(app: Arc<App>) -> Router {
             "/system",
             get(|| async { page(include_str!("../web/system.html")) }),
         )
+        .route_layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            api::require_admin_page,
+        ));
+    Router::new()
+        .route("/ingest", get(ingest::route))
+        .route("/health", get(|| async { "ok" }))
+        .route(
+            "/",
+            get(|| async { axum::response::Redirect::temporary("/kiosk") }),
+        )
+        .route(
+            "/kiosk",
+            get(|| async { page(include_str!("../web/kiosk.html")) }),
+        )
+        .merge(pages)
         .route(
             "/diagnostics",
             get(|| async { axum::response::Redirect::temporary("/system") }),
@@ -314,6 +336,8 @@ pub fn router(app: Arc<App>) -> Router {
             "/common.css",
             get(|| async { asset("text/css", include_str!("../web/common.css")) }),
         )
+        .merge(api::routes())
+        .layer(axum::Extension(via))
         .with_state(app)
 }
 
@@ -324,4 +348,19 @@ pub async fn serve(listener: TcpListener, app: Arc<App>) -> std::io::Result<()> 
         router(app).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .await
+}
+
+/// Serves the same routes over TLS with the hub's certificate (8443) until dropped.
+pub async fn serve_tls(
+    listener: std::net::TcpListener,
+    app: Arc<App>,
+    tls: rustls::ServerConfig,
+) -> std::io::Result<()> {
+    listener.set_nonblocking(true)?;
+    let config = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
+    axum_server::tls_rustls::from_tcp_rustls(listener, config)?
+        .serve(
+            router_via(app, security::Via::Tls).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
 }

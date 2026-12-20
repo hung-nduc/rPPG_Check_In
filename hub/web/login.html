@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rPPG hub login</title>
+    <link rel="stylesheet" href="/common.css" />
+    <style>
+      body {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+      }
+      form {
+        width: min(340px, 92vw);
+        background: var(--surface);
+        border-radius: 10px;
+        padding: 20px;
+        display: grid;
+        gap: 12px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 18px;
+      }
+      label {
+        color: var(--ink-2);
+        font-size: 13px;
+      }
+      input,
+      button {
+        font: inherit;
+        padding: 9px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--axis);
+        background: var(--page);
+        color: var(--ink);
+      }
+      button {
+        background: var(--s1);
+        border-color: var(--s1);
+        color: #fff;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+      #error {
+        color: var(--weak);
+        min-height: 1.4em;
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <form id="form">
+      <h1>rPPG hub</h1>
+      <label for="password">Admin password</label>
+      <input id="password" type="password" autocomplete="current-password" autofocus required />
+      <p id="error" role="alert"></p>
+      <button id="go" type="submit">Log in</button>
+    </form>
+    <script>
+      const form = document.getElementById("form");
+      const error = document.getElementById("error");
+      const go = document.getElementById("go");
+      // Only a path on this site: never a full address, never "//host".
+      function target() {
+        const next = new URLSearchParams(location.search).get("next") || "";
+        return next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")
+          ? next
+          : "/admin";
+      }
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        go.disabled = true;
+        try {
+          const r = await fetch("/api/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: document.getElementById("password").value }),
+          });
+          if (r.ok) {
+            location.href = target();
+            return;
+          }
+          error.textContent = r.status === 401 ? "Wrong password." : "Login failed (" + r.status + ").";
+        } catch {
+          error.textContent = "Cannot reach the hub.";
+        }
+        go.disabled = false;
+      });
+    </script>
+  </body>
+</html>
