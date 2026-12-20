@@ -368,12 +368,14 @@ export class Picture {
 }
 
 // ------------------------------------------------------------ management page header
+// The navigation of the Management shell (docs/DESIGN-GUIDELINE.md). The Display is not a page to open from
+// here: "Display preview" shows it inside the shell.
 const PAGES = [
-  ["Kiosk", "/kiosk"],
   ["Session", "/admin"],
   ["Experiments", "/experiments"],
   ["Signal", "/signal"],
   ["System", "/system"],
+  ["Display preview", "/display-preview"],
 ];
 
 /** True when this page is open on the hub's own machine (still needs a login). */
@@ -404,39 +406,62 @@ export async function hubBroker({ redirect = true } = {}) {
   }
 }
 
-function header() {
-  const nav = document.querySelector("nav");
-  if (nav) {
-    nav.textContent = "";
-    for (const [name, href] of PAGES) {
-      const a = document.createElement("a");
-      a.href = href;
-      a.textContent = name;
-      if (location.pathname === href) a.className = "here";
-      nav.append(a);
+/**
+ * Fills the `<header class="shell" id="shell">` of a Management page: the hub's name, the
+ * navigation with the current page marked, the "Camera visible on laptop" badge, the link state
+ * (#broker) and Log out. Every page calls it, so the header is the same on all of them.
+ * Returns the badge element.
+ */
+export function shellHeader() {
+  const root = $("shell");
+  root.textContent = "";
+  const inner = document.createElement("div");
+  inner.className = "shell-in";
+  const brand = document.createElement("span");
+  brand.className = "brand";
+  brand.id = "hubName";
+  brand.textContent = "rPPG hub";
+  const nav = document.createElement("nav");
+  nav.setAttribute("aria-label", "Management");
+  for (const [name, href] of PAGES) {
+    const a = document.createElement("a");
+    a.href = href;
+    a.textContent = name;
+    if (location.pathname === href) {
+      a.className = "here";
+      a.setAttribute("aria-current", "page");
     }
+    nav.append(a);
   }
+  const right = document.createElement("div");
+  right.className = "shell-right";
   const badge = document.createElement("span");
   badge.className = "badge-live";
   badge.textContent = "Camera visible on laptop";
   badge.hidden = true;
-  const small = $("broker");
-  small.parentElement.insertBefore(badge, small);
-  {
-    const out = document.createElement("a");
-    out.href = "/login";
-    out.id = "logout";
-    out.className = "logout";
-    out.textContent = "Log out";
-    out.onclick = async (e) => {
-      e.preventDefault();
-      try {
-        await fetch("/api/logout", { method: "POST" });
-      } catch {}
-      location.href = "/login";
-    };
-    small.parentElement.insertBefore(out, small);
-  }
+  const small = document.createElement("small");
+  small.id = "broker";
+  const out = document.createElement("a");
+  out.href = "/login";
+  out.id = "logout";
+  out.className = "logout";
+  out.textContent = "Log out";
+  out.onclick = async (e) => {
+    e.preventDefault();
+    try {
+      await fetch("/api/logout", { method: "POST" });
+    } catch {}
+    location.href = "/login";
+  };
+  right.append(badge, small, out);
+  inner.append(brand, nav, right);
+  root.append(inner);
+  fetch("/api/pair", { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      if (j?.name) brand.textContent = j.name;
+    })
+    .catch(() => {});
   return badge;
 }
 
@@ -448,8 +473,8 @@ function header() {
  * drops; the text also goes into #broker.
  */
 export async function connectBroker({ onDown } = {}) {
+  const badge = shellHeader();
   const settings = (await hubBroker()) ?? brokerSettings();
-  const badge = header();
   $("url").value = settings.url;
   $("user").value = settings.user;
   $("password").value = settings.password;

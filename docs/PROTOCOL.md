@@ -663,14 +663,14 @@ except where the table says loopback.
 
 | Endpoint | Who may call it |
 | --- | --- |
-| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/common.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
+| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
 | `/kiosk` | Display, Management; anyone else is redirected (307) to `/display-setup` |
 | `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | local (an unpaired Display sets itself up): loopback, or the TLS port; 403 from other addresses on the plain port |
 | `GET /api/display/status` | local, or Management; 401 otherwise |
 | `POST /api/display/leave` | Display (paired); also Management, which has nothing to leave |
 | `GET /api/displays`, `POST /api/displays/lookup`, `POST /api/displays/approve`, `POST /api/displays/<id>/setup`, `DELETE /api/displays/<id>` | Management |
 | `POST /api/login`, `POST /api/logout` | anyone (login is rate limited per address) |
-| `/admin`, `/experiments`, `/signal`, `/system` | Management |
+| `/admin`, `/experiments`, `/signal`, `/system`, `/display-preview` (the Display screen in a frame) | Management |
 | `GET /api/devices`, `DELETE /api/devices/<id>` | Management |
 | `GET`, `POST`, `DELETE /api/tech-pin` | Management |
 | `POST /api/pair/open`, `/api/pair/close`, `/api/pair/kiosk` | Management |

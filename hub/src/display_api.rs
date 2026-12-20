@@ -52,9 +52,16 @@ pub async fn kiosk_page(
     headers: HeaderMap,
 ) -> Response {
     if may(&app, addr, via, &headers, Access::Display) {
+        // A Management session viewing the screen on its own gets a way back (the page shows the
+        // link only outside the preview frame); a paired Display never does.
+        let page = if may(&app, addr, via, &headers, Access::Admin) {
+            include_str!("../web/kiosk.html").replacen("data-mgmt=\"0\"", "data-mgmt=\"1\"", 1)
+        } else {
+            include_str!("../web/kiosk.html").to_string()
+        };
         (
             [(header::CACHE_CONTROL, "no-store")],
-            axum::response::Html(include_str!("../web/kiosk.html")),
+            axum::response::Html(page),
         )
             .into_response()
     } else {

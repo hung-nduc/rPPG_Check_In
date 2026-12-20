@@ -5,8 +5,8 @@
 //!
 //! | Endpoint | Access |
 //! | --- | --- |
-//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/common.*`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
-//! | `/kiosk` | `Display`; without it a redirect to `/display-setup` |
+//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
+//! | `/kiosk` | `Display` (a Management session counts); without it a redirect to `/display-setup` |
 //! | `GET /api/pair` (open, kiosk, expires, short_fp) | `Open`; the `code` field only with `PairingDisplay` |
 //! | `GET /api/pair/qr.svg` | `PairingDisplay`: admin, or a paired Display while pairing is shown on the kiosk |
 //! | `GET /api/broker` | admin session: `admin` MQTT login; paired Display (token, from this machine or on the TLS port): `display` login; else 401 |
@@ -14,7 +14,7 @@
 //! | `GET /api/display/status` | this machine, the TLS port, or an admin session |
 //! | `POST /api/display/leave` | `Display` |
 //! | `GET /api/displays`, `POST /api/displays/lookup`, `/approve`, `/{id}/setup`, `DELETE /api/displays/{id}` | `Admin` |
-//! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/admin`, `/experiments`, `/signal`, `/system` | `Admin` |
+//! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/admin`, `/experiments`, `/signal`, `/system`, `/display-preview` | `Admin` |
 //! | `POST /api/pair` | the phone, with the pairing code, on the TLS port only |
 //! | `/ingest` | paired phone token; loopback on the plain port (fake phone, tests) |
 //! | `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (PROTOCOL 11); a Display on another machine gets points only |
@@ -254,7 +254,9 @@ async fn pair_status(
         (p.status(now_ms()), p.on_kiosk(now_ms()))
     };
     let sf = app.sec.cfg().map(|c| short_fp(&c.identity.fingerprint));
+    let name = app.sec.cfg().map(|c| c.name.clone());
     let mut v = json!({
+        "name": name,
         "open": st.is_some(),
         "kiosk": on_kiosk,
         "expires_ms": st.as_ref().map(|s| s.expires_ms),

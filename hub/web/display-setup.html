@@ -4,145 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Display Service: pairing with a hub</title>
-    <link rel="stylesheet" href="/common.css" />
-    <style>
-      /* Sized for a 1024x768 panel, read from a metre away, driven by a controller or a finger. */
-      body {
-        min-height: 100vh;
-        font-size: 24px;
-        overflow-x: hidden;
-      }
-      .wrap {
-        max-width: 960px;
-        margin: 0 auto;
-        padding: 18px 32px 80px;
-      }
-      h1 {
-        font-size: 36px;
-        margin: 0 0 2px;
-        display: block;
-      }
-      h2 {
-        font-size: 24px;
-        font-weight: 600;
-        color: var(--ink-2);
-        margin: 0 0 6px;
-        text-transform: none;
-        letter-spacing: 0;
-      }
-      #lead {
-        color: var(--ink-2);
-        margin: 0 0 10px;
-      }
-      #note {
-        min-height: 1.4em;
-        margin: 0 0 14px;
-        color: var(--fair);
-      }
-      #note.bad {
-        color: var(--weak);
-      }
-      #menu {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        display: grid;
-        gap: 12px;
-      }
-      #menu button {
-        width: 100%;
-        min-height: 76px;
-        text-align: left;
-        font: inherit;
-        font-size: 28px;
-        color: var(--ink);
-        background: var(--surface);
-        border: 2px solid var(--axis);
-        border-radius: 12px;
-        padding: 12px 22px;
-        cursor: pointer;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 16px;
-      }
-      #menu button small {
-        display: block;
-        color: var(--ink-2);
-        font-size: 20px;
-        margin-top: 2px;
-      }
-      #menu .tag {
-        font-size: 18px;
-        font-weight: 600;
-        border-radius: 999px;
-        padding: 4px 14px;
-        background: var(--s3);
-        color: #fff;
-        white-space: nowrap;
-      }
-      #menu .tag.open {
-        background: var(--fair);
-        color: #000;
-      }
-      /* the focus ring: thick, bright, and offset so it is seen on the dark page */
-      #menu button:focus,
-      #menu button.sel {
-        outline: 6px solid var(--s1);
-        outline-offset: 3px;
-        background: #22303f;
-        border-color: var(--s1);
-      }
-      #info {
-        background: var(--surface);
-        border-radius: 12px;
-        padding: 12px 24px;
-        margin: 0 0 12px;
-      }
-      #info[hidden] {
-        display: none;
-      }
-      #code {
-        font-size: 96px;
-        line-height: 1.05;
-        font-weight: 700;
-        letter-spacing: 0.1em;
-        font-variant-numeric: tabular-nums;
-        margin: 6px 0;
-      }
-      #fp {
-        font-size: 52px;
-        font-weight: 700;
-        letter-spacing: 0.08em;
-        font-variant-numeric: tabular-nums;
-        color: var(--s1);
-      }
-      #info p {
-        margin: 6px 0 0;
-      }
-      #info .small {
-        color: var(--ink-2);
-        font-size: 20px;
-      }
-      #pad {
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        padding: 12px 32px;
-        background: #000;
-        color: var(--ink-2);
-        font-size: 18px;
-        display: flex;
-        justify-content: space-between;
-        gap: 16px;
-      }
-      #pad b {
-        color: var(--ink);
-      }
-    </style>
+    <link rel="stylesheet" href="/base.css" />
+    <link rel="stylesheet" href="/display.css" />
   </head>
-  <body>
+  <body class="setup">
     <div class="wrap">
       <h1>Display Service</h1>
       <h2 id="title">Pairing with a hub</h2>
@@ -150,9 +15,9 @@
       <p id="note" role="status"></p>
       <div id="info" hidden>
         <div class="small" id="codeLabel">Code</div>
-        <div id="code">------</div>
+        <div id="code" class="hero">------</div>
         <div class="small">Hub fingerprint</div>
-        <div id="fp">---- ----</div>
+        <div id="fp" class="value">---- ----</div>
         <p>
           Enter this code in Management: <b>System, Displays, Add a display</b>. Check that the
           fingerprint there matches the one above.

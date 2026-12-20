@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>rPPG session</title>
-    <link rel="stylesheet" href="/common.css" />
+    <link rel="stylesheet" href="/base.css" />
+    <link rel="stylesheet" href="/management.css" />
     <style>
       #log {
         height: 180px;
@@ -26,7 +27,6 @@
         gap: 10px;
       }
       .trio .big {
-        font-size: 32px;
       }
       .modes {
         display: grid;
@@ -59,29 +59,15 @@
         background: #0f0f0f;
         border-radius: 6px;
         padding: 6px 8px;
-        font-size: 13px;
       }
       input[type="range"] {
-        width: 100%;
-        padding: 0;
-        accent-color: var(--s1);
-      }
-      .check {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        color: var(--ink);
-        font-size: 14px;
       }
     </style>
   </head>
   <body>
-    <main>
-      <h1>
-        rPPG session
-        <nav></nav>
-        <small id="broker"></small>
-      </h1>
+    <header class="shell" id="shell"></header>
+    <main class="page">
+      <h1 class="page-title">Session</h1>
 
       <section class="w12">
         <h2>Devices</h2>

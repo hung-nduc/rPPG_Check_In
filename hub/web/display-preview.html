@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rPPG display preview</title>
+    <link rel="stylesheet" href="/base.css" />
+    <link rel="stylesheet" href="/management.css" />
+  </head>
+  <body>
+    <header class="shell" id="shell"></header>
+    <main class="page">
+      <h1 class="page-title">Display preview</h1>
+      <p class="preview-note" id="previewNote">
+        Preview: this is what the Display screen shows, drawn at 1024 x 768 and scaled to fit. It
+        is a live view only; the controller and the touch screen work on the screen itself.
+      </p>
+      <div class="preview-box" id="box">
+        <iframe
+          id="frame"
+          src="/kiosk"
+          title="Display screen preview (1024 x 768)"
+          tabindex="-1"
+          scrolling="no"
+        ></iframe>
+      </div>
+    </main>
+    <script type="module">
+      import { $, shellHeader } from "./common.js";
+      shellHeader();
+      // The frame is always 1024 x 768 inside; the box only scales it, so the aspect never changes.
+      const box = $("box");
+      const frame = $("frame");
+      const fit = () => {
+        frame.style.transform = `scale(${box.clientWidth / 1024})`;
+      };
+      new ResizeObserver(fit).observe(box);
+      fit();
+    </script>
+  </body>
+</html>

@@ -579,7 +579,13 @@ const ADMIN_APIS: [(&str, &str); 11] = [
 async fn loopback_without_a_session_is_refused() {
     let h = start("loopback", false).await;
     let p = h.plain;
-    for page in ["/system", "/admin", "/signal", "/experiments"] {
+    for page in [
+        "/system",
+        "/admin",
+        "/signal",
+        "/experiments",
+        "/display-preview",
+    ] {
         let r = plain(LOOP, p, "GET", page, &[], None).await;
         assert!(matches!(r.status, 303 | 307), "{page}: {}", r.status);
         assert_eq!(
@@ -628,7 +634,9 @@ async fn loopback_without_a_session_is_refused() {
         "/display-nav.js",
         "/common.js",
         "/mqtt-lite.js",
-        "/common.css",
+        "/base.css",
+        "/management.css",
+        "/display.css",
         "/health",
     ] {
         assert_eq!(
@@ -748,8 +756,11 @@ async fn management_works_over_tls() {
         "/experiments",
         "/signal",
         "/system",
+        "/display-preview",
         "/common.js",
-        "/common.css",
+        "/base.css",
+        "/management.css",
+        "/display.css",
     ] {
         let r = t("GET", path, vec![("Cookie", session.clone())], None).await;
         assert_eq!(r.status, 200, "{path}");
@@ -1074,6 +1085,121 @@ async fn display_role_sees_pairing_only_when_shown_on_the_kiosk() {
     let b = adm(&h, "GET", "/api/broker").await.json();
     assert_eq!(b["user"], "admin");
     assert_eq!(b["password"], secrets.password("admin").unwrap());
+}
+
+/// The Display preview is a Management page that frames `/kiosk`; the style sheets are open (the
+/// login page and an unpaired Display need them); nothing in Management links to `/kiosk`; and
+/// only a Management session viewing `/kiosk` on its own is given a way back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn display_preview_page_styles_and_the_way_back() {
+    let h = start("preview", false).await;
+    let p = h.plain;
+    let dc = pair_display(&h).await;
+    // the page needs a session, like every Management page
+    let r = plain(LOOP, p, "GET", "/display-preview", &[], None).await;
+    assert!(matches!(r.status, 303 | 307), "{}", r.status);
+    assert_eq!(r.header("location"), Some("/login?next=%2Fdisplay-preview"));
+    let r = plain(LOOP, p, "GET", "/display-preview", &[("Cookie", &dc)], None).await;
+    assert!(
+        matches!(r.status, 303 | 307),
+        "a paired Display is no Management"
+    );
+    let r = adm(&h, "GET", "/display-preview").await;
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("src=\"/kiosk\"") && r.body.contains("1024"));
+    assert!(r.body.contains("/management.css"));
+    // an admin session is enough for the frame's content; it gets the way back, a Display does not
+    let k = adm(&h, "GET", "/kiosk").await;
+    assert_eq!(k.status, 200);
+    assert!(k.body.contains("data-mgmt=\"1\""));
+    let k = plain(LOOP, p, "GET", "/kiosk", &[("Cookie", &dc)], None).await;
+    assert_eq!(k.status, 200);
+    assert!(k.body.contains("data-mgmt=\"0\"") && !k.body.contains("data-mgmt=\"1\""));
+    // style sheets: open, as CSS, with no session and no token
+    for (path, marker) in [
+        ("/base.css", "--good"),
+        ("/management.css", ".shell"),
+        ("/display.css", "body.setup"),
+    ] {
+        let r = plain(LOOP, p, "GET", path, &[], None).await;
+        assert_eq!(r.status, 200, "{path}");
+        assert!(r.header("content-type").unwrap().starts_with("text/css"));
+        assert!(r.body.contains(marker), "{path}");
+    }
+    // the pages of the navigation use the shell; none links to /kiosk
+    for path in [
+        "/admin",
+        "/experiments",
+        "/signal",
+        "/system",
+        "/display-preview",
+    ] {
+        let b = adm(&h, "GET", path).await.body;
+        assert!(
+            b.contains("id=\"shell\"") && b.contains("/management.css"),
+            "{path}"
+        );
+        assert!(!b.contains("href=\"/kiosk\""), "{path} links to /kiosk");
+    }
+    let js = plain(LOOP, p, "GET", "/common.js", &[], None).await.body;
+    assert!(js.contains("\"/display-preview\"") && !js.contains("[\"Kiosk\""));
+    let login = plain(LOOP, p, "GET", "/login", &[], None).await.body;
+    assert!(login.contains("/base.css") && login.contains("/management.css"));
+}
+
+/// The design tokens (docs/DESIGN-GUIDELINE.md) live in `hub/web/*.css`; the two desktop apps' own pages
+/// carry a copy. A drifted value in the copy fails here.
+#[test]
+fn design_tokens_are_shared() {
+    fn tokens(css: &str) -> Vec<(String, String)> {
+        let root = css
+            .split(":root {")
+            .nth(1)
+            .expect(":root")
+            .split('}')
+            .next()
+            .unwrap();
+        root.lines()
+            .filter_map(|l| {
+                let l = l.trim();
+                let (k, v) = l.strip_prefix("--")?.split_once(':')?;
+                Some((k.to_string(), v.trim().trim_end_matches(';').to_string()))
+            })
+            .collect()
+    }
+    let read = |p: &str| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{p}: {e}"));
+    let base = tokens(&read("web/base.css"));
+    assert!(base.len() > 30, "tokens found: {}", base.len());
+    // Management app: base tokens and the management sizes
+    let mg_app = read("../management-app/ui/app.css");
+    let mut want = base.clone();
+    want.extend(tokens(&read("web/management.css")));
+    let have: Vec<_> = mg_app
+        .split(":root {")
+        .skip(1)
+        .flat_map(|b| tokens(&format!(":root {{{b}")))
+        .collect();
+    for (k, v) in &want {
+        assert!(
+            have.contains(&(k.clone(), v.clone())),
+            "management-app: --{k}: {v}"
+        );
+    }
+    // Display app: base tokens and the display scale
+    let d_app = read("../display-app/ui/app.css");
+    let mut want = base;
+    want.extend(tokens(&read("web/display.css")));
+    let have: Vec<_> = d_app
+        .split(":root {")
+        .skip(1)
+        .flat_map(|b| tokens(&format!(":root {{{b}")))
+        .collect();
+    for (k, v) in &want {
+        assert!(
+            have.contains(&(k.clone(), v.clone())),
+            "display-app: --{k}: {v}"
+        );
+    }
 }
 
 /// An unpaired page on this machine gets the setup page and its APIs, and nothing else.

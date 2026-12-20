@@ -4,78 +4,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>rPPG experiments</title>
-    <link rel="stylesheet" href="/common.css" />
+    <link rel="stylesheet" href="/base.css" />
+    <link rel="stylesheet" href="/management.css" />
     <style>
-      main {
-        max-width: 1392px;
+      main.stack > section,
+      .two > section {
         display: flex;
         flex-direction: column;
-        gap: 14px;
-        padding: 20px 24px;
+        gap: var(--sp-3);
       }
-      h1 {
-        font-size: 20px;
-        gap: 16px;
-        flex-wrap: wrap;
-      }
-      h1 nav {
-        font-size: 15px;
-        gap: 20px;
-      }
-      section {
-        padding: 16px 18px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-      }
-      h2 {
+      main.stack > section > h2,
+      .two > section > h2 {
         margin: 0;
-        letter-spacing: 0.05em;
-      }
-      .two {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 14px;
-      }
-      .fields {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 12px;
-      }
-      .fields .span2 {
-        grid-column: span 2;
-      }
-      .fields input,
-      .fields select {
-        font-size: 14px;
-        padding: 10px;
-      }
-      input[type="checkbox"] {
-        width: 18px;
-        height: 18px;
-        padding: 0;
-        accent-color: var(--s1);
-        flex: none;
-      }
-      label.check {
-        display: flex;
-        gap: 10px;
-        align-items: center;
-        min-height: 28px;
-        color: var(--ink);
-        font-size: 14px;
-      }
-      button {
-        min-height: 44px;
-        padding: 10px 14px;
-      }
-      button.primary {
-        font-weight: 600;
-        padding: 10px 18px;
-      }
-      button.danger {
-        color: #ff9b9b;
-        border-color: #6b3434;
       }
       .checks {
         display: grid;
@@ -96,27 +36,11 @@
         stroke-linecap: round;
         stroke-linejoin: round;
       }
-      .head {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 12px;
-      }
-      .btns {
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-        align-items: center;
-      }
       .count {
         display: flex;
         align-items: baseline;
         gap: 14px;
         flex-wrap: wrap;
-      }
-      .count .big {
-        font-size: 44px;
       }
       .line {
         position: relative;
@@ -181,30 +105,8 @@
       .steps code {
         color: #c9c9c9;
       }
-      .note {
-        margin: 0;
-        color: var(--ink-2);
-        font-size: 13px;
-        line-height: 1.5;
-      }
-      .ok {
-        color: var(--good);
-      }
-      .bad {
-        color: var(--weak);
-      }
-      .warn {
-        color: var(--fair);
-      }
-      .ack {
-        min-height: 18px;
-        font-size: 13px;
-        margin: 0;
-      }
       .marks input {
         width: 240px;
-        font-size: 14px;
-        padding: 10px;
       }
       .main2 {
         display: grid;
@@ -261,11 +163,6 @@
         background: #1f3a2a;
         color: var(--ink);
       }
-      progress {
-        width: 100%;
-        height: 8px;
-        accent-color: var(--s1);
-      }
       @media (max-width: 1000px) {
         .two,
         .main2,
@@ -277,12 +174,9 @@
     </style>
   </head>
   <body>
-    <main>
-      <h1>
-        rPPG experiments
-        <nav></nav>
-        <small id="broker"></small>
-      </h1>
+    <header class="shell" id="shell"></header>
+    <main class="page stack">
+      <h1 class="page-title">Experiments</h1>
 
       <div class="two">
         <section>
@@ -386,12 +280,12 @@
           this page can be closed or reloaded during a study.
         </p>
         <div class="btns marks">
-          <span class="muted" style="font-size: 12px">Add a mark:</span>
+          <span class="muted small">Add a mark:</span>
           <button data-mark="sneeze">Sneeze</button>
           <button data-mark="someone behind">Someone behind</button>
           <button data-mark="lock lost">Lock lost</button>
           <label style="display: flex; flex-direction: row; gap: 8px; align-items: center"
-            ><span style="font-size: 12px">Note</span
+            ><span class="small">Note</span
             ><input id="note" placeholder="free text, Enter to add" autocomplete="off"
           /></label>
         </div>

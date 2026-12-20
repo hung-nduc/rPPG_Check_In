@@ -314,6 +314,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             "/system",
             get(|| async { page(include_str!("../web/system.html")) }),
         )
+        .route(
+            "/display-preview",
+            get(|| async { page(include_str!("../web/display-preview.html")) }),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             app.clone(),
             api::require_admin_page,
@@ -349,8 +353,16 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             get(|| async { asset("text/javascript", include_str!("../web/common.js")) }),
         )
         .route(
-            "/common.css",
-            get(|| async { asset("text/css", include_str!("../web/common.css")) }),
+            "/base.css",
+            get(|| async { asset("text/css", include_str!("../web/base.css")) }),
+        )
+        .route(
+            "/management.css",
+            get(|| async { asset("text/css", include_str!("../web/management.css")) }),
+        )
+        .route(
+            "/display.css",
+            get(|| async { asset("text/css", include_str!("../web/display.css")) }),
         )
         .merge(api::routes())
         .layer(axum::Extension(via))

@@ -4,57 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>rPPG hub login</title>
-    <link rel="stylesheet" href="/common.css" />
-    <style>
-      body {
-        min-height: 100vh;
-        display: grid;
-        place-items: center;
-      }
-      form {
-        width: min(340px, 92vw);
-        background: var(--surface);
-        border-radius: 10px;
-        padding: 20px;
-        display: grid;
-        gap: 12px;
-      }
-      h1 {
-        margin: 0;
-        font-size: 18px;
-      }
-      label {
-        color: var(--ink-2);
-        font-size: 13px;
-      }
-      input,
-      button {
-        font: inherit;
-        padding: 9px 10px;
-        border-radius: 6px;
-        border: 1px solid var(--axis);
-        background: var(--page);
-        color: var(--ink);
-      }
-      button {
-        background: var(--s1);
-        border-color: var(--s1);
-        color: #fff;
-        font-weight: 600;
-        cursor: pointer;
-      }
-      button:disabled {
-        opacity: 0.6;
-        cursor: wait;
-      }
-      #error {
-        color: var(--weak);
-        min-height: 1.4em;
-        margin: 0;
-      }
-    </style>
+    <link rel="stylesheet" href="/base.css" />
+    <link rel="stylesheet" href="/management.css" />
   </head>
-  <body>
+  <body class="login">
     <form id="form">
       <h1>rPPG hub</h1>
       <label for="user">Username</label>
@@ -62,7 +15,7 @@
       <label for="password">Password</label>
       <input id="password" type="password" autocomplete="current-password" autofocus required />
       <p id="error" role="alert"></p>
-      <button id="go" type="submit">Log in</button>
+      <button id="go" class="primary" type="submit">Log in</button>
     </form>
     <script>
       const form = document.getElementById("form");

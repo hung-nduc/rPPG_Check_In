@@ -1,0 +1,274 @@
+/* rPPG design foundations, shared by every screen (docs/DESIGN-GUIDELINE.md).
+   Tokens, reset and the components that look the same on Management and Display.
+   Page shell and sizes: management.css (desktop) or display.css (1024x768 screen). */
+:root {
+  /* surfaces and text (the phone app's dark palette, ui/Theme.kt) */
+  --page: #0b0b0b;
+  --surface: #191919;
+  --raised: #232323;
+  --nav: #151515;
+  --line: #2a2a2a;
+  --grid: #303030;
+  --axis: #474747;
+  --ink: #efefef;
+  --ink-2: #9c9c9c;
+  --ink-3: #c9c9c9;
+
+  /* series colours for charts */
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+
+  /* status: good / fair / weak */
+  --good: #0aac23;
+  --fair: #fbb315;
+  --weak: #dc3c3d;
+  --good-bg: #1f3a2a;
+  --fair-bg: #3a2e0a;
+  --weak-bg: #2a1d1d;
+  --info-bg: #1f2a36;
+  --fair-ink: #fbe3a6;
+  --weak-ink: #f0a0a0;
+
+  /* buttons (white text on each) */
+  --btn: #2a2a2a;
+  --btn-green: #0b7d1c;
+  --btn-blue: #1f6fc2;
+  --btn-orange: #c2521a;
+  --btn-red: #b83233;
+  --btn-teal: #00806a;
+  --btn-grey: #3a3a3a;
+
+  --focus: #338ced;
+
+  /* type */
+  --font: system-ui, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, Consolas, monospace;
+
+  /* spacing (px) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* radius */
+  --r-ctl: 6px;
+  --r-card: 10px;
+  --r-big: 14px;
+  --r-pill: 999px;
+
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font);
+}
+a {
+  color: inherit;
+}
+
+/* focus: always visible when it came from a key or a controller */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* text */
+.muted {
+  color: var(--ink-2);
+}
+.ok {
+  color: var(--good);
+}
+.warn {
+  color: var(--fair);
+}
+.bad {
+  color: var(--weak);
+}
+.tabular,
+.big,
+table {
+  font-variant-numeric: tabular-nums;
+}
+code,
+pre {
+  font-family: var(--mono);
+}
+
+/* controls */
+input,
+select,
+button,
+textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--raised);
+  border: 1px solid var(--axis);
+  border-radius: var(--r-ctl);
+}
+button {
+  cursor: pointer;
+  background: var(--btn);
+}
+button.primary {
+  background: var(--btn-blue);
+  border-color: var(--btn-blue);
+  color: #fff;
+  font-weight: 600;
+}
+button.good {
+  background: var(--btn-green);
+  border-color: var(--btn-green);
+  color: #fff;
+}
+button.danger {
+  background: var(--btn-red);
+  border-color: var(--btn-red);
+  color: #fff;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  padding: 0;
+  accent-color: var(--s1);
+}
+input[type="checkbox"],
+input[type="radio"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+input[type="range"] {
+  width: 100%;
+}
+progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--s1);
+}
+
+/* status dot and chip */
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ink-2);
+  flex: none;
+}
+.dot.on {
+  background: var(--good);
+}
+.dot.off {
+  background: var(--weak);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* segmented choice */
+.seg {
+  display: inline-flex;
+  background: var(--page);
+  border-radius: 8px;
+  padding: 3px;
+}
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  border-radius: var(--r-ctl);
+}
+.seg button[aria-pressed="true"] {
+  background: var(--btn-blue);
+  color: #fff;
+  font-weight: 600;
+}
+
+/* on/off switch */
+.sw {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.sw input {
+  appearance: none;
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--r-pill);
+  background: var(--btn-grey);
+  border: 0;
+  position: relative;
+  cursor: pointer;
+  flex: none;
+}
+.sw input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left 0.15s;
+}
+.sw input:checked {
+  background: var(--weak);
+}
+.sw input:checked::after {
+  left: 21px;
+}
+
+/* charts (common.js draws into them) */
+.chart {
+  position: relative;
+  height: 220px;
+}
+.chart canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.legend {
+  display: flex;
+  gap: 14px;
+  color: var(--ink-2);
+  margin-bottom: var(--sp-1);
+}
+.legend i {
+  display: inline-block;
+  width: 14px;
+  height: 2px;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.tip {
+  position: absolute;
+  pointer-events: none;
+  background: var(--raised);
+  border: 1px solid var(--axis);
+  border-radius: var(--r-ctl);
+  padding: 4px 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

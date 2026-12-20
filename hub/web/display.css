@@ -1,0 +1,192 @@
+/* Display: the kiosk screen, 1024x768, read from about a metre, driven by a game controller
+   (docs/DESIGN-GUIDELINE.md, "Display"). No navigation, no header chrome: one task per screen.
+   Tokens come from base.css; this file adds the large type scale, the controller focus state and
+   the setup screens. The kiosk page keeps its own layout rules and uses these tokens. */
+:root {
+  --d-cap: 18px;
+  --d-small: 20px;
+  --d-body: 24px;
+  --d-item: 28px;
+  --d-title: 36px;
+  --d-value: 52px;
+  --d-hero: 96px;
+  --d-focus: 6px;
+  --r-item: 12px;
+}
+body {
+  font: var(--d-body) / 1.35 var(--font);
+}
+/* the kiosk page: a fixed stage, nothing scrolls */
+body.kiosk {
+  font: 16px/normal var(--font);
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+html:has(body.kiosk) {
+  height: 100%;
+}
+
+/* "Back to Management": only when a Management session views this page on its own (kiosk.html) */
+.mgmt-back {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 10px;
+  z-index: 40;
+  display: none;
+  font-size: var(--d-cap);
+  color: var(--ink);
+  background: rgba(0, 0, 0, 0.75);
+  border: 1px solid var(--axis);
+  border-radius: var(--r-pill);
+  padding: 4px 14px;
+  text-decoration: none;
+}
+body[data-mgmt="1"].top .mgmt-back {
+  display: block;
+}
+
+/* setup screens: hub choice, pairing code, messages */
+body.setup {
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+body.setup * {
+  cursor: none !important;
+}
+body.setup .wrap {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 18px 32px 80px;
+}
+body.setup h1 {
+  font-size: var(--d-title);
+  margin: 0 0 2px;
+}
+body.setup h2 {
+  font-size: var(--d-body);
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 0 0 6px;
+}
+body.setup #lead {
+  color: var(--ink-2);
+  margin: 0 0 10px;
+}
+body.setup #note {
+  min-height: 1.4em;
+  margin: 0 0 14px;
+  color: var(--fair);
+}
+body.setup #note.bad {
+  color: var(--weak);
+}
+body.setup #menu {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-3);
+}
+body.setup #menu button {
+  width: 100%;
+  min-height: 76px;
+  text-align: left;
+  font: inherit;
+  font-size: var(--d-item);
+  color: var(--ink);
+  background: var(--surface);
+  border: 2px solid var(--axis);
+  border-radius: var(--r-item);
+  padding: var(--sp-3) 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-4);
+}
+body.setup #menu button small {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--d-small);
+  margin-top: 2px;
+}
+body.setup .tag {
+  font-size: var(--d-cap);
+  font-weight: 600;
+  border-radius: var(--r-pill);
+  padding: 4px 14px;
+  background: var(--btn-teal);
+  color: #fff;
+  white-space: nowrap;
+}
+body.setup .tag.here {
+  background: var(--btn-blue);
+}
+body.setup .tag.open {
+  background: var(--fair);
+  color: #000;
+}
+/* the focus ring: thick, bright and offset, so it is seen on the dark screen from a metre away */
+body.setup #menu button:focus,
+body.setup #menu button.sel {
+  outline: var(--d-focus) solid var(--focus);
+  outline-offset: 3px;
+  background: var(--info-bg);
+  border-color: var(--focus);
+}
+body.setup #info {
+  background: var(--surface);
+  border-radius: var(--r-item);
+  padding: var(--sp-3) var(--sp-5);
+  margin: 0 0 var(--sp-3);
+}
+body.setup #info[hidden] {
+  display: none;
+}
+body.setup #info p {
+  margin: 6px 0 0;
+}
+body.setup #info .small {
+  color: var(--ink-2);
+  font-size: var(--d-small);
+}
+body.setup .hero {
+  font-size: var(--d-hero);
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  margin: 6px 0;
+}
+body.setup .value {
+  font-size: var(--d-value);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: var(--s1);
+}
+body.setup .groups {
+  font-size: 22px;
+  letter-spacing: 0.05em;
+  font-family: var(--mono);
+  color: var(--ink-2);
+  word-spacing: 0.4em;
+}
+/* controller legend, fixed at the bottom */
+body.setup #pad {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--sp-3) var(--sp-6);
+  background: #000;
+  color: var(--ink-2);
+  font-size: var(--d-cap);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+body.setup #pad b {
+  color: var(--ink);
+}

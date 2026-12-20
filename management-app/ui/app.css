@@ -1,66 +1,137 @@
+/* Management app's own pages (hub choice, About, plain-HTTP warning). The same tokens and the
+   same sizes as the hub's Management pages (hub/web/base.css, management.css; docs/DESIGN-GUIDELINE.md):
+   dark, 14 px text, 20 px titles, 32 px controls, cards of --surface with 10 px corners. A test in
+   the hub (tests/security_e2e.rs, design_tokens_are_shared) fails if the token values drift apart. */
 :root {
-  color-scheme: light dark;
-  --bg: #f4f6fa;
-  --card: #fff;
-  --ink: #17202f;
-  --muted: #5d6b82;
-  --line: #cdd5e2;
-  --accent: #2b6cd9;
-  --bad: #b3261e;
+  /* surfaces and text (the phone app's dark palette, ui/Theme.kt) */
+  --page: #0b0b0b;
+  --surface: #191919;
+  --raised: #232323;
+  --nav: #151515;
+  --line: #2a2a2a;
+  --grid: #303030;
+  --axis: #474747;
+  --ink: #efefef;
+  --ink-2: #9c9c9c;
+  --ink-3: #c9c9c9;
+
+  /* series colours for charts */
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+
+  /* status: good / fair / weak */
+  --good: #0aac23;
+  --fair: #fbb315;
+  --weak: #dc3c3d;
+  --good-bg: #1f3a2a;
+  --fair-bg: #3a2e0a;
+  --weak-bg: #2a1d1d;
+  --info-bg: #1f2a36;
+  --fair-ink: #fbe3a6;
+  --weak-ink: #f0a0a0;
+
+  /* buttons (white text on each) */
+  --btn: #2a2a2a;
+  --btn-green: #0b7d1c;
+  --btn-blue: #1f6fc2;
+  --btn-orange: #c2521a;
+  --btn-red: #b83233;
+  --btn-teal: #00806a;
+  --btn-grey: #3a3a3a;
+
+  --focus: #338ced;
+
+  /* type */
+  --font: system-ui, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, Consolas, monospace;
+
+  /* spacing (px) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* radius */
+  --r-ctl: 6px;
+  --r-card: 10px;
+  --r-big: 14px;
+  --r-pill: 999px;
+
+  color-scheme: dark;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #131a26;
-    --card: #1c2535;
-    --ink: #e8edf6;
-    --muted: #93a1ba;
-    --line: #34415a;
-    --accent: #5a9bff;
-    --bad: #ff8a80;
-  }
+:root {
+  --fs-small: 12px;
+  --fs-body: 14px;
+  --fs-title: 20px;
+  --fs-stat: 32px;
+  --content-max: 1280px;
+  --ctl-h: 32px;
+  --shell-h: 48px;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
 }
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--page);
   color: var(--ink);
-  font: 15px/1.5 system-ui, "Segoe UI", sans-serif;
+  font: var(--fs-body) / 1.45 var(--font);
+}
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 main {
   max-width: 44rem;
   margin: 0 auto;
-  padding: 20px 24px 40px;
+  padding: var(--sp-5);
 }
 h1 {
-  font-size: 22px;
-  margin: 8px 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  margin: 0 0 var(--sp-3);
 }
 h2 {
-  font-size: 16px;
-  margin: 20px 0 8px;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin: var(--sp-5) 0 var(--sp-2);
+}
+p {
+  margin: 0 0 var(--sp-2);
 }
 .muted {
-  color: var(--muted);
+  color: var(--ink-2);
 }
 .small {
-  font-size: 13px;
+  font-size: var(--fs-small);
 }
 .mono {
-  font-family: Consolas, monospace;
+  font-family: var(--mono);
   word-break: break-all;
 }
 .row {
   display: flex;
-  gap: 8px;
+  gap: var(--sp-2);
   align-items: center;
   flex-wrap: wrap;
 }
 button,
 input {
   font: inherit;
-  padding: 8px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--card);
+  min-height: var(--ctl-h);
+  padding: 4px 10px;
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--axis);
+  background: var(--raised);
   color: var(--ink);
 }
 input {
@@ -69,70 +140,74 @@ input {
 }
 button {
   cursor: pointer;
+  background: var(--btn);
 }
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--btn-blue);
+  border-color: var(--btn-blue);
   color: #fff;
   font-weight: 600;
 }
 button.danger {
-  background: var(--bad);
-  border-color: var(--bad);
+  background: var(--btn-red);
+  border-color: var(--btn-red);
   color: #fff;
 }
 button:disabled {
-  opacity: 0.6;
+  opacity: 0.5;
   cursor: wait;
 }
 .list {
   list-style: none;
   padding: 0;
-  margin: 8px 0;
+  margin: var(--sp-2) 0;
   display: grid;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .list button {
   width: 100%;
   text-align: left;
   display: grid;
   gap: 2px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface);
 }
 .list .id {
-  font-family: Consolas, monospace;
-  color: var(--muted);
-  font-size: 13px;
+  font-family: var(--mono);
+  color: var(--ink-2);
+  font-size: var(--fs-small);
 }
 .big {
-  font: 700 44px/1.1 Consolas, monospace;
+  font: 700 44px/1.1 var(--mono);
   letter-spacing: 0.08em;
-  margin: 12px 0;
+  margin: var(--sp-3) 0;
   text-align: center;
 }
 .groups {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
-  font: 18px Consolas, monospace;
+  font: 18px var(--mono);
   text-align: center;
 }
 .groups span {
-  background: var(--card);
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--r-ctl);
   padding: 4px 0;
 }
 .groups span.first {
-  border-color: var(--accent);
+  border-color: var(--s1);
   font-weight: 700;
 }
 .error {
-  color: var(--bad);
+  color: var(--weak);
   min-height: 1.4em;
 }
 .warn {
-  border: 2px solid var(--bad);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 14px 0;
+  background: var(--weak-bg);
+  border: 2px solid var(--weak);
+  border-radius: var(--r-card);
+  padding: var(--sp-3) var(--sp-4);
+  margin: var(--sp-4) 0;
 }

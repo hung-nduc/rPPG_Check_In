@@ -19,7 +19,7 @@ Four services, and who may use what:
 | --- | --- | --- |
 | **Hub** | Processing, saving, managing: receives frames, computes heart rate, stores sessions, pairs phones, serves the pages and the API | The kiosk PC. During development: the laptop |
 | **Display** | The kiosk screen: the **Display app** (`display-app/`, Tauri, full screen; step 9 below) showing the Hub's `/kiosk` page, with no keyboard, so no login; it is **paired** once with a code (below) and then proves itself with a token that the app keeps in its data folder | The kiosk PC (the Hub is on the same machine and the app reaches it at `127.0.0.1`), or any machine on the network that can reach the Hub's TLS port. During development: a browser on the laptop |
-| **Management** | Staff's browser pages (`/admin`, `/experiments`, `/signal`, `/system`): sessions, settings, pairing, devices, the technician PIN | A laptop, in the **Management app** (`management-app/`, pinned TLS; step 8 below) or, as an unencrypted fallback, a browser on `http://<hub>:8080`. Logs in with a user name and password. During development: the same laptop as the Hub |
+| **Management** | Staff's browser pages (`/admin`, `/experiments`, `/signal`, `/system`, `/display-preview`): sessions, settings, pairing, devices, the technician PIN | A laptop, in the **Management app** (`management-app/`, pinned TLS; step 8 below) or, as an unencrypted fallback, a browser on `http://<hub>:8080`. Logs in with a user name and password. During development: the same laptop as the Hub |
 | **Phone camera** | Sends frames and its own readings | Pairs by the QR shown by Management (or by Display when Management ticks "Also show on the kiosk screen") |
 
 **The setup procedure** (the design, in this order, each step needs the one before):
