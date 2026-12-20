@@ -19,6 +19,7 @@ pub mod signal;
 pub mod store;
 pub mod study;
 pub mod sysload;
+pub mod techpin;
 pub mod tls;
 
 use std::net::SocketAddr;
@@ -100,6 +101,8 @@ pub struct App {
     pub study_last: Mutex<serde_json::Value>,
     /// `rppg/hub/replay` progress payloads.
     pub replay_state: broadcast::Sender<serde_json::Value>,
+    /// `rppg/ctrl/phone_pin` payloads (published retained; PROTOCOL 15.7).
+    pub phone_pin: broadcast::Sender<serde_json::Value>,
     /// `rppg/hub/ack` payloads.
     pub acks: broadcast::Sender<serde_json::Value>,
     /// Sounds requested by the study runner and the `beep` command.
@@ -126,6 +129,7 @@ impl App {
         let (study_state, _) = broadcast::channel(16);
         let (replay_state, _) = broadcast::channel(64);
         let (acks, _) = broadcast::channel(64);
+        let (phone_pin, _) = broadcast::channel(8);
         Arc::new(Self {
             link: Mutex::new(ingest::Link::default()),
             frames,
@@ -145,6 +149,7 @@ impl App {
             study_state,
             study_last: Mutex::new(serde_json::json!({"state": "idle"})),
             replay_state,
+            phone_pin,
             acks,
             buzz,
             buzz_rx: Mutex::new(Some(buzz_rx)),

@@ -17,6 +17,8 @@ pub const HR_TOPIC: &str = "rppg/hub/hr";
 pub const STUDY_TOPIC: &str = "rppg/hub/study";
 pub const REPLAY_TOPIC: &str = "rppg/hub/replay";
 pub const ACK_TOPIC: &str = "rppg/hub/ack";
+/// The technician PIN hash for the phones (retained; PROTOCOL 15.7).
+pub const PHONE_PIN_TOPIC: &str = "rppg/ctrl/phone_pin";
 /// Topics the hub listens to.
 pub const SUBSCRIPTIONS: &[(&str, QoS)] = &[
     ("rppg/ctrl/config", QoS::AtLeastOnce),
@@ -77,6 +79,13 @@ pub fn spawn(
                     let last = in_app.study_last.lock().unwrap().clone();
                     let _ =
                         status.try_publish(STUDY_TOPIC, QoS::AtLeastOnce, true, last.to_string());
+                    // The PIN hash too, so a broker that lost its retained messages is filled again.
+                    let _ = status.try_publish(
+                        PHONE_PIN_TOPIC,
+                        QoS::AtLeastOnce,
+                        true,
+                        in_app.sec.tech_pin_payload().to_string(),
+                    );
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     on_message(&in_app, store.as_ref(), &p.topic, &p.payload);
@@ -136,6 +145,12 @@ pub fn spawn(
             app.replay_state.subscribe(),
         ),
         (ACK_TOPIC, QoS::AtLeastOnce, false, app.acks.subscribe()),
+        (
+            PHONE_PIN_TOPIC,
+            QoS::AtLeastOnce,
+            true,
+            app.phone_pin.subscribe(),
+        ),
     ] {
         let out = client.clone();
         let mut rx = rx;

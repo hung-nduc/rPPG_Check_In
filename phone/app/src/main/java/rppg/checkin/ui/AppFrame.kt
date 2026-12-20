@@ -114,6 +114,17 @@ class AppFrame(
         showScreen(Screen.CAMERA)
     }
 
+    /** Settings locked: only the Camera screen, no navigation. */
+    var locked = false
+        private set
+
+    fun setLocked(on: Boolean) {
+        if (locked == on) return
+        locked = on
+        nav.visibility = if (on || scanOpen) View.GONE else View.VISIBLE
+        requestLayout()
+    }
+
     /** The scan screen is open: it covers the whole window, the camera view lies under it, no navigation. */
     var scanOpen = false
         private set
@@ -129,7 +140,7 @@ class AppFrame(
             scan.visibility = View.VISIBLE
         } else {
             scan.visibility = View.GONE
-            nav.visibility = View.VISIBLE
+            nav.visibility = if (locked) View.GONE else View.VISIBLE
             showScreen(screen)
         }
         requestLayout()
@@ -144,6 +155,11 @@ class AppFrame(
         nav.select(s)
         requestLayout()
     }
+
+    /** The space the rail or bar takes; none while locked (the hidden bar is not laid out). */
+    private fun navWidth() = if (locked) 0 else railWidth
+
+    private fun navHeight() = if (locked) 0 else nav.measuredHeight
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val w = MeasureSpec.getSize(widthSpec)
@@ -167,12 +183,12 @@ class AppFrame(
         val ch: Int
         if (land) {
             nav.measure(MeasureSpec.makeMeasureSpec(railWidth, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ih, MeasureSpec.EXACTLY))
-            cw = iw - railWidth
+            cw = iw - navWidth()
             ch = ih
         } else {
             nav.measure(MeasureSpec.makeMeasureSpec(iw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ih, MeasureSpec.AT_MOST))
             cw = iw
-            ch = ih - nav.measuredHeight
+            ch = ih - navHeight()
         }
         for (v in listOf(camera, heart, setup)) {
             v.measure(MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY))
@@ -193,10 +209,10 @@ class AppFrame(
         val bottom = (b - t) - paddingBottom
         if (landscape == true) {
             nav.layout(left, top, left + railWidth, bottom)
-            contentRect = Rect(left + railWidth, top, right, bottom)
+            contentRect = Rect(left + navWidth(), top, right, bottom)
         } else {
             nav.layout(left, bottom - nav.measuredHeight, right, bottom)
-            contentRect = Rect(left, top, right, bottom - nav.measuredHeight)
+            contentRect = Rect(left, top, right, bottom - navHeight())
         }
         for (v in listOf(camera, heart, setup)) v.layout(contentRect.left, contentRect.top, contentRect.right, contentRect.bottom)
         positionStage()

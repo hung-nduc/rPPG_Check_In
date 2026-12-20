@@ -379,6 +379,31 @@
           <tbody></tbody>
         </table>
         <p class="muted" id="devEmpty" style="margin: 4px 0 0">No paired phones.</p>
+        <hr style="border: 0; border-top: 1px solid var(--line, #2a2a2a); margin: 14px 0" />
+        <h3 style="margin: 0 0 4px">Phone settings lock</h3>
+        <p class="muted" style="margin: 0 0 8px; max-width: 60ch">
+          A paired phone shows only the Camera screen. Unlock it here to use its Setup and Heart rate
+          screens; it locks itself again when the time runs out.
+        </p>
+        <div class="row" style="gap: 12px; align-items: center">
+          <button id="phUnlock">Unlock phone settings for 5 min</button>
+          <button id="phRelock">Lock now</button>
+          <span id="phLockState" class="muted">Phone: no data</span>
+        </div>
+        <h3 style="margin: 14px 0 4px">Technician PIN</h3>
+        <p class="muted" style="margin: 0 0 8px; max-width: 60ch">
+          With a PIN a technician can unlock a phone on the spot: press and hold the lock icon on
+          the phone's Camera screen for 15 s, then type the PIN (unlocks for 5 min). The hub keeps
+          only a hash of it. 4 to 8 digits; longer is harder to guess.
+        </p>
+        <div class="row" style="gap: 8px; align-items: center; flex-wrap: wrap">
+          <span id="pinState">PIN: …</span>
+          <input id="pin1" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="New PIN" size="10" />
+          <input id="pin2" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="Again" size="10" />
+          <button id="pinSave">Set PIN</button>
+          <button id="pinClear">Clear PIN</button>
+        </div>
+        <p id="pinMsg" class="muted" style="margin: 6px 0 0" hidden></p>
       </section>
     </main>
 
@@ -511,6 +536,61 @@
       };
       loadDevices();
       pairPoll();
+      // ---------------------------------------------------------------- settings lock (PROTOCOL 15.7)
+      const pinMsg = (msg, bad = false) => {
+        $("pinMsg").textContent = msg || "";
+        $("pinMsg").hidden = !msg;
+        $("pinMsg").style.color = bad ? "var(--weak)" : "";
+      };
+      async function loadPin() {
+        try {
+          const r = await api("GET", "/api/tech-pin");
+          $("pinState").textContent = r?.set ? "PIN: set" : "PIN: not set";
+          $("pinClear").disabled = !r?.set;
+        } catch (e) {
+          if (!/404/.test(e.message)) pinMsg(`Could not read the PIN state (${e.message}).`, true);
+        }
+      }
+      async function sendPin(method, body) {
+        const r = await fetch("/api/tech-pin", {
+          method,
+          headers: body ? { "Content-Type": "application/json" } : {},
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        if (r.status === 401) location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+        if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `status ${r.status}`);
+      }
+      $("pinSave").onclick = async () => {
+        const a = $("pin1").value;
+        if (!/^\d{4,8}$/.test(a)) return pinMsg("The PIN must be 4 to 8 digits.", true);
+        if (a !== $("pin2").value) return pinMsg("The two entries differ.", true);
+        try {
+          await sendPin("POST", { pin: a });
+          $("pin1").value = $("pin2").value = "";
+          pinMsg("PIN saved. Phones get it the next time they are connected.");
+        } catch (e) {
+          pinMsg(`Could not save the PIN (${e.message}).`, true);
+        }
+        loadPin();
+      };
+      $("pinClear").onclick = async () => {
+        if (!confirm("Clear the technician PIN? Phones can then only be unlocked from this page.")) return;
+        try {
+          await sendPin("DELETE");
+          pinMsg("PIN cleared.");
+        } catch (e) {
+          pinMsg(`Could not clear the PIN (${e.message}).`, true);
+        }
+        loadPin();
+      };
+      const unlockCmd = (s) => {
+        if (!mqtt.publish("rppg/ctrl/phone", { unlock_s: s }, { qos: 1 }))
+          return pinMsg("Not connected to the broker.", true);
+        pinMsg(s ? `Unlock for ${s / 60} min sent.` : "Lock sent.");
+      };
+      $("phUnlock").onclick = () => unlockCmd(300);
+      $("phRelock").onclick = () => unlockCmd(0);
+      loadPin();
       const span = 120000;
       const chart = (id, series, unit = "ms") =>
         new LineChart($(id), series, { spanMs: span, yMin: 0, yMax: 5, unit });
@@ -683,6 +763,13 @@
         $("lockDetail").textContent =
           `requested: ${asked == null ? "unknown" : asked ? "lock" : "unlock"}, camera reports: ${actual ? "locked" : "not locked"}` +
           (asked != null && asked !== actual ? " (waiting for the camera to settle)" : "");
+        if (typeof v.paired === "boolean" && typeof v.settings_locked === "boolean") {
+          $("phLockState").textContent = !v.paired
+            ? "Phone: not paired, never locked"
+            : v.settings_locked
+              ? "Phone: settings locked"
+              : `Phone: unlocked${v.unlocked_until ? `, locks at ${new Date(v.unlocked_until).toLocaleTimeString()}` : ""}`;
+        }
         running = v.detector ?? running;
         showDetector();
         const opt = [...$("detector").options].find((o) => runningName(o.value) === running);

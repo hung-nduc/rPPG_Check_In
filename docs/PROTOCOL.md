@@ -171,7 +171,8 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | --- | --- | --- | --- |
 | `rppg/ctrl/config` | laptop → phone, hub | 1, retained | Settings, below |
 | `rppg/ctrl/session` | laptop → all | 1 | Session commands, below |
-| `rppg/ctrl/phone` **(proposed)** | laptop → phone | 1 | Phone commands: lock, unlock, detector, benchmark |
+| `rppg/ctrl/phone` **(proposed)** | laptop → phone | 1 | Phone commands: lock, unlock, detector, benchmark, `unlock_s` (settings lock) |
+| `rppg/ctrl/phone_pin` **(proposed)** | hub → phone | 1, retained | The technician PIN hash for the settings lock (section 15.7) |
 | `rppg/phone/ack` **(proposed)** | phone → laptop | 1 | One answer per phone command |
 | `rppg/phone/bench` **(proposed)** | phone → laptop | 1 | Benchmark state, progress and result table |
 | `rppg/hub/hr` | hub → kiosk, laptop | 0 | One heart rate estimate per second |
@@ -238,6 +239,7 @@ a command, as before.
 {"cmd":"standalone","on":true}
 {"cmd":"rotation","value":"portrait"}
 {"cmd":"torch","on":true}
+{"unlock_s":300}
 ```
 
 | Command | Effect on the phone |
@@ -247,6 +249,7 @@ a command, as before.
 | `bench` | Starts the in-app benchmark (docs/SETUP.md "NPU test") on live camera frames, as `--es bench 1` does over adb. `frames` (1 to 120, default 60) is how many camera frames it collects first. Face detection and frame sending pause until it ends (about a minute per backend). Refused while one is running. |
 | `rotation` | **(proposed)** The app's screen orientation: `"landscape"` (default), `"portrait"`, `"reverse_landscape"`, `"reverse_portrait"` or `"auto"` (follows the phone's sensor). Saved on the phone, the same as the app's Rotation button. Frames stay upright as the screen shows them, so in portrait `width` and `height` swap (480 × 640). |
 | `torch` | **(proposed)** The phone's flash LED as a steady light: `on` true or false. Switched from the Session page or the app's Flash button; the kiosk only shows its state (from health). Only where the active camera has a flash (the back camera on the S23); otherwise the ack is `ok:false`, "no flash on this camera". Not saved: the app starts with it off, and it goes off when the camera is switched. If the exposure is locked, the phone unlocks it and locks it again 1 s after the light changes, so the new brightness is not clipped, and logs `torch on`/`torch off` on `rppg/log`. |
+| `unlock_s` | **(proposed)** No `cmd` field. The settings lock of section 15.7: `{"unlock_s":300}` unlocks the app's Setup and Heart rate screens for that many seconds (a whole number, capped at 3600); `{"unlock_s":0}` locks now. Acked as `unlock_s`; on a phone that is not paired it does nothing (`ok` true, "not paired"). Not to be confused with `lock` and `unlock`, which are the camera's exposure lock. |
 | `standalone` | **(proposed)** `on` true forces standalone mode (section 12) until a `standalone` with `on` false, or the app's own switch, ends it. |
 
 ### `rppg/phone/ack` **(proposed)**
@@ -335,6 +338,7 @@ Android 12) and the API level (`Build.VERSION.SDK_INT`), so results of different
 compared. The hub appends `device` and `soc` to the end of `phone_health.csv`.
 **(proposed)** `standalone` (string, optional): `"off"`, `"auto"` (the hub was lost) or `"forced"` (section 12).
 **(proposed)** `torch` (bool, optional): the flash LED is on; absent or false on a camera without one.
+**(proposed)** `settings_locked` (bool, optional): the app's settings lock (section 15.7) is on. It is not `locked`, which is the camera's exposure lock. `unlocked_until` (integer ms since 1970 or null, optional): when the unlocked time ends; null while locked or not paired. `paired` (bool) tells a phone that is never locked from one that is.
 **(proposed)** `rotation` (string, optional): the setting above; `width` and `height` of the frames tell the current shape.
 
 ### `rppg/phone/hr` **(proposed)**
@@ -635,7 +639,7 @@ only finds candidates; the pinned fingerprint decides.
   missing, unknown or revoked token). The hub keeps only SHA-256 of each token, in the
   `devices` table (`id, name, model, token_sha256, created_ms, last_seen_ms, revoked`).
 - **Management pages** (`/admin`, `/experiments`, `/signal`, `/system`) and the admin APIs
-  (`/api/pair/*`, `/api/devices`, `/api/broker`) need a login: `POST /api/login {"password":...}`
+  (`/api/pair/*`, `/api/devices`, `/api/tech-pin`, `/api/broker`) need a login: `POST /api/login {"password":...}`
   sets the cookie `rppg_session` (random, HttpOnly, SameSite=Strict, 12 h); `POST /api/logout`
   ends it; a page without it redirects to `/login`. Loopback is exempt (the kiosk PC itself, or
   the laptop when the hub runs there). The admin password comes from `RPPG_ADMIN_PASSWORD`,
@@ -652,3 +656,55 @@ only finds candidates; the pinned fingerprint decides.
   closes its `/ingest` link. The shared `phone` MQTT login is not revoked by this (a known limit,
   docs/SECURITY.md).
 
+### 15.7 Settings lock and technician PIN **(proposed)**
+
+A phone that is paired shows only the Camera screen: no navigation bar or rail, so Setup and
+Heart rate cannot be reached, and Back does nothing. A small lock icon sits in a corner of the
+Camera screen. A phone that is not paired is never locked, because it has to be set up and
+paired first. A fresh pairing therefore starts locked; unlock it from the System page.
+
+**Unlocking.**
+
+- *From the hub:* `{"unlock_s":300}` on `rppg/ctrl/phone` (section 8) unlocks for that many
+  seconds, at most 3600; `{"unlock_s":0}` locks at once. The System page sends it with the admin
+  MQTT login; the broker's access rules should let only `admin` and `hub` publish on
+  `rppg/ctrl/#`, so the paired phones' shared `phone` login cannot unlock itself (those rules are
+  Mosquitto's and are not in this repository). The System page's "Unlock phone settings for 5 min" and "Lock now" buttons send it.
+  While unlocked, the Setup screen shows a "Lock now" button; at the end of the time, or when
+  locked, a phone on Setup or Heart rate goes back to the Camera screen (leaving Heart rate ends
+  its forced standalone mode as usual). The unlock is not saved: restarting the app locks it.
+- *With the technician PIN, on the phone:* press and hold the lock icon for 15 s. A ring fills
+  from the 2nd second so the technician sees it is working; letting go early cancels. A PIN pad
+  (4 to 8 digits) opens; the right PIN unlocks for 5 minutes. The check is on the phone, so it
+  works with the hub down. With no PIN stored the pad says "No technician PIN set. Unlock from
+  the System page."
+- *Wrong PINs:* five wrong PINs block the pad for 5 minutes; every further wrong PIN after the
+  block doubles it (10, 20, 40 minutes, at most 24 hours). The counters and the end of the block
+  are saved on the phone, so restarting the app does not reset them; a right PIN clears them.
+  Unpairing clears them, and the stored PIN hash, too.
+
+**The PIN on the hub.** `<data>/tech_pin.json` (mode 600, inside `data/`, which git ignores) holds
+`{"salt":b64,"iter":100000,"hash":b64}`: PBKDF2-HMAC-SHA256 of the PIN's ASCII digits, a random
+16-byte salt, 100 000 rounds, a 32-byte key; base64 is the standard alphabet with padding. The
+PIN itself is never stored or logged. Admin endpoints (login or loopback, section 15.5):
+
+| Request | Effect |
+| --- | --- |
+| `GET /api/tech-pin` | `{"set":true}` or `{"set":false}` |
+| `POST /api/tech-pin` `{"pin":"482915"}` | Sets or changes the PIN; 400 unless it is 4 to 8 ASCII digits |
+| `DELETE /api/tech-pin` | Clears it |
+
+**Distribution.** `rppg/ctrl/phone` is not retained (a command acts once), so the hash has its
+own topic, `rppg/ctrl/phone_pin`, QoS 1, **retained**, published by the hub:
+`{"pin":{"salt":"AAECAwQFBgcICQoLDA0ODw==","iter":100000,"hash":"hp5sg1DF..."}}` or `{"pin":null}`.
+The hub publishes it when the PIN changes and after every (re)connect to the broker (so a PIN
+that was cleared on a hub whose broker lost its state is cleared on the phones too). A phone
+subscribes on every connect, stores a valid record (iterations 1000 to 1 000 000) and verifies
+with `PBKDF2WithHmacSHA256` and a constant-time compare. The test vector for both
+implementations: PIN `1234`, salt bytes `00 01 ... 0f`, 100 000 rounds give hash
+`hp5sg1DFvrCsw5n7qsO2DSIEM4lrJqZHc00NjxWG4fo=`.
+
+The phone reports `settings_locked` and `unlocked_until` in `rppg/phone/health` (section 8).
+The Android OS can additionally pin the app (Settings, Security, Pin app), which stops the
+Home and Recents buttons; the app cannot switch that on itself, so it is a setup step on the
+kiosk phone.

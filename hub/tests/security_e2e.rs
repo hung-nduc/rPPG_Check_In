@@ -109,6 +109,7 @@ async fn start(name: &str, allow_unpaired: bool) -> Hub {
         mqtt: MqttSecrets::load_or_create(&dir).unwrap(),
         allow_unpaired,
         tls_port: 8443,
+        data_dir: dir.clone(),
     });
     let l = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let plain = l.local_addr().unwrap().port();
@@ -499,6 +500,8 @@ async fn management_needs_login_except_on_loopback() {
         ("POST", "/api/pair/close"),
         ("GET", "/api/pair/qr.svg"),
         ("DELETE", "/api/devices/d1"),
+        ("GET", "/api/tech-pin"),
+        ("DELETE", "/api/tech-pin"),
     ] {
         assert_eq!(
             plain(lan, p, m, path, &[], None).await.status,
@@ -573,6 +576,80 @@ async fn management_needs_login_except_on_loopback() {
         303 | 307
     ));
     let _ = SocketAddr::new(lan, 0);
+}
+
+/// The technician PIN endpoints (PROTOCOL 15.7): admin only, 4 to 8 digits, only the hash on disk,
+/// and the retained payload for the phones follows every change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn technician_pin_endpoints() {
+    let h = start("techpin", false).await;
+    let p = h.plain;
+    let mut sent = h.app.phone_pin.subscribe();
+    let get = || plain(LOOP, p, "GET", "/api/tech-pin", &[], None);
+    assert_eq!(get().await.json(), json!({"set": false}));
+    // bad shapes are refused and change nothing
+    for bad in ["", "123", "123456789", "12ab", "12 34"] {
+        let r = plain(
+            LOOP,
+            p,
+            "POST",
+            "/api/tech-pin",
+            &[],
+            Some(&json!({"pin": bad})),
+        )
+        .await;
+        assert_eq!(r.status, 400, "{bad:?}");
+    }
+    assert_eq!(get().await.json(), json!({"set": false}));
+    // set
+    let r = plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/tech-pin",
+        &[],
+        Some(&json!({"pin": "482915"})),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(get().await.json(), json!({"set": true}));
+    let msg = sent.try_recv().unwrap();
+    assert_eq!(msg["pin"]["iter"], 100_000);
+    assert!(msg["pin"]["salt"].is_string() && msg["pin"]["hash"].is_string());
+    let file = std::fs::read_to_string(h.dir.join("tech_pin.json")).unwrap();
+    assert!(!file.contains("482915"), "the PIN itself is never stored");
+    // a changed PIN gets a new salt and hash
+    plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/tech-pin",
+        &[],
+        Some(&json!({"pin": "482915"})),
+    )
+    .await;
+    assert_ne!(sent.try_recv().unwrap()["pin"]["salt"], msg["pin"]["salt"]);
+    // clear
+    let r = plain(LOOP, p, "DELETE", "/api/tech-pin", &[], None).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(sent.try_recv().unwrap(), json!({"pin": null}));
+    assert_eq!(get().await.json(), json!({"set": false}));
+    assert!(!h.dir.join("tech_pin.json").exists());
+
+    // a peer without a session is refused
+    let Some(lan) = h.lan else {
+        eprintln!("no LAN address on this machine: peer part skipped");
+        return;
+    };
+    for m in ["GET", "POST", "DELETE"] {
+        let body = json!({"pin": "1234"});
+        let r = plain(lan, p, m, "/api/tech-pin", &[], Some(&body)).await;
+        assert_eq!(r.status, 401, "{m}");
+    }
+    assert!(
+        sent.try_recv().is_err(),
+        "a refused request publishes nothing"
+    );
 }
 
 /// The dev broker's settings (examples/dev_broker.rs): logins from `mqtt.secrets` and MQTT over

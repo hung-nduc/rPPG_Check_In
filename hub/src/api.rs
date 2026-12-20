@@ -47,6 +47,12 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/broker", get(broker))
         .route("/api/devices", get(devices))
         .route("/api/devices/{id}", delete(revoke_device))
+        .route(
+            "/api/tech-pin",
+            get(tech_pin_state)
+                .post(tech_pin_set)
+                .delete(tech_pin_clear),
+        )
 }
 
 /// Middleware for the management pages: a visitor without a session goes to `/login`.
@@ -382,5 +388,79 @@ async fn revoke_device(
             Json(json!({"ok": true})).into_response()
         }
         _ => err(StatusCode::NOT_FOUND, "no such device"),
+    }
+}
+
+// ---------------------------------------------------------------- technician PIN (PROTOCOL 15.7)
+
+async fn tech_pin_state(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    Json(json!({"set": app.sec.tech_pin_set()})).into_response()
+}
+
+#[derive(Deserialize)]
+struct PinReq {
+    pin: String,
+}
+
+async fn tech_pin_set(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<PinReq>,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    if !crate::techpin::valid_pin(&req.pin) {
+        return err(StatusCode::BAD_REQUEST, "the PIN must be 4 to 8 digits");
+    }
+    // 100 000 rounds of PBKDF2 take tens of milliseconds: off the async threads.
+    let a = app.clone();
+    let done = tokio::task::spawn_blocking(move || a.sec.set_tech_pin(&req.pin)).await;
+    match done {
+        Ok(Ok(())) => {
+            let _ = app.phone_pin.send(app.sec.tech_pin_payload());
+            app.log(Level::Info, "technician PIN set");
+            Json(json!({"set": true})).into_response()
+        }
+        Ok(Err(e)) => {
+            app.log(
+                Level::Error,
+                format!("saving the technician PIN failed: {e}"),
+            );
+            err(StatusCode::INTERNAL_SERVER_ERROR, "could not save the PIN")
+        }
+        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "could not save the PIN"),
+    }
+}
+
+async fn tech_pin_clear(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    match app.sec.clear_tech_pin() {
+        Ok(()) => {
+            let _ = app.phone_pin.send(app.sec.tech_pin_payload());
+            app.log(Level::Info, "technician PIN cleared");
+            Json(json!({"set": false})).into_response()
+        }
+        Err(e) => {
+            app.log(
+                Level::Error,
+                format!("clearing the technician PIN failed: {e}"),
+            );
+            err(StatusCode::INTERNAL_SERVER_ERROR, "could not clear the PIN")
+        }
     }
 }

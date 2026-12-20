@@ -15,6 +15,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::broadcast;
 
 use crate::pairing::Pairing;
+use crate::techpin::{self, PinRecord};
 use crate::tls::{Identity, hex};
 
 pub const COOKIE: &str = "rppg_session";
@@ -371,12 +372,15 @@ pub struct SecConfig {
     pub devices: Devices,
     pub allow_unpaired: bool,
     pub tls_port: u16,
+    /// The data directory (`tech_pin.json` lives here).
+    pub data_dir: std::path::PathBuf,
 }
 
 /// Security state inside `App`. Until `configure` runs (tests, `App::new` alone) nobody but
 /// loopback is let in and there is no pairing.
 pub struct Security {
     cfg: OnceLock<SecConfig>,
+    tech_pin: Mutex<Option<PinRecord>>,
     pub pairing: Mutex<Pairing>,
     sessions: Mutex<Sessions>,
     /// Device ids revoked now, for live `/ingest` links to close on.
@@ -387,6 +391,7 @@ impl Default for Security {
     fn default() -> Self {
         Self {
             cfg: OnceLock::new(),
+            tech_pin: Mutex::new(None),
             pairing: Mutex::new(Pairing::default()),
             sessions: Mutex::new(Sessions::default()),
             revoked: broadcast::channel(16).0,
@@ -396,7 +401,34 @@ impl Default for Security {
 
 impl Security {
     pub fn configure(&self, cfg: SecConfig) {
+        *self.tech_pin.lock().unwrap() = techpin::load(&cfg.data_dir);
         let _ = self.cfg.set(cfg);
+    }
+
+    /// Is a technician PIN set?
+    pub fn tech_pin_set(&self) -> bool {
+        self.tech_pin.lock().unwrap().is_some()
+    }
+
+    /// The `rppg/ctrl/phone_pin` payload for the PIN as it is now.
+    pub fn tech_pin_payload(&self) -> serde_json::Value {
+        PinRecord::payload(self.tech_pin.lock().unwrap().as_ref())
+    }
+
+    /// Stores a new PIN (hash only). Errors: not set up, bad PIN, file not writable.
+    pub fn set_tech_pin(&self, pin: &str) -> Result<()> {
+        let cfg = self.cfg().context("security is not set up")?;
+        let rec = PinRecord::new(pin)?;
+        techpin::save(&cfg.data_dir, &rec)?;
+        *self.tech_pin.lock().unwrap() = Some(rec);
+        Ok(())
+    }
+
+    pub fn clear_tech_pin(&self) -> Result<()> {
+        let cfg = self.cfg().context("security is not set up")?;
+        techpin::clear(&cfg.data_dir)?;
+        *self.tech_pin.lock().unwrap() = None;
+        Ok(())
     }
 
     pub fn cfg(&self) -> Option<&SecConfig> {

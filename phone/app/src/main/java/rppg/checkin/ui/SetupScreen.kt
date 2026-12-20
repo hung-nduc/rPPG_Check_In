@@ -39,6 +39,8 @@ interface SetupActions {
     fun benchmark()
 
     fun copyHealth()
+
+    fun lockNow()
 }
 
 /** Everything the HUB card shows. */
@@ -53,6 +55,10 @@ data class HubCardState(
 
 /** The Setup screen: HUB, CAMERA, FACE DETECTION and DEVELOPER cards in one scrolling column. */
 class SetupScreen(context: Context, private val actions: SetupActions) : ScrollView(context) {
+    // SETTINGS LOCK (only while paired and unlocked)
+    private val lockCard = Card(context, "SETTINGS LOCK")
+    private val lockLine = muted(context)
+
     // HUB
     private val hubIcon = ImageView(context)
     private val hubName = label(context, "", 16f, bold = true)
@@ -97,6 +103,12 @@ class SetupScreen(context: Context, private val actions: SetupActions) : ScrollV
         }
         fun gap() = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = c.dp(12) }
         col.addView(label(c, "Setup", 22f, bold = true).apply { setPadding(c.dp(2), c.dp(4), c.dp(2), c.dp(4)) })
+
+        // SETTINGS LOCK
+        lockCard.add(lockLine)
+        lockCard.add(mockButton(c, "Lock now", Palette.BLUE, 0xFFFFFFFF.toInt()).apply { setOnClickListener { actions.lockNow() } }, 10)
+        lockCard.visibility = View.GONE
+        col.addView(lockCard, gap())
 
         // HUB
         val hub = Card(c, "HUB")
@@ -169,6 +181,14 @@ class SetupScreen(context: Context, private val actions: SetupActions) : ScrollV
             true
         }
         showDetector("gpu", "")
+    }
+
+    /** The lock card: shown while the phone is paired and unlocked; `remainingMs` null means no expiry known. */
+    fun showLock(visible: Boolean, remainingMs: Long?) {
+        lockCard.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) return
+        val left = remainingMs?.let { (it + 999) / 1000 }
+        lockLine.text = if (left == null) "Unlocked." else "Unlocked. It locks again in %d:%02d.".format(left / 60, left % 60)
     }
 
     private fun shortLabel(r: ScreenRotation) = when (r) {

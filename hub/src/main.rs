@@ -84,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
         mqtt: mqtt_secrets,
         allow_unpaired: args.allow_unpaired,
         tls_port,
+        data_dir: args.data.clone(),
     });
     app.log(
         Level::Info,

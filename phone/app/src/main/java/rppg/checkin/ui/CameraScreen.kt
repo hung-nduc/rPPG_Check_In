@@ -24,9 +24,14 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private val hubRow = LinearLayout(context)
     private val flow = FlowLayout(context)
     private val strip = LinearLayout(context).apply { orientation = VERTICAL }
-    private val hint = muted(context, "Kiosk use: nothing to tap here. Settings are in Setup.").apply { gravity = Gravity.CENTER }
+    private val hint = muted(context, HINT_OPEN).apply { gravity = Gravity.CENTER }
     private val side = LinearLayout(context).apply { orientation = VERTICAL }
     private val spacer = View(context)
+
+    /** The lock icon (press and hold 15 s for the PIN pad), shown while the settings are locked. */
+    val lockButton = LockButton(context).apply { visibility = View.GONE }
+    private val lockHint = TextView(context)
+    private var locked = false
 
     private val sendTag = TextView(context)
     private val notice = TextView(context)
@@ -45,6 +50,16 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             addView(sendTag, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = c.dp(8) })
         }
         slot.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { setMargins(c.dp(12), c.dp(12), c.dp(12), 0) })
+        slot.addView(lockButton, FrameLayout.LayoutParams(c.dp(48), c.dp(48), Gravity.TOP or Gravity.END).apply { setMargins(0, c.dp(12), c.dp(12), 0) })
+        lockHint.apply {
+            textSize = 13f
+            setTextColor(0xFFFFFFFF.toInt())
+            background = roundRect(c, Palette.SCRIM, 12)
+            setPadding(c.dp(12), c.dp(8), c.dp(12), c.dp(8))
+            visibility = View.GONE
+        }
+        slot.addView(lockHint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(c.dp(12), c.dp(66), c.dp(12), 0) })
+        lockButton.onRelease = { _ -> flashLockHint("Hold the lock for 15 seconds for technician access") }
         notice.apply {
             textSize = 13f
             setTextColor(0xFFFFFFFF.toInt())
@@ -111,10 +126,32 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         Chips.apply(sendTag, ChipSpec(text, ChipStyle.NEUTRAL, if (red) ChipIcon.DOT_RED else ChipIcon.DOT_GREY), background = Palette.SCRIM)
     }
 
+    /** The lock icon and the hint line follow the lock. */
+    fun showLock(on: Boolean) {
+        locked = on
+        lockButton.visibility = if (on) View.VISIBLE else View.GONE
+        if (!on) lockHint.visibility = View.GONE
+        hint.text = if (on) "Settings are locked. A technician unlocks them from the hub's System page." else HINT_OPEN
+    }
+
+    /** A short message under the lock icon; it fades out by itself. */
+    fun flashLockHint(text: String) {
+        lockHint.text = text
+        lockHint.visibility = View.VISIBLE
+        lockHint.removeCallbacks(hideHint)
+        lockHint.postDelayed(hideHint, 3500)
+    }
+
+    private val hideHint = Runnable { lockHint.visibility = View.GONE }
+
     /** A pairing or benchmark message over the picture; empty hides it. */
     fun showNotice(text: String) {
         if (notice.text.toString() == text) return
         notice.text = text
         notice.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private companion object {
+        const val HINT_OPEN = "Kiosk use: nothing to tap here. Settings are in Setup."
     }
 }

@@ -2,6 +2,7 @@ package rppg.checkin
 
 import android.Manifest
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -48,6 +49,10 @@ import rppg.checkin.ui.HeartModel
 import rppg.checkin.ui.HeartScreen
 import rppg.checkin.ui.HubCardState
 import rppg.checkin.ui.NavBar
+import rppg.checkin.ui.PinAttempt
+import rppg.checkin.ui.PinHost
+import rppg.checkin.ui.PinPad
+import rppg.checkin.ui.PinPadState
 import rppg.checkin.ui.Screen
 import rppg.checkin.ui.ScanActions
 import rppg.checkin.ui.ScanScreen
@@ -119,6 +124,13 @@ class MainActivity : ComponentActivity() {
     /** The paired hub (PROTOCOL.md section 15), or null: then the plain development links are used. */
     @Volatile private var pairing: HubPairing? = null
 
+    /** The settings lock (PROTOCOL.md section 15.7) and what it needs: the PIN hash and the wrong-PIN counters. */
+    private val settingsLock = SettingsLock()
+    private var lockedNow = false
+    @Volatile private var techPin: TechPin? = null
+    private var pinLockout = PinLockout()
+    private var pinDialog: Dialog? = null
+
     /** Hubs found by mDNS, newest list from [HubDiscovery]. */
     @Volatile private var foundHubs: List<FoundHub> = emptyList()
     private lateinit var discovery: HubDiscovery
@@ -183,6 +195,8 @@ class MainActivity : ComponentActivity() {
             addView(regionOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         pairing = HubPairing.fromJson(prefs.getString(HubPairing.PREF_KEY, null))
+        techPin = TechPin.parse(prefs.getString(PREF_PIN, null))
+        pinLockout = PinLockout(prefs.getInt(PREF_PIN_FAILURES, 0), prefs.getLong(PREF_PIN_BLOCKED_UNTIL, 0L))
         discovery = HubDiscovery(this) { list ->
             foundHubs = list
             main.post {
@@ -194,6 +208,7 @@ class MainActivity : ComponentActivity() {
         scanScreen = ScanScreen(this, scanActions)
         heartScreen = HeartScreen(this) { frame.positionStage() }
         setupScreen = SetupScreen(this, setupActions)
+        cameraScreen.lockButton.onHoldComplete = { showPinPad() }
         val nav = NavBar(this) { showScreen(it) }
         frame = AppFrame(this, stage, cameraScreen, heartScreen, setupScreen, nav, scanScreen)
         // Edge to edge on new Android: keep the content clear of the system bars and the camera cut-out.
@@ -208,6 +223,7 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     when {
+                        lockedNow -> Unit // locked: Back does nothing, the kiosk stays on the Camera screen
                         scanning -> stopScan()
                         screenNow != Screen.CAMERA -> showScreen(Screen.CAMERA)
                         else -> {
@@ -361,7 +377,8 @@ class MainActivity : ComponentActivity() {
         heartScreen.showHub(value, caption)
     }
 
-    private fun showScreen(s: Screen) {
+    private fun showScreen(want: Screen) {
+        val s = if (lockedNow) Screen.CAMERA else want // locked: only the Camera screen
         if (scanning) {
             stopScan(to = s)
             return
@@ -395,9 +412,33 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /**
+     * Main thread: follows the settings lock. Locked while paired unless unlocked by the hub or the
+     * PIN; going to locked takes the app back to the Camera screen, which also ends the Heart rate
+     * screen's forced standalone mode.
+     */
+    private fun applyLock() {
+        settingsLock.paired = pairing != null
+        val locked = settingsLock.locked(System.currentTimeMillis())
+        if (locked == lockedNow) return
+        lockedNow = locked
+        Log.i(TAG, if (locked) "settings locked" else "settings unlocked")
+        control?.log("info", if (locked) "phone settings locked" else "phone settings unlocked")
+        if (locked) {
+            if (scanning) stopScan(to = Screen.CAMERA)
+            showScreen(Screen.CAMERA)
+        } else {
+            pinDialog?.dismiss()
+        }
+        frame.setLocked(locked)
+        cameraScreen.showLock(locked)
+    }
+
     /** Main thread: brings every screen up to date. Cheap enough to call on any change and once a second. */
     private fun refreshUi() {
         if (!::camera.isInitialized || !::setupScreen.isInitialized) return
+        applyLock()
+        setupScreen.showLock(pairing != null && !lockedNow, settingsLock.unlockedUntil(System.currentTimeMillis())?.let { it - System.currentTimeMillis() })
         val p = pairing
         val link = frameLink
         cameraScreen.show(cameraStatus())
@@ -454,6 +495,11 @@ class MainActivity : ComponentActivity() {
 
         override fun benchmark() {
             if (!startBenchmark(null, BENCH_FRAMES)) benchNote = benchNote.ifEmpty { "benchmark already running" }
+            refreshUi()
+        }
+
+        override fun lockNow() {
+            settingsLock.lockNow()
             refreshUi()
         }
 
@@ -621,6 +667,15 @@ class MainActivity : ComponentActivity() {
                 setForcedStandalone(cmd.on)
                 ack("standalone", true, if (cmd.on) "standalone forced" else "standalone forcing off, now $standaloneMode")
             }
+            is PhoneCommand.SettingsUnlock -> {
+                if (pairing == null) {
+                    ack("unlock_s", true, "not paired: the settings are never locked")
+                } else {
+                    settingsLock.unlockFor(System.currentTimeMillis(), cmd.seconds)
+                    main.post { refreshUi() }
+                    ack("unlock_s", true, if (cmd.seconds == 0L) "locked" else "unlocked for ${cmd.seconds} s")
+                }
+            }
             is PhoneCommand.Bench -> {
                 val ok = startBenchmark(null, cmd.frames ?: BENCH_FRAMES)
                 ack("bench", ok, if (ok) "collecting ${cmd.frames ?: BENCH_FRAMES} frames" else "benchmark already running")
@@ -661,6 +716,7 @@ class MainActivity : ComponentActivity() {
             mqttUri, user, password, ::applyConfig, { s -> main.post { mqttState = s; refreshUi() } },
             onSession = { cmd -> phoneHr?.onSession(cmd.optString("cmd")) },
             onCommand = ::onCommand,
+            onPin = ::onPinMessage,
             onHubHr = { j ->
                 hubHr = j
                 hubHrAtMs = monoMs()
@@ -704,7 +760,11 @@ class MainActivity : ComponentActivity() {
         Log.i(TAG, "unpaired by the user (confirmed)")
         control?.log("info", "phone unpaired by the user")
         pairing = null
-        prefs.edit().remove(HubPairing.PREF_KEY).remove("paired_at").putBoolean("autoconnect", false).apply()
+        prefs.edit().remove(HubPairing.PREF_KEY).remove("paired_at").putBoolean("autoconnect", false)
+            .remove(PREF_PIN).remove(PREF_PIN_FAILURES).remove(PREF_PIN_BLOCKED_UNTIL).apply()
+        techPin = null
+        pinLockout = PinLockout()
+        settingsLock.lockNow()
         frameLink?.close()
         control?.close()
         frameLink = null
@@ -713,6 +773,75 @@ class MainActivity : ComponentActivity() {
         mqttState = "not connected"
         pairNote = "Unpaired. The hub still lists this phone until you remove it on the admin page"
         updatePairButton()
+    }
+
+    /** rppg/ctrl/phone_pin on the MQTT thread: `{"pin":{salt,iter,hash}}` stores the hash, `{"pin":null}` removes it. */
+    private fun onPinMessage(json: JSONObject) {
+        if (!json.has("pin")) return
+        val o = json.optJSONObject("pin")
+        if (o == null) {
+            if (!json.isNull("pin")) return
+            techPin = null
+            prefs.edit().remove(PREF_PIN).apply()
+            control?.log("info", "technician PIN removed")
+        } else {
+            val next = TechPin.fromJson(o)
+            if (next == null) {
+                control?.log("warn", "technician PIN message is malformed")
+                return
+            }
+            techPin = next
+            prefs.edit().putString(PREF_PIN, next.toJson().toString()).apply()
+            control?.log("info", "technician PIN received")
+        }
+    }
+
+    /** What the PIN pad needs: its state and one try. Main thread. */
+    private val pinHost = object : PinHost {
+        override fun state(): PinPadState {
+            if (techPin == null) return PinPadState.NoPin
+            val wait = pinLockout.blockedForMs(System.currentTimeMillis())
+            return if (wait > 0) PinPadState.Blocked(wait) else PinPadState.Ready(pinLockout.triesLeft())
+        }
+
+        override fun attempt(pin: String): PinAttempt {
+            val now = System.currentTimeMillis()
+            val stored = techPin
+            if (state() !is PinPadState.Ready || stored == null) return PinAttempt.REFUSED
+            return if (stored.verify(pin)) {
+                pinLockout = PinLockout()
+                savePinLockout()
+                settingsLock.unlockFor(now, SettingsLock.PIN_UNLOCK_S)
+                control?.log("info", "settings unlocked with the technician PIN for ${SettingsLock.PIN_UNLOCK_S} s")
+                refreshUi()
+                PinAttempt.RIGHT
+            } else {
+                pinLockout = pinLockout.afterWrong(now)
+                savePinLockout()
+                control?.log("warn", "wrong technician PIN (${pinLockout.failures} in a row)")
+                PinAttempt.WRONG
+            }
+        }
+    }
+
+    /** `commit`, not `apply`: the counters must survive the app being killed right after a wrong PIN. */
+    private fun savePinLockout() {
+        prefs.edit().putInt(PREF_PIN_FAILURES, pinLockout.failures).putLong(PREF_PIN_BLOCKED_UNTIL, pinLockout.blockedUntilMs).commit()
+    }
+
+    /** The 15 s hold on the lock icon is done: the PIN pad. */
+    private fun showPinPad() {
+        if (!lockedNow || pinDialog?.isShowing == true) return
+        lateinit var dialog: Dialog
+        val pad = PinPad(this, pinHost) { dialog.dismiss() }
+        dialog = Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            setContentView(pad)
+            window?.setBackgroundDrawableResource(android.R.color.transparent)
+            setOnDismissListener { if (pinDialog === this) pinDialog = null }
+            show()
+        }
+        pinDialog = dialog
     }
 
     private val scanActions = object : ScanActions {
@@ -746,7 +875,7 @@ class MainActivity : ComponentActivity() {
      * the automatic lock suppressed so the bright kiosk screen is exposed properly.
      */
     private fun startScan() {
-        if (scanning) return
+        if (scanning || lockedNow) return
         scanSavedTorch = camera.torchOn
         scanState = ScanState.Looking()
         scanning = true
@@ -993,6 +1122,8 @@ class MainActivity : ComponentActivity() {
                     .put("rotation", screenRotation.value)
                     .put("level", s.level)
                     .put("locked", camera.isLocked)
+                    .put("settings_locked", lockedNow)
+                    .put("unlocked_until", settingsLock.unlockedUntil(System.currentTimeMillis()) ?: JSONObject.NULL)
                     .put("lock_requested", camera.lockWanted)
                     .put("torch", camera.torchOn)
                     .put("phone_hr", s.phoneHr)
@@ -1040,6 +1171,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val TAG = "rppg"
         const val BENCH_FRAMES = 60
+        const val PREF_PIN = "tech_pin"
+        const val PREF_PIN_FAILURES = "pin_failures"
+        const val PREF_PIN_BLOCKED_UNTIL = "pin_blocked_until"
     }
 }
 

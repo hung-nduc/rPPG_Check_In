@@ -53,6 +53,16 @@ anything on the internet (the system has no port forwarding and no cloud service
    phones on the System page and can revoke one (T5).
 5. **An admin login for the management pages** (T4), and passwords on every MQTT login. One login
    to the hub also gives the pages their MQTT login, so staff remember one password.
+6. **A settings lock on the phone** (T4, also T5). The phone sits under the kiosk screen where a
+   visitor can touch it, and Setup could unpair it, change the hub address or switch the
+   detector. While paired, the app shows only the Camera screen. It is unlocked from the System
+   page (a command over MQTT with the admin login, for a set time, at most an hour) or, on the
+   spot, by a technician who holds the lock icon for 15 s and types a 4 to 8 digit PIN (5
+   minutes). The hub keeps only a salted PBKDF2-HMAC-SHA256 hash of the PIN and passes it to
+   the phones on a retained topic; the phone checks the PIN itself, so it works with the hub
+   down. Five wrong PINs block the pad for 5 minutes and every further one doubles the wait,
+   kept across restarts. The lock stops casual use; to also stop Home and Recents, pin the app
+   in Android (Settings, Security, Pin app), which the app cannot do itself. See PROTOCOL 15.7.
 
 ## What it does not protect (limits to state in the report)
 
@@ -63,6 +73,7 @@ anything on the internet (the system has no port forwarding and no cloud service
 | Code-only pairing (no QR) trusts the first certificate it sees, checked only by comparing 8 characters by eye | It is the fallback for a phone without a working camera | Use the QR code |
 | While pairing is open, anyone who can see the System page's QR (or the kiosk's, if staff turned it on) for two minutes can pair | The QR is on the admin's own screen by default; the kiosk display is opt-in and ends with the window | A PIN entered on the laptop as a second factor |
 | The ESP32 finger sensor uses a password over plain MQTT | Its TLS stack is small and it is on hold | MQTT over TLS on the ESP32 |
+| The PIN hash is on the phone, so someone who can read the app's storage (a rooted phone, a backup, a USB debugging session) can try PINs offline against it; 4 to 8 digits fall in seconds to hours | A fixed kiosk phone with no one trusted to be near its USB port; PBKDF2 slows each guess but cannot save a short PIN. Reading app storage already needs access that also allows pairing data and the token to be read | Use a longer PIN (8 digits is about 10^8 guesses), keep USB debugging off, and pin the app |
 | Session files and face pictures on the hub's disk are not encrypted | Physical access is out of scope | Disk encryption on the kiosk PC |
 
 ## Decisions
@@ -74,6 +85,7 @@ anything on the internet (the system has no port forwarding and no cloud service
 | 2026-12-20 | QR moved to the System page; kiosk display opt-in (supersedes the row above) | The phone is mounted under the kiosk screen and cannot scan it; a QR on a public screen lets anyone in the room pair |
 | 2026-12-20 | TLS with a pinned self-signed certificate instead of a certificate authority | No internet, no domain; pinning is standard and simpler than running a CA |
 | 2026-12-20 | Do not build custom encryption on top of the WebSocket | Rolling one's own cryptography is where real systems break; TLS does the job |
+| 2026-12-20 | Settings lock on the paired phone: remote unlock from the System page, and a technician PIN checked on the phone (hash from the hub on a retained topic) | The phone is within reach of visitors; the technician must still be able to diagnose with the hub down, so the check cannot be on the hub. Hash and salt, not the PIN, so the hub and the topic never hold it |
 | 2026-12-20 | Plain HTTP for the management pages, behind a login | Browser warnings for self-signed certificates; accepted as a stated limit |
 
 ## How it will be checked

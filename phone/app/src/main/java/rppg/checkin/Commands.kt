@@ -23,6 +23,9 @@ sealed class PhoneCommand {
     /** The flash LED as a steady light. */
     data class Torch(val on: Boolean) : PhoneCommand()
 
+    /** `{"unlock_s":300}`: unlock the settings for that many seconds (capped at an hour); 0 locks now. */
+    data class SettingsUnlock(val seconds: Long) : PhoneCommand()
+
     /** Anything the phone cannot act on; `msg` goes back in the ack. */
     data class Invalid(val cmd: String, val msg: String) : PhoneCommand()
 
@@ -30,6 +33,15 @@ sealed class PhoneCommand {
         const val MAX_BENCH_FRAMES = 120
 
         fun parse(json: JSONObject): PhoneCommand {
+            if (json.has("unlock_s") && !json.has("cmd")) {
+                val n = json.opt("unlock_s")
+                val s = (n as? Number)?.takeIf { it.toDouble() == it.toLong().toDouble() }?.toLong()
+                return if (s != null && s >= 0) {
+                    SettingsUnlock(minOf(s, SettingsLock.MAX_UNLOCK_S))
+                } else {
+                    Invalid("unlock_s", "unlock_s must be a whole number of seconds, 0 or more")
+                }
+            }
             val cmd = json.optString("cmd")
             return when (cmd) {
                 "lock" -> Lock
