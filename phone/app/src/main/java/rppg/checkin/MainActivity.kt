@@ -1,6 +1,7 @@
 package rppg.checkin
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -25,10 +26,13 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,6 +69,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var standaloneButton: Button
     private lateinit var rotationButton: Button
     private lateinit var torchButton: Button
+    private lateinit var pairButton: Button
     private lateinit var standalonePanel: LinearLayout
     private lateinit var bigBpm: TextView
     private lateinit var bigQuality: TextView
@@ -95,6 +100,20 @@ class MainActivity : ComponentActivity() {
             if (::camera.isInitialized) camera.setTargetRotation(currentDisplayRotation())
         }
     }
+
+    /** The paired hub (PROTOCOL.md section 15), or null: then the plain development links are used. */
+    @Volatile private var pairing: HubPairing? = null
+
+    /** Hubs found by mDNS, newest list from [HubDiscovery]. */
+    @Volatile private var foundHubs: List<FoundHub> = emptyList()
+    private lateinit var discovery: HubDiscovery
+
+    /** Scan mode: camera frames are searched for the kiosk's pairing QR code. */
+    @Volatile private var scanning = false
+    private var lastScanMs = 0L
+
+    /** The last pairing message (scan hint, error, result), shown first in the status line. */
+    @Volatile private var pairNote = ""
 
     @Volatile private var frameLink: FrameLink? = null
 
@@ -162,6 +181,20 @@ class MainActivity : ComponentActivity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         val connect = Button(this).apply { text = "Connect"; setOnClickListener { connectLinks() } }
+        pairing = HubPairing.fromJson(prefs.getString(HubPairing.PREF_KEY, null))
+        pairButton = Button(this).apply {
+            isAllCaps = false
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setOnClickListener { showPairMenu() }
+        }
+        discovery = HubDiscovery(this) { list ->
+            foundHubs = list
+            main.post {
+                useFoundAddress()
+                updatePairButton()
+            }
+        }
         lockButton = Button(this).apply { text = "Lock"; setOnClickListener { toggleLock() } }
         detectorButton = Button(this).apply {
             text = detectorLabel(settings.detector)
@@ -222,6 +255,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             addView(hostField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
             addView(passwordField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f))
+            addView(pairButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             addView(connect, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
         val buttonRow = LinearLayout(this).apply {
@@ -242,6 +276,7 @@ class MainActivity : ComponentActivity() {
         tint(torchButton, GREY)
         tint(standaloneButton, GREY)
         tint(rotationButton, TEAL)
+        updatePairButton()
         standaloneButton.textSize = 9.5f // "Standalone" fits one line in portrait
         val barScroll = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -588,6 +623,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectLinks() {
+        val p = pairing
+        pairNote = ""
+        if (p != null) {
+            // Paired: only pinned TLS to the paired hub, never the plain URLs.
+            val tls = PinnedTls(p.fingerprint)
+            prefs.edit().putBoolean("autoconnect", true).apply()
+            startLinks(
+                "wss://${p.address}:${p.port}/ingest", "ssl://${p.address}:${p.mqttPort}",
+                p.mqttUser, p.mqttPassword, tls, p.token,
+            )
+            return
+        }
         val host = HubAddress.validate(hostField.text.toString())
         if (host == null) {
             status.text = "Invalid hub address: use a host name or IPv4 address, no http:// or port"
@@ -596,15 +643,215 @@ class MainActivity : ComponentActivity() {
         hostField.setText(host)
         val password = passwordField.text.toString()
         prefs.edit().putString("host", host).putString("mqtt_password", password).putBoolean("autoconnect", true).apply()
+        startLinks("ws://$host:8080/ingest", "tcp://$host:1883", "phone", password, null, null)
+    }
+
+    private fun startLinks(frameUrl: String, mqttUri: String, user: String, password: String, tls: PinnedTls?, token: String?) {
         frameLink?.close()
         control?.close()
-        frameLink = FrameLink("ws://$host:8080/ingest") { s -> main.post { linkState = s } }.also { it.start() }
+        frameLink = FrameLink(frameUrl, { s -> main.post { linkState = s } }, tls, token, ::pinMismatch).also { it.start() }
         control = ControlLink(
-            host, "phone", password, ::applyConfig, { s -> main.post { mqttState = s } },
+            mqttUri, user, password, ::applyConfig, { s -> main.post { mqttState = s } },
             onSession = { cmd -> phoneHr?.onSession(cmd.optString("cmd")) },
             onCommand = ::onCommand,
+            tls = tls,
+            onPinMismatch = ::pinMismatch,
         )
         Thread { control?.start() }.start()
+    }
+
+    /** Any thread: the hub showed another certificate than the pinned one. Stop everything; never fall back to plain. */
+    private fun pinMismatch() {
+        main.post {
+            pairNote = PIN_MISMATCH_TEXT
+            frameLink?.close()
+            control?.close()
+            frameLink = null
+            control = null
+            linkState = "stopped"
+            mqttState = "stopped"
+        }
+    }
+
+    // ---- Pairing (PROTOCOL.md section 15) ----
+
+    /** Colour and label of the Pair button; the host and password fields only matter while unpaired. */
+    private fun updatePairButton() {
+        val p = pairing
+        when {
+            scanning -> {
+                pairButton.text = "Scanning…\ntap to stop"
+                tint(pairButton, AMBER, dark = true)
+            }
+            p != null -> {
+                pairButton.text = "Paired:\n${p.name.ifEmpty { p.hubId }.take(14)}"
+                tint(pairButton, GREEN)
+            }
+            else -> {
+                pairButton.text = "Pair"
+                tint(pairButton, if (foundHubs.any { it.pairOpen }) BLUE else GREY)
+            }
+        }
+        hostField.isEnabled = p == null
+        passwordField.visibility = if (p == null) View.VISIBLE else View.GONE
+        if (p != null) hostField.setText(p.address)
+    }
+
+    /** Paired and the same hub id answers from a new address: use it (the pin still protects). */
+    private fun useFoundAddress() {
+        val p = pairing ?: return
+        val address = HubList.addressUpdate(p, foundHubs) ?: return
+        val moved = p.copy(address = address)
+        pairing = moved
+        prefs.edit().putString(HubPairing.PREF_KEY, moved.toJson()).apply()
+        pairNote = "Hub ${p.name} moved to $address"
+        if (frameLink != null) connectLinks()
+    }
+
+    private fun showPairMenu() {
+        if (scanning) {
+            scanning = false
+            pairNote = "Scan stopped"
+            updatePairButton()
+            return
+        }
+        val menu = PopupMenu(this, pairButton)
+        val p = pairing
+        if (p != null) {
+            menu.menu.add(0, 0, 0, "Paired with ${p.name} (${p.shortFingerprint})").isEnabled = false
+            menu.menu.add(0, 1, 1, "Unpair")
+        } else {
+            menu.menu.add(0, 2, 0, "Scan the kiosk QR code")
+            menu.menu.add(0, 3, 1, "Enter the 6-digit code")
+        }
+        menu.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> unpair()
+                2 -> startScan()
+                3 -> showCodeDialog()
+            }
+            true
+        }
+        menu.show()
+    }
+
+    private fun unpair() {
+        pairing = null
+        prefs.edit().remove(HubPairing.PREF_KEY).putBoolean("autoconnect", false).apply()
+        frameLink?.close()
+        control?.close()
+        frameLink = null
+        control = null
+        linkState = "not connected"
+        mqttState = "not connected"
+        hostField.setText(prefs.getString("host", "127.0.0.1"))
+        pairNote = "Unpaired. The hub still lists this phone until you remove it on the admin page"
+        updatePairButton()
+    }
+
+    private fun startScan() {
+        scanning = true
+        pairNote = "Scanning for the QR code on the kiosk screen. Use Front/back to pick the camera that can see the screen"
+        updatePairButton()
+    }
+
+    /** Analysis thread: look for the QR code about four times a second. */
+    private fun scanFrame(frame: CameraFrame) {
+        val now = monoMs()
+        if (now - lastScanMs < 250) return
+        lastScanMs = now
+        val bmp = frame.bitmap
+        val w = bmp.width
+        val h = bmp.height
+        val pixels = IntArray(w * h)
+        bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+        val text = QrDecoder.decode(pixels, w, h) ?: return
+        val qr = QrParser.parse(text)
+        if (qr == null) {
+            pairNote = "That QR code is not a kiosk pairing code"
+            return
+        }
+        scanning = false
+        main.post { updatePairButton() }
+        pairWith(qr.host, qr.port, qr.fingerprint, qr.code)
+    }
+
+    /** Any thread: POST /api/pair over TLS pinned to [fingerprint], then store the answer and connect. */
+    private fun pairWith(host: String, port: Int, fingerprint: String, code: String) {
+        pairNote = "Pairing with $host…"
+        Thread {
+            val result = PairClient.pair(host, port, fingerprint, code, DeviceInfo.device, DeviceInfo.sdk)
+            main.post {
+                when (result) {
+                    is PairResult.Ok -> {
+                        pairing = result.pairing
+                        prefs.edit().putString(HubPairing.PREF_KEY, result.pairing.toJson()).apply()
+                        pairNote = "Paired with ${result.pairing.name}"
+                        updatePairButton()
+                        connectLinks()
+                        pairNote = "Paired with ${result.pairing.name}"
+                    }
+                    is PairResult.Failed -> pairNote = result.message
+                }
+            }
+        }.start()
+    }
+
+    /** Code only: pick a hub with pairing open, type the 6 digits, compare the fingerprint by eye, then pin it. */
+    private fun showCodeDialog() {
+        val hubs = foundHubs.filter { it.pairOpen }
+        if (hubs.isEmpty()) {
+            pairNote = "No hub with pairing open found. Open pairing on the kiosk, or scan its QR code"
+            return
+        }
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, hubs.map { "${it.name} (${it.host})" })
+        }
+        val codeField = EditText(this).apply {
+            hint = "6-digit code shown on the kiosk"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 16, 48, 0)
+            addView(spinner)
+            addView(codeField)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Pair with a hub")
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Next") { _, _ ->
+                val code = codeField.text.toString()
+                if (code.length != 6 || !code.all { it.isDigit() }) {
+                    pairNote = "The code has 6 digits"
+                    return@setPositiveButton
+                }
+                confirmFingerprint(hubs[spinner.selectedItemPosition], code)
+            }
+            .show()
+    }
+
+    /** Reads the certificate the hub shows and asks the user to compare its short fingerprint with the kiosk screen. */
+    private fun confirmFingerprint(hub: FoundHub, code: String) {
+        pairNote = "Reading the certificate of ${hub.name}…"
+        Thread {
+            val cert = runCatching { PinnedTls.fetchLeaf(hub.host, hub.port) }
+            main.post {
+                cert.onFailure { pairNote = "Cannot reach the hub: ${it.message ?: it.javaClass.simpleName}" }
+                cert.onSuccess { c ->
+                    val fp = Fingerprint.of(c)
+                    AlertDialog.Builder(this)
+                        .setTitle("Compare with the kiosk")
+                        .setMessage("Does the kiosk show ${Fingerprint.short(fp)}?")
+                        .setNegativeButton("No") { _, _ -> pairNote = "Not paired: the fingerprint did not match the kiosk" }
+                        .setPositiveButton("Yes") { _, _ -> pairWith(hub.host, hub.port, fp, code) }
+                        .setCancelable(false)
+                        .show()
+                }
+            }
+        }.start()
     }
 
     private fun applyConfig(json: JSONObject) {
@@ -625,6 +872,7 @@ class MainActivity : ComponentActivity() {
 
     /** Analysis thread: one camera frame. */
     private fun onFrame(frame: CameraFrame) {
+        if (scanning) scanFrame(frame)
         if (benchState != 0) {
             collectBenchFrame(frame)
             return
@@ -669,16 +917,19 @@ class MainActivity : ComponentActivity() {
             val charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
             val s = settings
             status.text = buildString {
+                if (pairNote.isNotEmpty()) append("$pairNote\n")
                 if (benchNote.isNotEmpty()) append("$benchNote\n")
                 append("$fps fps  ${frameW}x$frameH  face ${if (faceFound) "yes" else "no"}  ")
                 append("points ${"%.1f".format(detectMs)} ms (${tracker?.name})  L${s.level} q${s.jpegQuality}  ")
                 append("${"%.2f".format(rate)} Mbit/s  dropped ${link?.dropped?.get() ?: 0}\n")
                 append("frames: $linkState  mqtt: $mqttState  ")
+                if (pairing != null) append("(TLS pinned)  ")
                 append(if (camera.isLocked) "LOCKED" else "auto exposure")
                 append("  exp ${camera.exposureNs / 1000} µs ISO ${camera.iso}  ")
                 clock?.let { (off, rtt) -> append("offset ${"%.1f".format(off / 1e6)} ms rtt ${"%.1f".format(rtt / 1e6)} ms  ") }
                 append("${"%.1f".format(tempC)} °C  battery ${level * 100 / scale}%")
                 if (!camera.realtimeStamps) append("  (camera stamps not on boot clock)")
+                append("\n${HubList.line(foundHubs, pairing)}")
                 phoneHr?.let { p ->
                     val j = p.last
                     append("\nphone HR: ")
@@ -711,6 +962,8 @@ class MainActivity : ComponentActivity() {
                     .put("torch", camera.torchOn)
                     .put("phone_hr", s.phoneHr)
                     .put("standalone", standaloneMode)
+                    .put("paired", pairing != null)
+                    .put("hub_id", pairing?.hubId ?: JSONObject.NULL)
                     .put("device", DeviceInfo.device)
                     .put("soc", DeviceInfo.soc)
                     .put("android", DeviceInfo.sdk)
@@ -722,6 +975,22 @@ class MainActivity : ComponentActivity() {
             )
             main.postDelayed(this, 1000)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        discovery.start()
+    }
+
+    override fun onStop() {
+        discovery.stop()
+        foundHubs = emptyList()
+        if (scanning) {
+            scanning = false
+            pairNote = "Scan stopped"
+            updatePairButton()
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {

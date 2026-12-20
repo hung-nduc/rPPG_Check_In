@@ -160,6 +160,8 @@ dependencies {
     implementation("com.qualcomm.qti:qnn-litert-delegate:2.53.0")
     implementation("com.qualcomm.qti:qnn-runtime:2.53.0")
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
+    // QR decoding for pairing (docs/PROTOCOL.md section 15): the core decoder only, Apache-2.0.
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213")

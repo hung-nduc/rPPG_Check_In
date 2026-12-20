@@ -88,8 +88,18 @@ class PingClock {
  * wait in OkHttp's queue; when about a second's worth is waiting, new frames are dropped and
  * counted instead of building a backlog.
  */
-class FrameLink(private val url: String, private val onState: (String) -> Unit) {
-    private val client = OkHttpClient.Builder().pingInterval(10, TimeUnit.SECONDS).build()
+class FrameLink(
+    private val url: String,
+    private val onState: (String) -> Unit,
+    /** Paired: wss with this pin; the host name is not checked, the pin decides (PROTOCOL.md section 15). */
+    tls: PinnedTls? = null,
+    private val token: String? = null,
+    /** The certificate did not match the pin: the link has stopped and will not retry. */
+    private val onPinMismatch: () -> Unit = {},
+) {
+    private val client = OkHttpClient.Builder().pingInterval(10, TimeUnit.SECONDS).apply {
+        if (tls != null) sslSocketFactory(tls.socketFactory, tls.trustManager).hostnameVerifier { _, _ -> true }
+    }.build()
     private val timer = Executors.newSingleThreadScheduledExecutor()
     val clock = PingClock()
     val dropped = AtomicLong(0)
@@ -118,7 +128,8 @@ class FrameLink(private val url: String, private val onState: (String) -> Unit) 
     private fun connect() {
         if (closed) return
         onState("connecting")
-        socket = client.newWebSocket(Request.Builder().url(url).build(), listener)
+        val request = Request.Builder().url(url).apply { if (token != null) header("Authorization", "Bearer $token") }.build()
+        socket = client.newWebSocket(request, listener)
     }
 
     private val listener = object : WebSocketListener() {
@@ -139,7 +150,18 @@ class FrameLink(private val url: String, private val onState: (String) -> Unit) 
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost("closed ($code)")
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(t.message ?: "failed")
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (isPinMismatch(t)) {
+                open = false
+                closed = true // never retry, never fall back to plain
+                onState("disconnected: $PIN_MISMATCH_TEXT")
+                onPinMismatch()
+            } else if (response?.code == 401) {
+                lost("hub refused the token (401): pair again")
+            } else {
+                lost(t.message ?: "failed")
+            }
+        }
     }
 
     private fun lost(why: String) {
@@ -185,7 +207,8 @@ class FrameLink(private val url: String, private val onState: (String) -> Unit) 
  * Its last will marks the phone offline when it drops off.
  */
 class ControlLink(
-    host: String,
+    /** `tcp://host:1883` (development) or `ssl://host:8883` (paired). */
+    serverUri: String,
     private val user: String,
     private val password: String,
     private val onConfig: (JSONObject) -> Unit,
@@ -194,8 +217,11 @@ class ControlLink(
     private val onSession: (JSONObject) -> Unit = {},
     /** rppg/ctrl/phone commands (lock, unlock, detector, bench), PROTOCOL.md section 8 (proposed). */
     private val onCommand: (JSONObject) -> Unit = {},
+    /** Paired: TLS pinned to the hub's certificate. */
+    private val tls: PinnedTls? = null,
+    private val onPinMismatch: () -> Unit = {},
 ) {
-    private val client = MqttAsyncClient("tcp://$host:1883", "rppg-phone", MemoryPersistence())
+    private val client = MqttAsyncClient(serverUri, "rppg-phone", MemoryPersistence())
 
     val connected: Boolean get() = client.isConnected
 
@@ -209,7 +235,14 @@ class ControlLink(
                 client.subscribe("rppg/ctrl/phone", 1)
             }
 
-            override fun connectionLost(cause: Throwable?) = onState("lost: ${cause?.message}")
+            override fun connectionLost(cause: Throwable?) {
+                if (isPinMismatch(cause)) {
+                    onState(PIN_MISMATCH_TEXT)
+                    onPinMismatch()
+                } else {
+                    onState("lost: ${cause?.message}")
+                }
+            }
 
             override fun messageArrived(topic: String, message: MqttMessage) {
                 if (topic == "rppg/ctrl/config") {
@@ -233,9 +266,20 @@ class ControlLink(
             setWill(STATUS, "offline".toByteArray(), 1, true)
             if (user.isNotEmpty()) userName = user
             if (this@ControlLink.password.isNotEmpty()) password = this@ControlLink.password.toCharArray()
+            if (tls != null) {
+                socketFactory = tls.socketFactory
+                isHttpsHostnameVerificationEnabled = false // the pin replaces the host name check
+            }
         }
         onState("connecting")
-        runCatching { client.connect(opts) }.onFailure { onState("failed: ${it.message}") }
+        runCatching { client.connect(opts).waitForCompletion(opts.connectionTimeout * 1000L + 1000) }.onFailure {
+            if (isPinMismatch(it)) {
+                onState(PIN_MISMATCH_TEXT)
+                onPinMismatch()
+            } else {
+                onState("failed: ${it.message}")
+            }
+        }
     }
 
     fun publish(topic: String, json: JSONObject, qos: Int = 0) {
