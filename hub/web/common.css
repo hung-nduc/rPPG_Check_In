@@ -301,3 +301,15 @@ nav a:hover {
 .sw input:checked::after {
   left: 21px;
 }
+
+a.logout {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 400;
+  text-decoration: none;
+  text-transform: none;
+  letter-spacing: 0;
+}
+a.logout:hover {
+  color: var(--ink);
+}

@@ -483,7 +483,7 @@
         studySteps,
       } from "./common.js";
 
-      const { mqtt, config } = connectBroker();
+      const { mqtt, config } = await connectBroker();
       const REPLAYS = ["base", "q70", "q50", "l2", "l3", "fps15"];
       const STUDY_CONFIG = { level: 1, master: true, phone_hr: true, algo: "pos", win_s: 15 };
       const STUDY_LINE = "L1 · master recording on · phone heart rate on · POS · 15 s window";

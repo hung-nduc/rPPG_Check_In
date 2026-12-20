@@ -256,7 +256,7 @@
     <script type="module">
       import { $, css, fmt, LineChart, REGIONS, connectBroker } from "./common.js";
 
-      const { mqtt, config } = connectBroker();
+      const { mqtt, config } = await connectBroker();
       const ICONS = {
         good: ["#0aac23", '<path d="M5 12l5 5 9-10"></path>'],
         fair: ["#fbb315", '<path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18v.5"></path>'],

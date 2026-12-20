@@ -381,7 +381,7 @@
     <script type="module">
       import { $, css, fmt, time, LineChart, connectBroker } from "./common.js";
 
-      const { mqtt, config } = connectBroker({
+      const { mqtt, config } = await connectBroker({
         onDown: (text) => addLog({ t: Date.now(), src: "page", level: "warn", msg: text }),
       });
 

@@ -341,12 +341,152 @@
           <button id="saveBroker">Save and reload</button>
         </div>
       </section>
+
+      <section class="w12" id="pairCard">
+        <h2>Paired phones</h2>
+        <div id="pairOpen" hidden>
+          <p style="margin: 0 0 6px">
+            The kiosk screen now shows a QR code. In the phone app press Pair and point the camera at it.
+          </p>
+          <div class="row" style="align-items: baseline; gap: 24px">
+            <span class="big" id="pairCode" style="letter-spacing: 0.12em">------</span>
+            <span>Hub fingerprint <b id="pairFp">----</b></span>
+            <span class="muted">closes in <span id="pairLeft">2:00</span></span>
+            <button id="pairClose">Close pairing</button>
+          </div>
+        </div>
+        <div class="row" id="pairIdle" style="margin-bottom: 8px">
+          <button class="primary" id="pairStart">Pair a phone</button>
+        </div>
+        <p id="pairErr" style="margin: 6px 0; color: var(--weak)" hidden></p>
+        <table id="devTable" hidden>
+          <thead>
+            <tr><th>Name</th><th>Model</th><th>Paired</th><th>Last seen</th><th>Status</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="muted" id="devEmpty" style="margin: 4px 0 0">No paired phones.</p>
+      </section>
     </main>
 
     <script type="module">
-      import { $, fmt, time, LineChart, Picture, connectBroker } from "./common.js";
+      import { $, fmt, time, clock, LineChart, Picture, connectBroker } from "./common.js";
 
-      const { mqtt, config } = connectBroker();
+      const { mqtt, config } = await connectBroker();
+
+      // ---------------------------------------------------------------- paired phones (PROTOCOL 15.4)
+      const pairErr = (msg) => {
+        $("pairErr").textContent = msg || "";
+        $("pairErr").hidden = !msg;
+      };
+      async function api(method, url) {
+        const r = await fetch(url, { method, cache: "no-store" });
+        if (r.status === 401) {
+          location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+          throw new Error("login needed");
+        }
+        if (!r.ok) throw new Error(`${method} ${url}: ${r.status}`);
+        return r.status === 204 ? null : r.json().catch(() => null);
+      }
+      const when = (ms) => (ms ? new Date(ms).toLocaleString() : "–");
+      const ago = (ms) => {
+        if (!ms) return "never";
+        const s = Math.round((Date.now() - ms) / 1000);
+        return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : when(ms);
+      };
+      async function loadDevices() {
+        let list;
+        try {
+          const r = await api("GET", "/api/devices");
+          list = Array.isArray(r) ? r : (r?.devices ?? []);
+        } catch (e) {
+          if (!/404/.test(e.message)) pairErr(`Could not load the phone list (${e.message}).`);
+          else $("devEmpty").textContent = "This hub has no pairing support yet.";
+          return;
+        }
+        const body = $("devTable").tBodies[0];
+        body.textContent = "";
+        for (const d of list) {
+          const tr = body.insertRow();
+          const status = d.revoked
+            ? "removed"
+            : (d.connected ?? Date.now() - d.last_seen_ms < 30000)
+              ? "online"
+              : "offline";
+          for (const v of [d.name, d.model, when(d.created_ms), ago(d.last_seen_ms), status])
+            tr.insertCell().textContent = v ?? "–";
+          const td = tr.insertCell();
+          if (!d.revoked) {
+            const b = document.createElement("button");
+            b.textContent = "Remove";
+            b.onclick = async () => {
+              if (!confirm(`Remove ${d.name || "this phone"}? It must pair again to be used.`)) return;
+              try {
+                await api("DELETE", `/api/devices/${encodeURIComponent(d.id)}`);
+                pairErr("");
+              } catch (e) {
+                pairErr(`Could not remove the phone (${e.message}).`);
+              }
+              loadDevices();
+            };
+            td.append(b);
+          }
+        }
+        $("devTable").hidden = !list.length;
+        $("devEmpty").hidden = !!list.length;
+        $("devEmpty").textContent = "No paired phones.";
+      }
+      let pairTimer = null;
+      let pairUntil = 0;
+      function showPair(p) {
+        const open = !!p?.open;
+        if (open) {
+          pairUntil = p.expires_ms < 1e12 ? Date.now() + p.expires_ms : p.expires_ms; // absolute, or ms left
+          if (p.code) $("pairCode").textContent = p.code;
+          if (p.short_fp) $("pairFp").textContent = p.short_fp;
+        }
+        const wasOpen = !$("pairOpen").hidden;
+        $("pairOpen").hidden = !open;
+        $("pairIdle").hidden = open;
+        if (open && !pairTimer) pairTimer = setInterval(pairPoll, 2000);
+        if (!open && pairTimer) {
+          clearInterval(pairTimer);
+          pairTimer = null;
+        }
+        if (!open && wasOpen) loadDevices();
+        tickLeft();
+      }
+      function tickLeft() {
+        $("pairLeft").textContent = clock((pairUntil - Date.now()) / 1000);
+      }
+      setInterval(tickLeft, 500);
+      async function pairPoll() {
+        try {
+          showPair(await api("GET", "/api/pair"));
+        } catch (e) {
+          if (!/404/.test(e.message)) pairErr(`Could not read the pairing state (${e.message}).`);
+        }
+      }
+      $("pairStart").onclick = async () => {
+        pairErr("");
+        try {
+          const p = await api("POST", "/api/pair/open");
+          showPair({ open: true, ...p });
+        } catch (e) {
+          pairErr(`Could not open pairing (${e.message}).`);
+        }
+      };
+      $("pairClose").onclick = async () => {
+        try {
+          await api("POST", "/api/pair/close");
+        } catch (e) {
+          pairErr(`Could not close pairing (${e.message}).`);
+          return;
+        }
+        showPair({ open: false });
+      };
+      loadDevices();
+      pairPoll();
       const span = 120000;
       const chart = (id, series, unit = "ms") =>
         new LineChart($(id), series, { spanMs: span, yMin: 0, yMax: 5, unit });

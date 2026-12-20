@@ -32,6 +32,57 @@
         color: var(--ink);
         font-family: Inter, system-ui, "Segoe UI", Roboto, sans-serif;
       }
+      /* Pairing overlay (docs/PROTOCOL.md 15.4): over everything while pairing is open. */
+      #pair {
+        position: absolute;
+        inset: 0;
+        z-index: 20;
+        background: rgba(12, 12, 13, 0.97);
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 40px;
+        align-items: center;
+        padding: 40px 56px;
+      }
+      #pair h2 {
+        margin: 0 0 18px;
+        font-size: 40px;
+        font-weight: 600;
+      }
+      #pairQr {
+        width: 400px;
+        height: 400px;
+        padding: 24px;
+        background: #fff;
+        border-radius: 12px;
+        display: block;
+      }
+      #pairCode {
+        font-size: 84px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.1;
+        margin: 6px 0 14px;
+      }
+      #pair .fp {
+        font-size: 22px;
+        color: var(--ink-2);
+      }
+      #pair .fp b {
+        color: var(--ink);
+        letter-spacing: 0.06em;
+      }
+      #pair .left {
+        font-size: 22px;
+        color: var(--ink-2);
+        margin-top: 8px;
+      }
+      #pair .how {
+        font-size: 24px;
+        margin-top: 26px;
+        line-height: 1.35;
+      }
       /* A fixed 1024 x 768 stage, scaled to fit the window. */
       #stage {
         position: absolute;
@@ -528,11 +579,22 @@
         <span id="fMid">The camera is just below this screen</span>
         <span id="fRight">Check-in reading, not a medical measurement</span>
       </footer>
+
+      <div id="pair" hidden>
+        <img id="pairQr" alt="Pairing QR code" />
+        <div>
+          <h2>Pair a phone</h2>
+          <div id="pairCode">------</div>
+          <div class="fp">Hub fingerprint <b id="pairFp">----</b></div>
+          <div class="left">Closes in <span id="pairLeft">2:00</span></div>
+          <div class="how">In the phone app press Pair and point the camera at this code.</div>
+        </div>
+      </div>
     </div>
 
     <script type="module">
       import { Mqtt, brokerSettings } from "./mqtt-lite.js";
-      import { $, Picture, clock, studySteps } from "./common.js";
+      import { $, Picture, clock, studySteps, hubBroker } from "./common.js";
 
       // ---------------------------------------------------------------- stage scale
       let scale = 1;
@@ -884,7 +946,7 @@
       addEventListener("resize", fit);
 
       // ---------------------------------------------------------------- broker
-      const s = brokerSettings();
+      const s = (await hubBroker({ redirect: false })) ?? brokerSettings();
       const mqtt = new Mqtt(s.url, { user: s.user, password: s.password, onStatus: () => {} });
       mqtt.subscribe("rppg/hub/hr", (_, text) => {
         hr = JSON.parse(text);
@@ -892,6 +954,7 @@
       });
       mqtt.subscribe("rppg/hub/stats", (_, text) => {
         stats = JSON.parse(text);
+        setPairing(stats.pairing === true);
         if (stats.phone_connected && stats.fps_in > 0) {
           lastFrame = Date.now();
           lastSeen = lastFrame;
@@ -919,6 +982,47 @@
           lastFrame = Date.now();
           lastSeen = lastFrame;
         }
+      }, 500);
+
+
+      // ---------------------------------------------------------------- pairing overlay
+      // Shown while rppg/hub/stats says pairing (the hub's own GET /api/pair is the source for the
+      // code, the fingerprint and the end time); polled every 2 s while open, else every 10 s as a
+      // fallback in case the stats message is missed.
+      let pairOpen = false;
+      let pairUntil = 0;
+      let pairTimer = null;
+      async function pairPoll() {
+        try {
+          const r = await fetch("/api/pair", { cache: "no-store" });
+          if (!r.ok) return;
+          const p = await r.json();
+          if (p.open) {
+            if (p.code) $("pairCode").textContent = p.code;
+            if (p.short_fp) $("pairFp").textContent = p.short_fp;
+            if (p.expires_ms) pairUntil = p.expires_ms < 1e12 ? Date.now() + p.expires_ms : p.expires_ms;
+          }
+          setPairing(p.open === true);
+        } catch {}
+      }
+      function setPairing(on) {
+        if (on === pairOpen) return;
+        pairOpen = on;
+        $("pair").hidden = !on;
+        if (on) {
+          $("pairQr").src = `/api/pair/qr.svg?t=${Date.now()}`;
+          clearInterval(pairTimer);
+          pairTimer = setInterval(pairPoll, 2000);
+          pairPoll();
+        } else {
+          clearInterval(pairTimer);
+          pairTimer = setInterval(pairPoll, 10000);
+          $("pairQr").removeAttribute("src");
+        }
+      }
+      pairTimer = setInterval(pairPoll, 10000);
+      setInterval(() => {
+        if (pairOpen && pairUntil) $("pairLeft").textContent = clock((pairUntil - Date.now()) / 1000);
       }, 500);
 
       fit();

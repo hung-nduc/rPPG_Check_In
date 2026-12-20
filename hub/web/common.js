@@ -376,6 +376,30 @@ const PAGES = [
   ["System", "/system"],
 ];
 
+/** True when this page is open on the hub's own machine (no login there). */
+export const isLocalHost = () => ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+
+/**
+ * Asks the hub for the broker login (docs/PROTOCOL.md 15.5). 200: {url, user, password} from it;
+ * 401: goes to /login (unless redirect is false, as on the kiosk) and never returns; anything
+ * else (404 from an older hub, no network): null, so the caller uses the saved settings.
+ */
+export async function hubBroker({ redirect = true } = {}) {
+  try {
+    const r = await fetch("/api/broker", { cache: "no-store" });
+    if (r.status === 401 && redirect) {
+      location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+      return new Promise(() => {});
+    }
+    if (!r.ok) return null;
+    const b = await r.json();
+    if (!b.ws_url) return null;
+    return { url: b.ws_url, user: b.user || "", password: b.password || "" };
+  } catch {
+    return null;
+  }
+}
+
 function header() {
   const nav = document.querySelector("nav");
   if (nav) {
@@ -394,17 +418,33 @@ function header() {
   badge.hidden = true;
   const small = $("broker");
   small.parentElement.insertBefore(badge, small);
+  if (!isLocalHost()) {
+    const out = document.createElement("a");
+    out.href = "/login";
+    out.id = "logout";
+    out.className = "logout";
+    out.textContent = "Log out";
+    out.onclick = async (e) => {
+      e.preventDefault();
+      try {
+        await fetch("/api/logout", { method: "POST" });
+      } catch {}
+      location.href = "/login";
+    };
+    small.parentElement.insertBefore(out, small);
+  }
   return badge;
 }
 
 /**
- * Connects to the broker with the saved settings and wires the #url, #user, #password and
+ * Connects to the broker (the login the hub hands out, else the saved settings; async, so call
+ * it with await) and wires the #url, #user, #password and
  * #saveBroker fields of the page, fills the nav and the "Camera visible on laptop" badge of the
  * header, and returns the settings object (config) too. onDown(text) is called when the link
  * drops; the text also goes into #broker.
  */
-export function connectBroker({ onDown } = {}) {
-  const settings = brokerSettings();
+export async function connectBroker({ onDown } = {}) {
+  const settings = (await hubBroker()) ?? brokerSettings();
   const badge = header();
   $("url").value = settings.url;
   $("user").value = settings.user;
