@@ -42,6 +42,14 @@ import java.util.concurrent.Executors
  * One screen: camera preview with the three skin regions drawn on it, a status line, and the
  * hub address. Each camera frame: face points, pack at the current level, send.
  */
+private val GREEN = Color.rgb(11, 125, 28)
+private val AMBER = Color.rgb(251, 179, 21)
+private val BLUE = Color.rgb(31, 111, 194)
+private val ORANGE = Color.rgb(194, 82, 26)
+private val RED = Color.rgb(184, 50, 51)
+private val TEAL = Color.rgb(0, 128, 106)
+private val GREY = Color.rgb(90, 90, 90)
+
 class MainActivity : ComponentActivity() {
     private val analysis = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -169,7 +177,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { setTorch(!camera.torchOn, "the button") }
         }
         standaloneButton = Button(this).apply {
-            text = "Standalone: off"
+            text = "Standalone\noff"
             setOnClickListener { setForcedStandalone(!standaloneState.forced) }
         }
         hostField.setOnEditorActionListener { _, _, _ ->
@@ -218,6 +226,7 @@ class MainActivity : ComponentActivity() {
         }
         val buttonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false // one- and two-line labels in buttons of the same height
             for (b in listOf(lockButton, detectorButton, flip, rotationButton, torchButton, standaloneButton)) {
                 b.isAllCaps = false
                 b.setTextColor(Color.WHITE)
@@ -225,9 +234,15 @@ class MainActivity : ComponentActivity() {
                 b.minWidth = 0
                 b.minimumWidth = 0
                 b.setPadding((4 * dp).toInt(), b.paddingTop, (4 * dp).toInt(), b.paddingBottom)
-                addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(b, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             }
         }
+        // Starting colours; each button recolours itself when its state changes.
+        tint(lockButton, AMBER, dark = true)
+        tint(torchButton, GREY)
+        tint(standaloneButton, GREY)
+        tint(rotationButton, TEAL)
+        standaloneButton.textSize = 9.5f // "Standalone" fits one line in portrait
         val barScroll = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0x88000000.toInt())
@@ -253,14 +268,20 @@ class MainActivity : ComponentActivity() {
 
         camera = CameraController(
             this, this, preview, analysis, ::onFrame,
-            onLockChange = { locked -> lockButton.text = if (locked) "Unlock" else "Lock" },
-            onTorchChange = { on -> torchButton.text = if (on) "Flash: ON" else "Flash: off" },
+            onLockChange = { locked ->
+                lockButton.text = if (locked) "Unlock" else "Lock"
+                tint(lockButton, if (locked) GREEN else AMBER, dark = !locked)
+            },
+            onTorchChange = { on ->
+                torchButton.text = if (on) "Flash: ON" else "Flash: off"
+                tint(torchButton, if (on) AMBER else GREY, dark = on)
+            },
         )
         // `--es detector npu` on the adb start command picks the detector until the hub's config replaces it.
         // The last choice of the GPU/NPU button comes from the preferences; the intent extra beats it.
         prefs.getString("detector", null)?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
         intent.getStringExtra("detector")?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
-        detectorButton.text = detectorLabel(settings.detector)
+        showDetector(settings.detector)
         analysis.execute { tracker = createTracker(settings.detector) }
         // Saved choice first, then the adb extra; requestedOrientation turns the screen without recreating the activity (configChanges).
         ScreenRotation.parse(prefs.getString("rotation", null))?.let { screenRotation = it }
@@ -306,6 +327,7 @@ class MainActivity : ComponentActivity() {
         if (save) prefs.edit().putString("rotation", next.value).apply()
         requestedOrientation = next.orientation
         rotationButton.text = "Rotate: ${next.label}"
+        tint(rotationButton, TEAL)
         if (save) control?.log("info", "phone rotation set to ${next.value} by $by")
         if (::camera.isInitialized) camera.setTargetRotation(currentDisplayRotation())
     }
@@ -358,7 +380,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showStandalone(mode: String) {
-        standaloneButton.text = if (standaloneState.forced) "Standalone: ON" else "Standalone: off"
+        standaloneButton.text = if (standaloneState.forced) "Standalone\nON" else "Standalone\nauto".takeIf { mode == "auto" } ?: "Standalone\noff"
+        when (mode) {
+            "forced" -> tint(standaloneButton, RED)
+            "auto" -> tint(standaloneButton, AMBER, dark = true)
+            else -> tint(standaloneButton, GREY)
+        }
         standalonePanel.visibility = if (mode == "off") View.GONE else View.VISIBLE
         if (mode == "off") return
         bigMode.text = StandaloneState.label(mode)
@@ -460,9 +487,28 @@ class MainActivity : ComponentActivity() {
             control?.log("warn", "phone detector $detector failed (${e.javaClass.simpleName}: ${e.message}), using gpu")
             // The setting and the button show what actually runs.
             settings = settings.copy(detector = "gpu")
-            main.post { detectorButton.text = detectorLabel("gpu") }
+            main.post { showDetector("gpu") }
             MediaPipeFaceTracker(this, true, ids)
         }
+    }
+
+    /** The detector button's label and colour: NPU blue, GPU orange (the warm one), CPU grey. */
+    private fun showDetector(detector: String) {
+        detectorButton.text = detectorLabel(detector)
+        tint(
+            detectorButton,
+            when {
+                detector.startsWith("npu") -> BLUE
+                detector.endsWith("gpu") -> ORANGE
+                else -> GREY
+            },
+        )
+    }
+
+    /** Colours a top-bar button by its state; dark text on the light amber. */
+    private fun tint(b: Button, bg: Int, dark: Boolean = false) {
+        b.backgroundTintList = android.content.res.ColorStateList.valueOf(bg)
+        b.setTextColor(if (dark) Color.BLACK else Color.WHITE)
     }
 
     private fun detectorLabel(detector: String) = when (detector) {
@@ -478,7 +524,7 @@ class MainActivity : ComponentActivity() {
     private fun setDetector(next: String, by: String, done: (() -> Unit)? = null) {
         settings = settings.copy(detector = next)
         prefs.edit().putString("detector", next).apply()
-        main.post { detectorButton.text = detectorLabel(next) }
+        main.post { showDetector(next) }
         control?.log("info", "phone detector switched to $next by $by")
         switchTracker(next, done)
     }
@@ -566,7 +612,7 @@ class MainActivity : ComponentActivity() {
         val new = old.merge(json) { what -> control?.log("warn", "phone ignored $what") }
         settings = new
         if (new.detector != old.detector) {
-            main.post { detectorButton.text = detectorLabel(new.detector) }
+            main.post { showDetector(new.detector) }
             switchTracker(new.detector)
         }
         ensurePhoneHr()
