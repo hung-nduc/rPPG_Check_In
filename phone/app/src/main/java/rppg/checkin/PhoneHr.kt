@@ -29,6 +29,10 @@ class PhoneHr(
     @Volatile var last: JSONObject? = null
         private set
 
+    /** The last 10 s of the fused pulse at 15 Hz (150 values) from the newest window, or null. */
+    @Volatile var wave: DoubleArray? = null
+        private set
+
     @Volatile private var algo = Algo.POS
 
     // Touched on the worker thread only.
@@ -100,6 +104,10 @@ class PhoneHr(
             meansNs = 0
             meansN = 0
             lastEmitNs = System.nanoTime()
+            chain.lastFused?.let { f ->
+                val from = maxOf(0, f.size - 300)
+                wave = DoubleArray((f.size - from) / 2) { f[from + 2 * it] }
+            }
             for ((i, e) in due.withIndex()) {
                 emitted++
                 send(finalPayload(e, if (i == 0) cpu else 0.0, meansMs))
@@ -138,7 +146,7 @@ class PhoneHr(
             .put("win_s", Signal.WIN / Signal.FS)
             .put("level", level)
             .put("algo", chain.algo.label)
-            .put("progress", 1.0)
+            .put("progress", if (res.bpm != null) 1.0 else r(chain.progress(), 2))
             .put("regions", weights)
             .put("cpu_ms", r(cpuMs, 2))
             .put("means_ms", r(meansMs, 2))

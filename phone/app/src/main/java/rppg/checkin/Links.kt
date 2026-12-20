@@ -220,6 +220,8 @@ class ControlLink(
     /** Paired: TLS pinned to the hub's certificate. */
     private val tls: PinnedTls? = null,
     private val onPinMismatch: () -> Unit = {},
+    /** rppg/hub/hr: the hub's own estimate, for comparison on the Heart rate screen. */
+    private val onHubHr: (JSONObject) -> Unit = {},
 ) {
     private val client = MqttAsyncClient(serverUri, "rppg-phone", MemoryPersistence())
 
@@ -233,6 +235,7 @@ class ControlLink(
                 client.subscribe("rppg/ctrl/config", 1)
                 client.subscribe("rppg/ctrl/session", 1)
                 client.subscribe("rppg/ctrl/phone", 1)
+                client.subscribe("rppg/hub/hr", 0)
             }
 
             override fun connectionLost(cause: Throwable?) {
@@ -250,6 +253,8 @@ class ControlLink(
                         .onFailure { log("warn", "config is not JSON") }
                 } else if (topic == "rppg/ctrl/session") {
                     runCatching { JSONObject(String(message.payload)) }.onSuccess(onSession)
+                } else if (topic == "rppg/hub/hr") {
+                    runCatching { JSONObject(String(message.payload)) }.onSuccess(onHubHr)
                 } else if (topic == "rppg/ctrl/phone") {
                     runCatching { JSONObject(String(message.payload)) }.onSuccess(onCommand)
                         .onFailure { log("warn", "phone command is not JSON") }

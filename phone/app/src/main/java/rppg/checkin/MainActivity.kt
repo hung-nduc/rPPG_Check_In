@@ -2,6 +2,8 @@ package rppg.checkin
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -21,39 +23,41 @@ import android.os.Looper
 import android.text.InputType
 import android.util.Log
 import android.util.Size
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.Spinner
-import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import rppg.checkin.ui.AppFrame
+import rppg.checkin.ui.CameraScreen
+import rppg.checkin.ui.CameraStatus
+import rppg.checkin.ui.DetectorChoice
+import rppg.checkin.ui.HeartModel
+import rppg.checkin.ui.HeartScreen
+import rppg.checkin.ui.HubCardState
+import rppg.checkin.ui.NavBar
+import rppg.checkin.ui.Screen
+import rppg.checkin.ui.SetupActions
+import rppg.checkin.ui.SetupScreen
 import java.util.concurrent.Executors
 
 /**
- * One screen: camera preview with the three skin regions drawn on it, a status line, and the
- * hub address. Each camera frame: face points, pack at the current level, send.
+ * The coordinator. The UI is in ui/: three screens (Camera, Heart rate, Setup) behind a bottom
+ * navigation bar (a rail in landscape), with one camera view that keeps running on every screen.
+ * Each camera frame: face points, pack at the current level, send.
  */
-private val GREEN = Color.rgb(11, 125, 28)
-private val AMBER = Color.rgb(251, 179, 21)
-private val BLUE = Color.rgb(31, 111, 194)
-private val ORANGE = Color.rgb(194, 82, 26)
-private val RED = Color.rgb(184, 50, 51)
-private val TEAL = Color.rgb(0, 128, 106)
-private val GREY = Color.rgb(90, 90, 90)
-
 class MainActivity : ComponentActivity() {
     private val analysis = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -61,19 +65,26 @@ class MainActivity : ComponentActivity() {
     private lateinit var packer: FramePacker
     private lateinit var camera: CameraController
     private lateinit var regionOverlay: RegionOverlay
-    private lateinit var status: TextView
-    private lateinit var hostField: EditText
-    private lateinit var passwordField: EditText
-    private lateinit var lockButton: Button
-    private lateinit var detectorButton: Button
-    private lateinit var standaloneButton: Button
-    private lateinit var rotationButton: Button
-    private lateinit var torchButton: Button
-    private lateinit var pairButton: Button
-    private lateinit var standalonePanel: LinearLayout
-    private lateinit var bigBpm: TextView
-    private lateinit var bigQuality: TextView
-    private lateinit var bigMode: TextView
+    private lateinit var stage: FrameLayout
+    private lateinit var frame: AppFrame
+    private lateinit var cameraScreen: CameraScreen
+    private lateinit var heartScreen: HeartScreen
+    private lateinit var setupScreen: SetupScreen
+    private val hostField get() = setupScreen.hostEdit
+    private val passwordField get() = setupScreen.passwordEdit
+
+    /** The hub's last rppg/hub/hr (for the comparison on the Heart rate screen) and when it came (monotonic ms). */
+    @Volatile private var hubHr: JSONObject? = null
+
+    @Volatile private var hubHrAtMs = 0L
+    private var lastHeartJson: JSONObject? = null
+    private var prevProgress = 0.0
+
+    /** The long status text for the Setup screen's developer card, and its device line. */
+    private var detailText = ""
+    private var infoText = ""
+    private var lastHealth = ""
+    private var screenNow = Screen.CAMERA
 
     /** PROTOCOL.md section 12: off, auto (hub lost) or forced. */
     private val standaloneState = StandaloneState(monoMs())
@@ -146,7 +157,7 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("rppg", Context.MODE_PRIVATE) }
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) camera.start() else status.text = "Camera permission refused"
+        if (granted) camera.start() else { pairNote = "Camera permission refused"; refreshUi() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -160,163 +171,64 @@ class MainActivity : ComponentActivity() {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
         regionOverlay = RegionOverlay(this)
-        status = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0x88000000.toInt())
-            textSize = 13f
-            setPadding(16, 8, 16, 8)
+        stage = FrameLayout(this).apply {
+            addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(regionOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
-        hostField = EditText(this).apply {
-            hint = "hub address"
-            setText(prefs.getString("host", "127.0.0.1"))
-            setTextColor(Color.WHITE)
-            setSingleLine()
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        }
-        passwordField = EditText(this).apply {
-            hint = "MQTT password"
-            setText(prefs.getString("mqtt_password", ""))
-            setTextColor(Color.WHITE)
-            setSingleLine()
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        val connect = Button(this).apply { text = "Connect"; setOnClickListener { connectLinks() } }
         pairing = HubPairing.fromJson(prefs.getString(HubPairing.PREF_KEY, null))
-        pairButton = Button(this).apply {
-            isAllCaps = false
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setOnClickListener { showPairMenu() }
-        }
         discovery = HubDiscovery(this) { list ->
             foundHubs = list
             main.post {
                 useFoundAddress()
-                updatePairButton()
+                refreshUi()
             }
         }
-        lockButton = Button(this).apply { text = "Lock"; setOnClickListener { toggleLock() } }
-        detectorButton = Button(this).apply {
-            text = detectorLabel(settings.detector)
-            setOnClickListener { toggleDetector() }
-        }
-        val flip = Button(this).apply {
-            text = "Front/back"
-            setOnClickListener { camera.rebind(front = !camera.useFront) }
-        }
-        rotationButton = Button(this).apply { setOnClickListener { setRotation(screenRotation.next(), "the button") } }
-        torchButton = Button(this).apply {
-            text = "Flash: off"
-            setOnClickListener { setTorch(!camera.torchOn, "the button") }
-        }
-        standaloneButton = Button(this).apply {
-            text = "Standalone\noff"
-            setOnClickListener { setForcedStandalone(!standaloneState.forced) }
-        }
-        hostField.setOnEditorActionListener { _, _, _ ->
-            connectLinks()
-            true
-        }
-        bigBpm = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 72f
-            gravity = Gravity.CENTER
-        }
-        bigQuality = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 26f
-            gravity = Gravity.CENTER
-        }
-        bigMode = TextView(this).apply {
-            setTextColor(Color.YELLOW)
-            textSize = 22f
-            gravity = Gravity.CENTER
-        }
-        val disclaimer = TextView(this).apply {
-            text = "Debugging only, not medical"
-            setTextColor(Color.rgb(255, 160, 160))
-            textSize = 18f
-            gravity = Gravity.CENTER
-        }
-        standalonePanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xAA000000.toInt())
-            setPadding(16, 8, 16, 8)
-            visibility = View.GONE
-            addView(bigBpm, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(bigQuality, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(bigMode, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(disclaimer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-        // Two rows so every button stays on screen in portrait and landscape: the connection
-        // first, then the buttons sharing the width equally.
-        val dp = resources.displayMetrics.density
-        val connRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(hostField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f))
-            addView(passwordField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f))
-            addView(pairButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            addView(connect, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        }
-        val buttonRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            isBaselineAligned = false // one- and two-line labels in buttons of the same height
-            for (b in listOf(lockButton, detectorButton, flip, rotationButton, torchButton, standaloneButton)) {
-                b.isAllCaps = false
-                b.setTextColor(Color.WHITE)
-                b.textSize = 11f
-                b.minWidth = 0
-                b.minimumWidth = 0
-                b.setPadding((4 * dp).toInt(), b.paddingTop, (4 * dp).toInt(), b.paddingBottom)
-                addView(b, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-            }
-        }
-        // Starting colours; each button recolours itself when its state changes.
-        tint(lockButton, AMBER, dark = true)
-        tint(torchButton, GREY)
-        tint(standaloneButton, GREY)
-        tint(rotationButton, TEAL)
-        updatePairButton()
-        standaloneButton.textSize = 9.5f // "Standalone" fits one line in portrait
-        val barScroll = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0x88000000.toInt())
-            addView(connRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(buttonRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-        setContentView(
-            FrameLayout(this).apply {
-                setBackgroundColor(Color.BLACK)
-                addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(regionOverlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(
-                    standalonePanel,
-                    FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
-                        bottomMargin = (resources.displayMetrics.density * 110).toInt()
-                    },
-                )
-                addView(status, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-                // Last, so the buttons are drawn above the standalone panel when space is short.
-                addView(barScroll, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        cameraScreen = CameraScreen(
+            this,
+            onCancelScan = { stopScan("Scan stopped") },
+            onFlipCamera = {
+                camera.rebind(front = !camera.useFront)
+                refreshUi()
             },
         )
+        heartScreen = HeartScreen(this) { frame.positionStage() }
+        setupScreen = SetupScreen(this, setupActions)
+        val nav = NavBar(this) { showScreen(it) }
+        frame = AppFrame(this, stage, cameraScreen, heartScreen, setupScreen, nav)
+        // Edge to edge on new Android: keep the content clear of the system bars and the camera cut-out.
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
+            val i = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(i.left, i.top, i.right, i.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(frame)
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    when {
+                        scanning -> stopScan("Scan stopped")
+                        screenNow != Screen.CAMERA -> showScreen(Screen.CAMERA)
+                        else -> {
+                            isEnabled = false
+                            onBackPressedDispatcher.onBackPressed()
+                            isEnabled = true
+                        }
+                    }
+                }
+            },
+        )
+        infoText = deviceLine(null, 0.0)
 
         camera = CameraController(
             this, this, preview, analysis, ::onFrame,
-            onLockChange = { locked ->
-                lockButton.text = if (locked) "Unlock" else "Lock"
-                tint(lockButton, if (locked) GREEN else AMBER, dark = !locked)
-            },
-            onTorchChange = { on ->
-                torchButton.text = if (on) "Flash: ON" else "Flash: off"
-                tint(torchButton, if (on) AMBER else GREY, dark = on)
-            },
+            onLockChange = { refreshUi() },
+            onTorchChange = { refreshUi() },
         )
         // `--es detector npu` on the adb start command picks the detector until the hub's config replaces it.
         // The last choice of the GPU/NPU button comes from the preferences; the intent extra beats it.
         prefs.getString("detector", null)?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
         intent.getStringExtra("detector")?.takeIf { it in DETECTORS }?.let { settings = settings.copy(detector = it) }
-        showDetector(settings.detector)
         analysis.execute { tracker = createTracker(settings.detector) }
         // Saved choice first, then the adb extra; requestedOrientation turns the screen without recreating the activity (configChanges).
         ScreenRotation.parse(prefs.getString("rotation", null))?.let { screenRotation = it }
@@ -330,6 +242,7 @@ class MainActivity : ComponentActivity() {
         }
         val hubExtra = applyHubExtra(intent)
         if (hubExtra || prefs.getBoolean("autoconnect", false)) connectLinks()
+        refreshUi()
         main.post(everySecond)
         startBenchmark(intent)
     }
@@ -361,10 +274,9 @@ class MainActivity : ComponentActivity() {
         screenRotation = next
         if (save) prefs.edit().putString("rotation", next.value).apply()
         requestedOrientation = next.orientation
-        rotationButton.text = "Rotate: ${next.label}"
-        tint(rotationButton, TEAL)
         if (save) control?.log("info", "phone rotation set to ${next.value} by $by")
         if (::camera.isInitialized) camera.setTargetRotation(currentDisplayRotation())
+        if (::setupScreen.isInitialized) refreshUi()
     }
 
     /** `--es hub 192.168.1.10` on the adb start command sets the hub address (host or IPv4); true if it was valid and used. */
@@ -381,7 +293,7 @@ class MainActivity : ComponentActivity() {
 
     private fun monoMs() = System.nanoTime() / 1_000_000
 
-    /** The app's switch and the `standalone` command: force standalone mode on or off. */
+    /** The `standalone` command: force standalone mode on or off (the Heart rate screen forces it separately, see StandaloneState). */
     private fun setForcedStandalone(on: Boolean) {
         standaloneState.forced = on
         updateStandalone()
@@ -394,7 +306,7 @@ class MainActivity : ComponentActivity() {
         val mode = standaloneState.mode(monoMs())
         standaloneMode = mode
         ensurePhoneHr()
-        main.post { showStandalone(mode) }
+        main.post { refreshUi() }
     }
 
     /** The on-phone chain runs when `phone_hr` is on or the phone is standalone. */
@@ -414,30 +326,136 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showStandalone(mode: String) {
-        standaloneButton.text = if (standaloneState.forced) "Standalone\nON" else "Standalone\nauto".takeIf { mode == "auto" } ?: "Standalone\noff"
-        when (mode) {
-            "forced" -> tint(standaloneButton, RED)
-            "auto" -> tint(standaloneButton, AMBER, dark = true)
-            else -> tint(standaloneButton, GREY)
-        }
-        standalonePanel.visibility = if (mode == "off") View.GONE else View.VISIBLE
-        if (mode == "off") return
-        bigMode.text = StandaloneState.label(mode)
+    /** The Heart rate screen from the phone chain's last message and the hub's number. */
+    private fun showHeart() {
         val j = phoneHr?.last
         val bpm = if (j == null || j.isNull("bpm")) null else j.getDouble("bpm")
-        val quality = j?.optString("quality", "weak") ?: "weak"
-        if (bpm == null || quality == "weak") {
-            bigBpm.text = "--"
-            bigQuality.text = if (bpm == null) {
-                "waiting ${"%.0f".format((j?.optDouble("progress", 0.0) ?: 0.0) * 100)}%"
-            } else {
-                "weak signal"
-            }
-        } else {
-            bigBpm.text = "%.0f".format(bpm)
-            bigQuality.text = "bpm, $quality quality"
+        val progress = j?.optDouble("progress", 0.0) ?: 0.0
+        val view = HeartModel.build(
+            hasEstimate = j != null,
+            isFinal = j?.has("cpu_ms") == true,
+            bpm = bpm,
+            quality = j?.optString("quality"),
+            progress = progress,
+            prevProgress = prevProgress,
+            snrDb = if (j == null || j.isNull("snr_db")) null else j.getDouble("snr_db"),
+            algo = j?.optString("algo"),
+            winS = j?.optDouble("win_s"),
+            face = faceFound,
+            locked = camera.isLocked,
+        )
+        if (j !== lastHeartJson) {
+            lastHeartJson = j
+            prevProgress = progress
         }
+        heartScreen.show(view)
+        heartScreen.showWave(if (bpm != null && view.tone != rppg.checkin.ui.HeartTone.WEAK) phoneHr?.wave else null)
+        val h = hubHr
+        val (value, caption) = HeartModel.hub(
+            control?.connected == true,
+            if (h == null || h.isNull("bpm")) null else h.getDouble("bpm"),
+            h?.optString("quality"),
+            monoMs() - hubHrAtMs,
+        )
+        heartScreen.showHub(value, caption)
+    }
+
+    private fun showScreen(s: Screen) {
+        if (s != Screen.CAMERA && scanning) stopScan("Scan stopped")
+        screenNow = s
+        frame.showScreen(s)
+        // The Heart rate screen forces standalone while it is open (StandaloneState.screenOpen).
+        standaloneState.screenOpen = s == Screen.HEART
+        updateStandalone()
+        refreshUi()
+    }
+
+    private fun cameraStatus(): CameraStatus {
+        val p = pairing
+        val link = frameLink
+        return CameraStatus(
+            paired = p != null,
+            hubName = p?.let { it.name.ifEmpty { it.hubId } } ?: "",
+            host = hostField.text.toString().trim().ifEmpty { HubAddress.DEFAULT },
+            frameConnected = link?.connected == true,
+            hubFound = p != null && foundHubs.any { it.id == p.hubId },
+            rttMs = link?.clock?.best()?.let { it.second / 1e6 },
+            fps = fps,
+            face = faceFound,
+            locked = camera.isLocked,
+            detector = settings.detector,
+            detectMs = detectMs,
+            torchOn = camera.torchOn,
+            level = settings.level,
+            standalone = standaloneMode,
+        )
+    }
+
+    /** Main thread: brings every screen up to date. Cheap enough to call on any change and once a second. */
+    private fun refreshUi() {
+        if (!::camera.isInitialized || !::setupScreen.isInitialized) return
+        val p = pairing
+        val link = frameLink
+        cameraScreen.show(cameraStatus())
+        cameraScreen.showScanning(scanning)
+        cameraScreen.showNotice(listOf(pairNote, benchNote).filter { it.isNotEmpty() }.joinToString("\n"))
+        setupScreen.showHub(
+            HubCardState(p, prefs.getLong("paired_at", 0L), link?.connected == true, control?.connected == true, foundHubs, pairNote),
+        )
+        val choice = DetectorChoice.parse(settings.detector)
+        val ms = if (detectMs > 0) ", ${"%.1f".format(detectMs)} ms a frame" else ""
+        setupScreen.showCamera(camera.useFront, screenRotation, camera.torchOn, camera.lockWanted, camera.hasFlash)
+        setupScreen.showDetector(settings.detector, "Now: ${choice.processor.label}, ${choice.model.label}$ms")
+        setupScreen.showDeveloper(
+            p?.address, prefs.getString("host", HubAddress.DEFAULT) ?: HubAddress.DEFAULT, prefs.getString("mqtt_password", "") ?: "",
+            (if (benchNote.isNotEmpty()) "$benchNote\n" else "") + detailText, infoText,
+        )
+        if (screenNow == Screen.HEART) showHeart()
+        frame.positionStage()
+    }
+
+    private val setupActions = object : SetupActions {
+        override fun scanQr() = startScan()
+
+        override fun enterCode() = showCodeDialog()
+
+        override fun unpair() = this@MainActivity.unpair()
+
+        override fun setFront(front: Boolean) {
+            camera.rebind(front = front)
+            refreshUi()
+        }
+
+        override fun setRotation(r: ScreenRotation) = this@MainActivity.setRotation(r, "the screen")
+
+        override fun setFlash(on: Boolean) {
+            if (!setTorch(on, "the screen")) pairNote = "This camera has no flash"
+            refreshUi()
+        }
+
+        override fun setLock(on: Boolean) = camera.setLock(on)
+
+        override fun setDetector(choice: DetectorChoice) = this@MainActivity.setDetector(choice.detector, "the screen")
+
+        override fun connect() = connectLinks()
+
+        override fun benchmark() {
+            if (!startBenchmark(null, BENCH_FRAMES)) benchNote = benchNote.ifEmpty { "benchmark already running" }
+            refreshUi()
+        }
+
+        override fun copyHealth() {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("health", lastHealth.ifEmpty { "{}" }))
+            pairNote = "Health JSON copied"
+            refreshUi()
+        }
+    }
+
+    private fun deviceLine(level: Int?, tempC: Double): String {
+        val v = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+        val bat = if (level != null && level >= 0) " · battery $level %, ${"%.1f".format(tempC)} °C" else ""
+        return "App $v · ${DeviceInfo.device} · Android ${DeviceInfo.sdk}$bat"
     }
 
     /**
@@ -527,35 +545,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The detector button's label and colour: NPU blue, GPU orange (the warm one), CPU grey. */
-    private fun showDetector(detector: String) {
-        detectorButton.text = detectorLabel(detector)
-        tint(
-            detectorButton,
-            when {
-                detector.startsWith("npu") -> BLUE
-                detector.endsWith("gpu") -> ORANGE
-                else -> GREY
-            },
-        )
+    /** Shows the detector now in use (the Setup screen's segments and the processor chip). */
+    private fun showDetector(@Suppress("UNUSED_PARAMETER") detector: String) {
+        if (::setupScreen.isInitialized) refreshUi()
     }
 
-    /** Colours a top-bar button by its state; dark text on the light amber. */
-    private fun tint(b: Button, bg: Int, dark: Boolean = false) {
-        b.backgroundTintList = android.content.res.ColorStateList.valueOf(bg)
-        b.setTextColor(if (dark) Color.BLACK else Color.WHITE)
-    }
-
-    private fun detectorLabel(detector: String) = when (detector) {
-        "gpu" -> "GPU"
-        "npu" -> "NPU"
-        else -> detector.uppercase()
-    }
-
-    /** The GPU/NPU button: the same path as the config's `detector` field, remembered in the preferences. */
-    private fun toggleDetector() = setDetector(if (settings.detector == "npu") "gpu" else "npu", "the button")
-
-    /** The button's and the `detector` command's path: remember the choice, update the label, recreate the tracker. */
+    /** The Setup screen's and the `detector` command's path: remember the choice, update the screen, recreate the tracker. */
     private fun setDetector(next: String, by: String, done: (() -> Unit)? = null) {
         settings = settings.copy(detector = next)
         prefs.edit().putString("detector", next).apply()
@@ -580,8 +575,6 @@ class MainActivity : ComponentActivity() {
         if (ok) control?.log("info", "torch ${if (on) "on" else "off"} by $by")
         return ok
     }
-
-    private fun toggleLock() = camera.setLock(!camera.lockWanted)
 
     /** A command from rppg/ctrl/phone, on the MQTT thread; every command gets an ack on rppg/phone/ack. */
     private fun onCommand(json: JSONObject) {
@@ -637,7 +630,8 @@ class MainActivity : ComponentActivity() {
         }
         val host = HubAddress.validate(hostField.text.toString())
         if (host == null) {
-            status.text = "Invalid hub address: use a host name or IPv4 address, no http:// or port"
+            pairNote = "Invalid hub address: use a host name or IPv4 address, no http:// or port"
+            refreshUi()
             return
         }
         hostField.setText(host)
@@ -649,11 +643,15 @@ class MainActivity : ComponentActivity() {
     private fun startLinks(frameUrl: String, mqttUri: String, user: String, password: String, tls: PinnedTls?, token: String?) {
         frameLink?.close()
         control?.close()
-        frameLink = FrameLink(frameUrl, { s -> main.post { linkState = s } }, tls, token, ::pinMismatch).also { it.start() }
+        frameLink = FrameLink(frameUrl, { s -> main.post { linkState = s; refreshUi() } }, tls, token, ::pinMismatch).also { it.start() }
         control = ControlLink(
-            mqttUri, user, password, ::applyConfig, { s -> main.post { mqttState = s } },
+            mqttUri, user, password, ::applyConfig, { s -> main.post { mqttState = s; refreshUi() } },
             onSession = { cmd -> phoneHr?.onSession(cmd.optString("cmd")) },
             onCommand = ::onCommand,
+            onHubHr = { j ->
+                hubHr = j
+                hubHrAtMs = monoMs()
+            },
             tls = tls,
             onPinMismatch = ::pinMismatch,
         )
@@ -670,32 +668,13 @@ class MainActivity : ComponentActivity() {
             control = null
             linkState = "stopped"
             mqttState = "stopped"
+            refreshUi()
         }
     }
 
     // ---- Pairing (PROTOCOL.md section 15) ----
 
-    /** Colour and label of the Pair button; the host and password fields only matter while unpaired. */
-    private fun updatePairButton() {
-        val p = pairing
-        when {
-            scanning -> {
-                pairButton.text = "Scanning…\ntap to stop"
-                tint(pairButton, AMBER, dark = true)
-            }
-            p != null -> {
-                pairButton.text = "Paired:\n${p.name.ifEmpty { p.hubId }.take(14)}"
-                tint(pairButton, GREEN)
-            }
-            else -> {
-                pairButton.text = "Pair"
-                tint(pairButton, if (foundHubs.any { it.pairOpen }) BLUE else GREY)
-            }
-        }
-        hostField.isEnabled = p == null
-        passwordField.visibility = if (p == null) View.VISIBLE else View.GONE
-        if (p != null) hostField.setText(p.address)
-    }
+    private fun updatePairButton() = refreshUi()
 
     /** Paired and the same hub id answers from a new address: use it (the pin still protects). */
     private fun useFoundAddress() {
@@ -708,51 +687,31 @@ class MainActivity : ComponentActivity() {
         if (frameLink != null) connectLinks()
     }
 
-    private fun showPairMenu() {
-        if (scanning) {
-            scanning = false
-            pairNote = "Scan stopped"
-            updatePairButton()
-            return
-        }
-        val menu = PopupMenu(this, pairButton)
-        val p = pairing
-        if (p != null) {
-            menu.menu.add(0, 0, 0, "Paired with ${p.name} (${p.shortFingerprint})").isEnabled = false
-            menu.menu.add(0, 1, 1, "Unpair")
-        } else {
-            menu.menu.add(0, 2, 0, "Scan the kiosk QR code")
-            menu.menu.add(0, 3, 1, "Enter the 6-digit code")
-        }
-        menu.setOnMenuItemClickListener {
-            when (it.itemId) {
-                1 -> unpair()
-                2 -> startScan()
-                3 -> showCodeDialog()
-            }
-            true
-        }
-        menu.show()
-    }
-
     private fun unpair() {
         pairing = null
-        prefs.edit().remove(HubPairing.PREF_KEY).putBoolean("autoconnect", false).apply()
+        prefs.edit().remove(HubPairing.PREF_KEY).remove("paired_at").putBoolean("autoconnect", false).apply()
         frameLink?.close()
         control?.close()
         frameLink = null
         control = null
         linkState = "not connected"
         mqttState = "not connected"
-        hostField.setText(prefs.getString("host", "127.0.0.1"))
         pairNote = "Unpaired. The hub still lists this phone until you remove it on the admin page"
         updatePairButton()
     }
 
+    /** Switches to the Camera screen in scan mode (amber banner with Cancel). */
     private fun startScan() {
+        showScreen(Screen.CAMERA)
         scanning = true
-        pairNote = "Scanning for the QR code on the kiosk screen. Use Front/back to pick the camera that can see the screen"
-        updatePairButton()
+        pairNote = ""
+        refreshUi()
+    }
+
+    private fun stopScan(note: String?) {
+        scanning = false
+        if (note != null) pairNote = note
+        refreshUi()
     }
 
     /** Analysis thread: look for the QR code about four times a second. */
@@ -785,7 +744,7 @@ class MainActivity : ComponentActivity() {
                 when (result) {
                     is PairResult.Ok -> {
                         pairing = result.pairing
-                        prefs.edit().putString(HubPairing.PREF_KEY, result.pairing.toJson()).apply()
+                        prefs.edit().putString(HubPairing.PREF_KEY, result.pairing.toJson()).putLong("paired_at", System.currentTimeMillis()).apply()
                         pairNote = "Paired with ${result.pairing.name}"
                         updatePairButton()
                         connectLinks()
@@ -916,9 +875,7 @@ class MainActivity : ComponentActivity() {
             val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
             val charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
             val s = settings
-            status.text = buildString {
-                if (pairNote.isNotEmpty()) append("$pairNote\n")
-                if (benchNote.isNotEmpty()) append("$benchNote\n")
+            detailText = buildString {
                 append("$fps fps  ${frameW}x$frameH  face ${if (faceFound) "yes" else "no"}  ")
                 append("points ${"%.1f".format(detectMs)} ms (${tracker?.name})  L${s.level} q${s.jpegQuality}  ")
                 append("${"%.2f".format(rate)} Mbit/s  dropped ${link?.dropped?.get() ?: 0}\n")
@@ -941,9 +898,8 @@ class MainActivity : ComponentActivity() {
                     if (p.dropped.get() > 0) append("  dropped ${p.dropped.get()}")
                 }
             }
-            control?.publish(
-                "rppg/phone/health",
-                JSONObject()
+            infoText = deviceLine(level * 100 / scale, tempC)
+            val health = JSONObject()
                     .put("t", System.currentTimeMillis())
                     .put("temp_c", tempC)
                     .put("battery_pct", level * 100 / scale)
@@ -971,8 +927,10 @@ class MainActivity : ComponentActivity() {
                         val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
                         val ua = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
                         if (ua != Int.MIN_VALUE) put("current_ua", ua)
-                    },
-            )
+                    }
+            lastHealth = health.toString(2)
+            control?.publish("rppg/phone/health", health)
+            refreshUi()
             main.postDelayed(this, 1000)
         }
     }
@@ -985,11 +943,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         discovery.stop()
         foundHubs = emptyList()
-        if (scanning) {
-            scanning = false
-            pairNote = "Scan stopped"
-            updatePairButton()
-        }
+        if (scanning) stopScan("Scan stopped")
         super.onStop()
     }
 

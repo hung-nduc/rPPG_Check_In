@@ -378,6 +378,10 @@ class Spectra {
         return if (sd > 0.0) sd else 1e-12
     }
 
+    /** The fused pulse of the last window [estimate] computed (450 samples at 30 Hz), or null. */
+    @Volatile var lastFused: DoubleArray? = null
+        private set
+
     /** Steps 6 to 9 on one window: (region name, 450 band-passed samples with NaN for missing). */
     fun estimate(pulses: List<Pair<String, DoubleArray>>): Signal.WindowResult {
         val usable = pulses.filter { (_, p) -> p.none { it.isNaN() } }.map { (n, p) ->
@@ -400,6 +404,7 @@ class Spectra {
             for (k in fused.indices) fused[k] += w[i] * p[k]
         }
         val (bpm, snr, halved) = heartRate(fused)
+        lastFused = fused
         return Signal.WindowResult(bpm, snr, usable.map { it.first }, w.toList(), halved)
     }
 }
@@ -473,6 +478,9 @@ class LiveChain(val names: List<String>, var algo: Algo = Algo.POS) {
         }
         return out
     }
+
+    /** The fused pulse of the newest window, 30 Hz, or null before the first one. */
+    val lastFused: DoubleArray? get() = spectra.lastFused
 
     /** For a comparison with the batch chain: the buffer as it is. */
     fun buffer(): Pair<LongArray, List<Pair<String, Array<DoubleArray>>>> =

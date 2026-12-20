@@ -291,7 +291,7 @@ a number. `bpm` is `null` only when the window has too little signal to compute 
 
 | Field | Meaning |
 | --- | --- |
-| `progress` | 0 to 1: how much of a window the current run of face frames covers; 1 on estimates. When no window is ready yet the hub still sends one message a second with `bpm` null and this field, so the kiosk can draw its ring. |
+| `progress` | 0 to 1: how much of a window the current run of face frames covers; 1 on estimates with a heart rate, and the face-run share on an estimate whose `bpm` is null (a window with too many missing samples), so a screen can say "measuring" instead of "100 %". When no window is ready yet the hub still sends one message a second with `bpm` null and this field, so the kiosk can draw its ring. |
 | `regions` | Weight of each region used, e.g. `{"forehead":0.36,"cheek_left":0.38,"cheek_right":0.26}`. Present only on real estimates. |
 | `wave` | The last 10 s of the fused pulse at 15 Hz (150 numbers, unitless), for the kiosk. |
 | `proc_ms` | Mean hub time per frame to decode the JPEG and average the regions. |

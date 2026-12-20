@@ -15,8 +15,17 @@ class StandaloneState(
     private val timeoutMs: Long = 5_000,
     private val openGraceMs: Long = 15_000,
 ) {
-    /** The app's switch or the `standalone` command. */
+    /**
+     * The hub's `standalone` command. One of the two sources of `forced`; the other is [screenOpen].
+     */
     @Volatile var forced = false
+
+    /**
+     * The Heart rate screen is open. Rule: the mode is `forced` while the screen is open OR the hub
+     * has forced it. The two are independent, so leaving the screen never cancels a hub command and a
+     * hub "off" does not end the measurement while the screen is still open.
+     */
+    @Volatile var screenOpen = false
 
     private var lastSign = startMs
     private var lastPong = Long.MIN_VALUE / 2
@@ -40,7 +49,7 @@ class StandaloneState(
     /** `"off"`, `"auto"` (the hub was lost) or `"forced"`; the values of the health field `standalone`. */
     @Synchronized
     fun mode(nowMs: Long): String = when {
-        forced -> "forced"
+        forced || screenOpen -> "forced"
         nowMs - lastSign >= timeoutMs -> "auto"
         else -> "off"
     }

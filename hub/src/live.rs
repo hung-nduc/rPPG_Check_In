@@ -229,7 +229,8 @@ pub fn hr_payload(e: &signal::Estimate, live: &Live, win_s: f64, proc_ms: f64) -
         "win_s": win_s,
         "level": live.level,
         "algo": live.algo.name(),
-        "progress": 1.0,
+        // 1 with a number; without one, how far the current face run is (PROTOCOL 8).
+        "progress": if r.bpm.is_some() { 1.0 } else { (live.progress() * 100.0).round() / 100.0 },
         "regions": weights,
         "wave": wave,
         "proc_ms": (proc_ms * 100.0).round() / 100.0,
