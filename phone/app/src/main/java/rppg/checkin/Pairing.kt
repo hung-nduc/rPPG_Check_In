@@ -249,10 +249,15 @@ object QrDecoder {
         DecodeHintType.TRY_HARDER to true,
     )
 
-    fun decode(pixels: IntArray, width: Int, height: Int): String? = try {
-        val bitmap = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(width, height, pixels)))
+    fun decode(pixels: IntArray, width: Int, height: Int, inverted: Boolean = false): String? = try {
+        val source = RGBLuminanceSource(width, height, pixels).let { if (inverted) it.invert() else it }
+        val bitmap = BinaryBitmap(HybridBinarizer(source))
         MultiFormatReader().apply { setHints(hints) }.decodeWithState(bitmap).text
     } catch (e: com.google.zxing.ReaderException) {
         null
     }
+
+    /** Normal first, then inverted (light code on a dark ground, or glare on a screen). */
+    fun decodeEither(pixels: IntArray, width: Int, height: Int): String? =
+        decode(pixels, width, height) ?: decode(pixels, width, height, inverted = true)
 }

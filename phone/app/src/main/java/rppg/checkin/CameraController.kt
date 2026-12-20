@@ -55,8 +55,20 @@ class CameraController(
     private val onTorchChange: (Boolean) -> Unit = {},
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val autoLock = Runnable { setLock(true) }
-    private val relock = Runnable { setLock(true) }
+    private val autoLock = Runnable {
+        autoLockPending = false
+        setLock(true)
+    }
+    private val relock = Runnable {
+        relockPending = false
+        setLock(true)
+    }
+    private var autoLockPending = false
+    private var relockPending = false
+
+    /** True while the QR scan screen holds exposure and white balance free (see [holdUnlocked]). */
+    private var held = false
+    private var lockBeforeHold = false
     private var torchSource: androidx.lifecycle.LiveData<Int>? = null
     private val torchObserver = androidx.lifecycle.Observer<Int> { state ->
         val on = state == androidx.camera.core.TorchState.ON
@@ -150,8 +162,11 @@ class CameraController(
         Log.i(TAG, "camera bound: front=$useFront size=$size fps=$fps realtime stamps=$realtimeStamps")
         // Exposure and white balance settle for 2 s after the camera starts, then lock.
         mainHandler.removeCallbacks(autoLock)
-        setLock(false)
-        mainHandler.postDelayed(autoLock, AUTO_LOCK_MS)
+        applyLock(false) // a new binding starts unlocked, also while the scan screen holds it
+        if (!held) {
+            autoLockPending = true
+            mainHandler.postDelayed(autoLock, AUTO_LOCK_MS)
+        }
     }
 
     /**
@@ -167,11 +182,41 @@ class CameraController(
 
     /** Lock (true) or release (false) exposure and white balance at their current values. */
     fun setLock(lock: Boolean) {
+        if (held) {
+            // The scan screen has the exposure free; remember what to do when it leaves.
+            lockBeforeHold = lock
+            return
+        }
+        applyLock(lock)
+    }
+
+    private fun applyLock(lock: Boolean) {
         mainHandler.removeCallbacks(relock)
-        if (!lock) mainHandler.removeCallbacks(autoLock)
+        relockPending = false
+        if (!lock) {
+            mainHandler.removeCallbacks(autoLock)
+            autoLockPending = false
+        }
         lockWanted = lock
         applyOptions()
         onLockChange(lock)
+    }
+
+    /**
+     * Release exposure and white balance and keep them released (the automatic lock after a start
+     * or a torch change is suppressed) so auto exposure and autofocus can follow a bright screen.
+     * `holdUnlocked(false)` locks again if it was locked, or was about to be, before. Main thread.
+     */
+    fun holdUnlocked(hold: Boolean) {
+        if (hold == held) return
+        if (hold) {
+            lockBeforeHold = lockWanted || autoLockPending || relockPending
+            held = true
+            applyLock(false)
+        } else {
+            held = false
+            if (lockBeforeHold) applyLock(true)
+        }
     }
 
     /** True if the active camera has a flash LED. */
@@ -188,6 +233,7 @@ class CameraController(
         cam.cameraControl.enableTorch(on)
         if (lockWanted) {
             setLock(false)
+            relockPending = true
             mainHandler.postDelayed(relock, RELOCK_MS)
         }
         return true

@@ -49,6 +49,8 @@ import rppg.checkin.ui.HeartScreen
 import rppg.checkin.ui.HubCardState
 import rppg.checkin.ui.NavBar
 import rppg.checkin.ui.Screen
+import rppg.checkin.ui.ScanActions
+import rppg.checkin.ui.ScanScreen
 import rppg.checkin.ui.SetupActions
 import rppg.checkin.ui.SetupScreen
 import java.util.concurrent.Executors
@@ -65,6 +67,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var packer: FramePacker
     private lateinit var camera: CameraController
     private lateinit var regionOverlay: RegionOverlay
+    private lateinit var previewView: PreviewView
+    private lateinit var scanScreen: ScanScreen
     private lateinit var stage: FrameLayout
     private lateinit var frame: AppFrame
     private lateinit var cameraScreen: CameraScreen
@@ -119,9 +123,11 @@ class MainActivity : ComponentActivity() {
     @Volatile private var foundHubs: List<FoundHub> = emptyList()
     private lateinit var discovery: HubDiscovery
 
-    /** Scan mode: camera frames are searched for the kiosk's pairing QR code. */
+    /** The scan screen is open: camera frames are searched for the kiosk's pairing QR code and go nowhere else. */
     @Volatile private var scanning = false
     private var lastScanMs = 0L
+    @Volatile private var scanState: ScanState = ScanState.Looking()
+    private var scanSavedTorch = false
 
     /** The last pairing message (scan hint, error, result), shown first in the status line. */
     @Volatile private var pairNote = ""
@@ -170,6 +176,7 @@ class MainActivity : ComponentActivity() {
             scaleType = PreviewView.ScaleType.FIT_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
+        previewView = preview
         regionOverlay = RegionOverlay(this)
         stage = FrameLayout(this).apply {
             addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -183,18 +190,12 @@ class MainActivity : ComponentActivity() {
                 refreshUi()
             }
         }
-        cameraScreen = CameraScreen(
-            this,
-            onCancelScan = { stopScan("Scan stopped") },
-            onFlipCamera = {
-                camera.rebind(front = !camera.useFront)
-                refreshUi()
-            },
-        )
+        cameraScreen = CameraScreen(this)
+        scanScreen = ScanScreen(this, scanActions)
         heartScreen = HeartScreen(this) { frame.positionStage() }
         setupScreen = SetupScreen(this, setupActions)
         val nav = NavBar(this) { showScreen(it) }
-        frame = AppFrame(this, stage, cameraScreen, heartScreen, setupScreen, nav)
+        frame = AppFrame(this, stage, cameraScreen, heartScreen, setupScreen, nav, scanScreen)
         // Edge to edge on new Android: keep the content clear of the system bars and the camera cut-out.
         ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
             val i = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -207,7 +208,7 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     when {
-                        scanning -> stopScan("Scan stopped")
+                        scanning -> stopScan()
                         screenNow != Screen.CAMERA -> showScreen(Screen.CAMERA)
                         else -> {
                             isEnabled = false
@@ -361,7 +362,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showScreen(s: Screen) {
-        if (s != Screen.CAMERA && scanning) stopScan("Scan stopped")
+        if (scanning) {
+            stopScan(to = s)
+            return
+        }
         screenNow = s
         frame.showScreen(s)
         // The Heart rate screen forces standalone while it is open (StandaloneState.screenOpen).
@@ -397,7 +401,7 @@ class MainActivity : ComponentActivity() {
         val p = pairing
         val link = frameLink
         cameraScreen.show(cameraStatus())
-        cameraScreen.showScanning(scanning)
+        if (scanning) scanScreen.showTorch(camera.torchOn, camera.hasFlash)
         cameraScreen.showNotice(listOf(pairNote, benchNote).filter { it.isNotEmpty() }.joinToString("\n"))
         setupScreen.showHub(
             HubCardState(p, prefs.getLong("paired_at", 0L), link?.connected == true, control?.connected == true, foundHubs, pairNote),
@@ -419,7 +423,16 @@ class MainActivity : ComponentActivity() {
 
         override fun enterCode() = showCodeDialog()
 
-        override fun unpair() = this@MainActivity.unpair()
+        override fun unpair() {
+            // One tap must not drop a pairing: ask first.
+            val name = pairing?.name ?: "this hub"
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("Unpair from $name?")
+                .setMessage("The phone stops sending to this hub. To use it again you scan the kiosk's pairing QR again.")
+                .setNegativeButton("Keep paired", null)
+                .setPositiveButton("Unpair") { _, _ -> this@MainActivity.unpair() }
+                .show()
+        }
 
         override fun setFront(front: Boolean) {
             camera.rebind(front = front)
@@ -688,6 +701,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun unpair() {
+        Log.i(TAG, "unpaired by the user (confirmed)")
+        control?.log("info", "phone unpaired by the user")
         pairing = null
         prefs.edit().remove(HubPairing.PREF_KEY).remove("paired_at").putBoolean("autoconnect", false).apply()
         frameLink?.close()
@@ -700,39 +715,95 @@ class MainActivity : ComponentActivity() {
         updatePairButton()
     }
 
-    /** Switches to the Camera screen in scan mode (amber banner with Cancel). */
+    private val scanActions = object : ScanActions {
+        override fun cancel() = stopScan()
+
+        override fun flip() {
+            camera.rebind(front = !camera.useFront)
+            refreshUi()
+        }
+
+        override fun toggleTorch() {
+            setTorch(!camera.torchOn, "the scan screen")
+            refreshUi()
+        }
+
+        override fun tryAgain() {
+            scanEvent(ScanEvent.TryAgain)
+        }
+
+        override fun enterCode() {
+            stopScan()
+            showCodeDialog()
+        }
+    }
+
+    private val finishScan = Runnable { stopScan(to = Screen.CAMERA) }
+
+    /**
+     * Opens the full-screen scan screen (from Setup). Frames now go to the QR decoder only: not to
+     * the hub, not to the heart-rate chain; the links stay as they are. Exposure is released and
+     * the automatic lock suppressed so the bright kiosk screen is exposed properly.
+     */
     private fun startScan() {
-        showScreen(Screen.CAMERA)
+        if (scanning) return
+        scanSavedTorch = camera.torchOn
+        scanState = ScanState.Looking()
         scanning = true
         pairNote = ""
+        camera.holdUnlocked(true)
+        previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
+        regionOverlay.show(null, 1, 1, false)
+        regionOverlay.visibility = View.GONE
+        scanScreen.show(scanState)
+        frame.showScan(true)
         refreshUi()
     }
 
-    private fun stopScan(note: String?) {
+    /** Closes the scan screen and goes to [to] (Setup unless told otherwise), putting everything back as it was. */
+    private fun stopScan(note: String? = null, to: Screen = Screen.SETUP) {
+        if (!scanning) return
         scanning = false
+        main.removeCallbacks(finishScan)
+        camera.holdUnlocked(false)
+        if (camera.torchOn != scanSavedTorch) setTorch(scanSavedTorch, "the scan screen")
+        previewView.scaleType = PreviewView.ScaleType.FIT_CENTER
+        regionOverlay.visibility = View.VISIBLE
+        frame.showScan(false)
         if (note != null) pairNote = note
-        refreshUi()
+        showScreen(to)
     }
 
-    /** Analysis thread: look for the QR code about four times a second. */
+    /** Any thread: applies an event to the scan state; returns the new state. */
+    @Synchronized
+    private fun scanEvent(e: ScanEvent): ScanState {
+        val next = ScanFlow.next(scanState, e)
+        if (next != scanState) {
+            scanState = next
+            main.post { if (scanning) scanScreen.show(next) }
+        }
+        return next
+    }
+
+    /** Analysis thread: look for the QR code about eight times a second, inside the square only. */
     private fun scanFrame(frame: CameraFrame) {
+        if (!ScanFlow.accepting(scanState)) return
         val now = monoMs()
-        if (now - lastScanMs < 250) return
+        if (now - lastScanMs < 125) return
         lastScanMs = now
         val bmp = frame.bitmap
-        val w = bmp.width
-        val h = bmp.height
-        val pixels = IntArray(w * h)
-        bmp.getPixels(pixels, 0, w, 0, 0, w, h)
-        val text = QrDecoder.decode(pixels, w, h) ?: return
-        val qr = QrParser.parse(text)
-        if (qr == null) {
-            pairNote = "That QR code is not a kiosk pairing code"
-            return
+        val crop = scanScreen.square?.let {
+            ScanGeometry.mapToFrame(it, stage.width.toFloat(), stage.height.toFloat(), bmp.width, bmp.height, fill = true, mirrored = camera.useFront)
+        } ?: IRect(0, 0, bmp.width, bmp.height)
+        val pixels = IntArray(crop.width * crop.height)
+        bmp.getPixels(pixels, 0, crop.width, crop.left, crop.top, crop.width, crop.height)
+        val text = QrDecoder.decodeEither(pixels, crop.width, crop.height) ?: return
+        val valid = QrParser.parse(text)
+        val before = scanState
+        val after = scanEvent(ScanEvent.CodeRead(valid != null))
+        if (valid != null && before is ScanState.Looking && after == ScanState.Pairing) {
+            pairWith(valid.host, valid.port, valid.fingerprint, valid.code)
         }
-        scanning = false
-        main.post { updatePairButton() }
-        pairWith(qr.host, qr.port, qr.fingerprint, qr.code)
     }
 
     /** Any thread: POST /api/pair over TLS pinned to [fingerprint], then store the answer and connect. */
@@ -745,12 +816,16 @@ class MainActivity : ComponentActivity() {
                     is PairResult.Ok -> {
                         pairing = result.pairing
                         prefs.edit().putString(HubPairing.PREF_KEY, result.pairing.toJson()).putLong("paired_at", System.currentTimeMillis()).apply()
-                        pairNote = "Paired with ${result.pairing.name}"
                         updatePairButton()
                         connectLinks()
-                        pairNote = "Paired with ${result.pairing.name}"
+                        val name = result.pairing.name.ifEmpty { result.pairing.hubId }
+                        pairNote = "Paired with $name"
+                        if (scanning && scanEvent(ScanEvent.PairOk(name)) is ScanState.Success) main.postDelayed(finishScan, 1400)
                     }
-                    is PairResult.Failed -> pairNote = result.message
+                    is PairResult.Failed -> {
+                        pairNote = result.message
+                        if (scanning) scanEvent(ScanEvent.PairFailed(result.message))
+                    }
                 }
             }
         }.start()
@@ -831,7 +906,11 @@ class MainActivity : ComponentActivity() {
 
     /** Analysis thread: one camera frame. */
     private fun onFrame(frame: CameraFrame) {
-        if (scanning) scanFrame(frame)
+        if (scanning) {
+            // The scan screen: decode only; nothing goes to the hub or the heart-rate chain.
+            scanFrame(frame)
+            return
+        }
         if (benchState != 0) {
             collectBenchFrame(frame)
             return

@@ -93,6 +93,7 @@ class AppFrame(
     private val heart: HeartScreen,
     private val setup: SetupScreen,
     private val nav: NavBar,
+    private val scan: ScanScreen,
 ) : ViewGroup(context) {
     var screen = Screen.CAMERA
         private set
@@ -107,12 +108,36 @@ class AppFrame(
         addView(heart)
         addView(setup)
         addView(nav)
+        addView(scan)
+        scan.visibility = View.GONE
         stage.setBackgroundColor(0xFF000000.toInt())
         showScreen(Screen.CAMERA)
     }
 
+    /** The scan screen is open: it covers the whole window, the camera view lies under it, no navigation. */
+    var scanOpen = false
+        private set
+
+    /** Opens or closes the full-screen scan screen; closing brings back the current screen. */
+    fun showScan(on: Boolean) {
+        scanOpen = on
+        if (on) {
+            camera.visibility = View.GONE
+            heart.visibility = View.GONE
+            setup.visibility = View.GONE
+            nav.visibility = View.GONE
+            scan.visibility = View.VISIBLE
+        } else {
+            scan.visibility = View.GONE
+            nav.visibility = View.VISIBLE
+            showScreen(screen)
+        }
+        requestLayout()
+    }
+
     fun showScreen(s: Screen) {
         screen = s
+        if (scanOpen) return
         camera.visibility = if (s == Screen.CAMERA) View.VISIBLE else View.GONE
         heart.visibility = if (s == Screen.HEART) View.VISIBLE else View.GONE
         setup.visibility = if (s == Screen.SETUP) View.VISIBLE else View.GONE
@@ -132,6 +157,12 @@ class AppFrame(
             heart.setLandscape(land)
             nav.setRail(land)
         }
+        if (scanOpen) {
+            scan.setInsets(paddingLeft, paddingTop, paddingRight, paddingBottom)
+            scan.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+            setMeasuredDimension(w, h)
+            return
+        }
         val cw: Int
         val ch: Int
         if (land) {
@@ -150,6 +181,12 @@ class AppFrame(
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        if (scanOpen) {
+            contentRect = Rect(0, 0, r - l, b - t)
+            scan.layout(0, 0, r - l, b - t)
+            positionStage()
+            return
+        }
         val left = paddingLeft
         val top = paddingTop
         val right = (r - l) - paddingRight
@@ -171,8 +208,8 @@ class AppFrame(
             Screen.CAMERA -> rectOf(camera.slot)
             Screen.HEART -> rectOf(heart.slot)
             Screen.SETUP -> Rect(contentRect)
-        }
-        val radius = if (screen == Screen.HEART) dp(12) else 0
+        }.let { if (scanOpen) Rect(contentRect) else it }
+        val radius = if (screen == Screen.HEART && !scanOpen) dp(12) else 0
         stage.measure(MeasureSpec.makeMeasureSpec(where.width().coerceAtLeast(1), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(where.height().coerceAtLeast(1), MeasureSpec.EXACTLY))
         stage.layout(where.left, where.top, where.right, where.bottom)
         // Only what lies inside the content area is shown (the small picture may be scrolled partly out).

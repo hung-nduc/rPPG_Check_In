@@ -12,15 +12,10 @@ import android.widget.TextView
 
 /**
  * The Camera screen: the status strip (hub, delay, chips), the picture area ([slot], over which
- * the activity places the camera view) with its "Sending to the hub" tag, and in scan mode an amber
- * banner. No settings here; everything adjustable is in Setup. In landscape the strip becomes a
- * column on the right.
+ * the activity places the camera view) with its "Sending to the hub" tag. No settings here; everything adjustable is in Setup. In
+ * landscape the strip becomes a column on the right.
  */
-class CameraScreen(
-    context: Context,
-    private val onCancelScan: () -> Unit,
-    private val onFlipCamera: () -> Unit,
-) : LinearLayout(context) {
+class CameraScreen(context: Context) : LinearLayout(context) {
     /** The picture area; stays transparent. */
     val slot = FrameLayout(context)
 
@@ -34,7 +29,6 @@ class CameraScreen(
     private val spacer = View(context)
 
     private val sendTag = TextView(context)
-    private val scanBanner = LinearLayout(context)
     private val notice = TextView(context)
     private var landscape: Boolean? = null
     private var lastStatus: CameraStatus? = null
@@ -46,30 +40,8 @@ class CameraScreen(
         strip.addView(hubRow, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         strip.addView(flow, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = c.dp(8) })
 
-        scanBanner.apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundRect(c, Palette.AMBER, 12)
-            setPadding(c.dp(12), c.dp(4), c.dp(6), c.dp(4))
-            visibility = View.GONE
-            val col = LinearLayout(c).apply {
-                orientation = VERTICAL
-                addView(label(c, "Scanning for a pairing QR…", 14f, Palette.DARK_TEXT, bold = true))
-                addView(label(c, "Point the camera at the code on the kiosk screen", 12f, Palette.DARK_TEXT))
-            }
-            addView(col, LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(
-                mockButton(c, "Flip", 0, Palette.DARK_TEXT, outline = Palette.DARK_TEXT).apply { setOnClickListener { onFlipCamera() } },
-                LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = c.dp(6) },
-            )
-            addView(
-                mockButton(c, "Cancel", Palette.DARK_TEXT, Palette.AMBER).apply { setOnClickListener { onCancelScan() } },
-                LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = c.dp(6) },
-            )
-        }
         val top = LinearLayout(c).apply {
             orientation = VERTICAL
-            addView(scanBanner, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(sendTag, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = c.dp(8) })
         }
         slot.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply { setMargins(c.dp(12), c.dp(12), c.dp(12), 0) })
@@ -137,10 +109,6 @@ class CameraScreen(
         for (spec in StatusChips.strip(s)) flow.addView(Chips.make(context, spec))
         val (text, red) = StatusChips.tag(s)
         Chips.apply(sendTag, ChipSpec(text, ChipStyle.NEUTRAL, if (red) ChipIcon.DOT_RED else ChipIcon.DOT_GREY), background = Palette.SCRIM)
-    }
-
-    fun showScanning(on: Boolean) {
-        scanBanner.visibility = if (on) View.VISIBLE else View.GONE
     }
 
     /** A pairing or benchmark message over the picture; empty hides it. */
