@@ -255,6 +255,7 @@ pub fn spawn_stats(app: Arc<App>) {
             payload["buzzer"] = serde_json::json!(*app.buzzer_status.lock().unwrap());
             payload["sos"] = serde_json::json!(app.sos.load(Ordering::SeqCst));
             payload["pairing"] = serde_json::json!(app.sec.pairing_open(now_ms));
+            payload["pairing_kiosk"] = serde_json::json!(app.sec.pairing_on_kiosk(now_ms));
             let _ = app.stats.send(payload);
         }
     });

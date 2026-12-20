@@ -60,6 +60,8 @@ pub enum Outcome {
 pub struct Pairing {
     window: Option<Window>,
     locked_out: bool,
+    /// The kiosk screen shows the QR too (off on each open; the admin page always shows it).
+    on_kiosk: bool,
 }
 
 /// What an open window shows.
@@ -73,6 +75,7 @@ impl Pairing {
     /// Opens (or reopens) pairing with a fresh code.
     pub fn open(&mut self, now_ms: i64, code: String) -> Status {
         self.locked_out = false;
+        self.on_kiosk = false;
         self.window = Some(Window {
             code: code.clone(),
             expires_ms: now_ms + OPEN_MS,
@@ -86,6 +89,18 @@ impl Pairing {
 
     pub fn close(&mut self) {
         self.window = None;
+        self.on_kiosk = false;
+    }
+
+    /// Shows or hides the QR on the kiosk screen; only while open. Returns the new state.
+    pub fn set_on_kiosk(&mut self, now_ms: i64, on: bool) -> bool {
+        self.on_kiosk = on && self.is_open(now_ms);
+        self.on_kiosk
+    }
+
+    /// True while open and the admin asked for the kiosk to show the QR.
+    pub fn on_kiosk(&mut self, now_ms: i64) -> bool {
+        self.on_kiosk && self.is_open(now_ms)
     }
 
     /// The open window, if it has not expired. An expired one is dropped.
@@ -210,5 +225,21 @@ mod tests {
         assert_eq!(p.attempt(1, "111111", eq), Outcome::Closed);
         p.open(2, "222222".into());
         assert_eq!(p.attempt(3, "111111", eq), Outcome::Wrong { left: 4 });
+    }
+
+    #[test]
+    fn kiosk_display_is_opt_in_and_ends_with_the_window() {
+        let mut p = Pairing::default();
+        assert!(!p.set_on_kiosk(0, true), "closed: nothing to show");
+        p.open(0, "123456".into());
+        assert!(!p.on_kiosk(1), "off by default");
+        assert!(p.set_on_kiosk(1, true));
+        assert!(p.on_kiosk(2));
+        assert!(!p.on_kiosk(OPEN_MS + 1), "expired");
+        p.open(OPEN_MS + 2, "654321".into());
+        assert!(!p.on_kiosk(OPEN_MS + 3), "a new window starts off again");
+        p.set_on_kiosk(OPEN_MS + 3, true);
+        p.close();
+        assert!(!p.on_kiosk(OPEN_MS + 4));
     }
 }

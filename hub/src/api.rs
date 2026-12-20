@@ -42,6 +42,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/pair", get(pair_status).post(pair))
         .route("/api/pair/open", post(pair_open))
         .route("/api/pair/close", post(pair_close))
+        .route("/api/pair/kiosk", post(pair_kiosk))
         .route("/api/pair/qr.svg", get(pair_qr))
         .route("/api/broker", get(broker))
         .route("/api/devices", get(devices))
@@ -145,15 +146,51 @@ async fn pair_close(
     Json(json!({"open": false})).into_response()
 }
 
+#[derive(Deserialize)]
+struct KioskQuery {
+    on: u8,
+}
+
+/// `POST /api/pair/kiosk?on=1|0`: show the pairing QR on the kiosk screen too (PROTOCOL 15.4).
+async fn pair_kiosk(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<KioskQuery>,
+) -> Response {
+    if !admin(&app, addr, &headers) {
+        return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    let on = app
+        .sec
+        .pairing
+        .lock()
+        .unwrap()
+        .set_on_kiosk(now_ms(), q.on == 1);
+    app.log(
+        Level::Info,
+        if on {
+            "pairing QR shown on the kiosk"
+        } else {
+            "pairing QR hidden on the kiosk"
+        },
+    );
+    Json(json!({"kiosk": on})).into_response()
+}
+
 async fn pair_status(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
-    let st = app.sec.pairing.lock().unwrap().status(now_ms());
+    let (st, on_kiosk) = {
+        let mut p = app.sec.pairing.lock().unwrap();
+        (p.status(now_ms()), p.on_kiosk(now_ms()))
+    };
     let sf = app.sec.cfg().map(|c| short_fp(&c.identity.fingerprint));
     let mut v = json!({
         "open": st.is_some(),
+        "kiosk": on_kiosk,
         "expires_ms": st.as_ref().map(|s| s.expires_ms),
         "short_fp": sf,
     });

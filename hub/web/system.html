@@ -345,9 +345,22 @@
       <section class="w12" id="pairCard">
         <h2>Paired phones</h2>
         <div id="pairOpen" hidden>
-          <p style="margin: 0 0 6px">
-            The kiosk screen now shows a QR code. In the phone app press Pair and point the camera at it.
-          </p>
+          <div class="row" style="align-items: flex-start; gap: 24px; margin-bottom: 8px">
+            <img id="pairQr" alt="Pairing QR code" width="220" height="220"
+              style="background: #fff; padding: 10px; border-radius: 8px" />
+            <div>
+              <p style="margin: 0 0 8px; max-width: 46ch">
+                In the phone app open Setup, tap Scan a pairing QR and point the phone at this code.
+                Or tap Enter a code and type the 6 digits below.
+              </p>
+              <label style="display: flex; gap: 8px; align-items: center">
+                <input type="checkbox" id="pairKiosk" /> Also show on the kiosk screen
+              </label>
+              <p class="muted" style="margin: 4px 0 0; max-width: 46ch">
+                Off by default: anyone standing at the kiosk could scan it while pairing is open.
+              </p>
+            </div>
+          </div>
           <div class="row" style="align-items: baseline; gap: 24px">
             <span class="big" id="pairCode" style="letter-spacing: 0.12em">------</span>
             <span>Hub fingerprint <b id="pairFp">----</b></span>
@@ -446,6 +459,9 @@
           if (p.short_fp) $("pairFp").textContent = p.short_fp;
         }
         const wasOpen = !$("pairOpen").hidden;
+        if (open && !wasOpen) $("pairQr").src = `/api/pair/qr.svg?t=${Date.now()}`;
+        if (!open) $("pairQr").removeAttribute("src");
+        if (open) $("pairKiosk").checked = p.kiosk === true;
         $("pairOpen").hidden = !open;
         $("pairIdle").hidden = open;
         if (open && !pairTimer) pairTimer = setInterval(pairPoll, 2000);
@@ -474,6 +490,14 @@
           showPair({ open: true, ...p });
         } catch (e) {
           pairErr(`Could not open pairing (${e.message}).`);
+        }
+      };
+      $("pairKiosk").onchange = async () => {
+        try {
+          const r = await api("POST", `/api/pair/kiosk?on=${$("pairKiosk").checked ? 1 : 0}`);
+          $("pairKiosk").checked = r?.kiosk === true;
+        } catch (e) {
+          pairErr(`Could not change the kiosk display (${e.message}).`);
         }
       };
       $("pairClose").onclick = async () => {

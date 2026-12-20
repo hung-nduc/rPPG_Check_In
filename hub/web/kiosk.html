@@ -954,7 +954,7 @@
       });
       mqtt.subscribe("rppg/hub/stats", (_, text) => {
         stats = JSON.parse(text);
-        setPairing(stats.pairing === true);
+        setPairing(stats.pairing === true && stats.pairing_kiosk === true);
         if (stats.phone_connected && stats.fps_in > 0) {
           lastFrame = Date.now();
           lastSeen = lastFrame;
@@ -986,7 +986,8 @@
 
 
       // ---------------------------------------------------------------- pairing overlay
-      // Shown while rppg/hub/stats says pairing (the hub's own GET /api/pair is the source for the
+      // Shown only while pairing is open AND the admin switched "Also show on the kiosk" on (a QR on
+      // a public screen lets anyone in the room pair). Shown while rppg/hub/stats says so (the hub's own GET /api/pair is the source for the
       // code, the fingerprint and the end time); polled every 2 s while open, else every 10 s as a
       // fallback in case the stats message is missed.
       let pairOpen = false;
@@ -1002,7 +1003,7 @@
             if (p.short_fp) $("pairFp").textContent = p.short_fp;
             if (p.expires_ms) pairUntil = p.expires_ms < 1e12 ? Date.now() + p.expires_ms : p.expires_ms;
           }
-          setPairing(p.open === true);
+          setPairing(p.open === true && p.kiosk === true);
         } catch {}
       }
       function setPairing(on) {

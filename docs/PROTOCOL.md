@@ -568,8 +568,8 @@ while the SOS alarm is active (sounding or muted).
 
 ## 15. Discovery, pairing and TLS **(proposed)**
 
-Why and the threat model: docs/SECURITY.md. In short: mDNS finds the hub, the kiosk screen's QR
-code carries the hub's certificate fingerprint and a one-time code, and from then on the phone
+Why and the threat model: docs/SECURITY.md. In short: mDNS finds the hub, a QR code on the System page
+(and on the kiosk screen only if the admin asks) carries the hub's certificate fingerprint and a one-time code, and from then on the phone
 talks TLS only to the hub whose certificate matches.
 
 ### 15.1 Hub identity
@@ -602,10 +602,14 @@ only finds candidates; the pinned fingerprint decides.
 
 1. **Open.** `POST /api/pair/open` (admin, 15.5) opens pairing for 120 s and returns
    `{"code":"483920","expires_ms":...,"hub_id":"3fa2c1d0","short_fp":"3fa2 c1d0","qr":"rppg://pair?..."}`;
-   `POST /api/pair/close` closes it. `GET /api/pair` returns `{"open":bool,"expires_ms":...,"short_fp":...}`
-   (and `code` to loopback or admin only). `rppg/hub/stats` carries `"pairing": true` while open.
-2. **Show.** While open, the kiosk page shows the QR from `GET /api/pair/qr.svg` (loopback or
-   admin only; 404 when closed), the 6-digit code and `short_fp` under it.
+   `POST /api/pair/close` closes it. `GET /api/pair` returns `{"open":bool,"kiosk":bool,"expires_ms":...,"short_fp":...}`
+   (and `code` to loopback or admin only). `rppg/hub/stats` carries `"pairing": true` while open
+   and `"pairing_kiosk": true` while the kiosk is asked to show the QR.
+2. **Show.** While open, the System page shows the QR from `GET /api/pair/qr.svg` (loopback or
+   admin only; 404 when closed), the 6-digit code and `short_fp`. The kiosk page shows them only
+   after `POST /api/pair/kiosk?on=1` (admin; `on=0` hides them again; every new window starts
+   off, and closing or expiry ends it). Reason: the phone is mounted under the kiosk screen and
+   cannot see it, and a QR on a public screen lets anyone in the room pair.
 3. **QR text:** `rppg://pair?v=1&h=<hub IPv4 on the LAN>&p=8443&id=<hub id>&fp=<fingerprint>&c=<code>&n=<name, URL-encoded>`.
 4. **Pair.** The phone connects to `https://<h>:<p>/api/pair`, accepting only a certificate whose
    fingerprint is `fp` (any other ends the attempt), and posts

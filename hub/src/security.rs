@@ -411,6 +411,10 @@ impl Security {
         self.pairing.lock().unwrap().is_open(now_ms)
     }
 
+    pub fn pairing_on_kiosk(&self, now_ms: i64) -> bool {
+        self.pairing.lock().unwrap().on_kiosk(now_ms)
+    }
+
     pub fn check_password(&self, given: &str) -> bool {
         self.cfg().is_some_and(|c| ct_eq(&c.admin_password, given))
     }

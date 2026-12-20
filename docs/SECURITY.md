@@ -35,10 +35,13 @@ anything on the internet (the system has no port forwarding and no cloud service
    finds. Nobody types IP addresses, and moving the hub from the laptop to the kiosk needs no
    change on the phone. mDNS has no authentication, so it is only a way to *find* candidates
    (T2 is handled by step 3).
-2. **Pairing on the kiosk screen.** Staff open pairing for two minutes from the System page. The
-   kiosk screen shows a QR code with the hub's address, a one-time 6-digit code and the
-   **fingerprint of the hub's certificate**. Seeing the kiosk screen proves the person is in the
-   room: this is the trusted channel, the same idea as WhatsApp Web, Wi-Fi Easy Connect (DPP)
+2. **Pairing from the System page.** Staff open pairing for two minutes from the System page,
+   which then shows a QR code with the hub's address, a one-time 6-digit code and the
+   **fingerprint of the hub's certificate**; staff hold the laptop up to the phone. The kiosk
+   screen shows the same QR only if staff tick "Also show on the kiosk screen" (off for every new
+   window), because a QR on a public screen can be scanned by anyone in the room, and the phone,
+   mounted under the screen, cannot see it anyway. Seeing a screen the admin controls is the
+   trusted channel, the same idea as WhatsApp Web, Wi-Fi Easy Connect (DPP)
    and Matter setup codes.
 3. **TLS with a pinned certificate.** The hub makes its own key pair and self-signed certificate
    on first start. The phone accepts a TLS connection only if the certificate's SHA-256 matches
@@ -58,7 +61,7 @@ anything on the internet (the system has no port forwarding and no cloud service
 | The management pages and the browser's MQTT connection are plain HTTP and ws on the LAN, so the admin password and page traffic can be read on the Wi-Fi (T1 for the laptop) | A self-signed certificate makes every browser show a warning; the laptop is on the private AP protected by WPA2, and the pages carry no face pictures to other machines (PROTOCOL section 11) | Serve the pages on 8443 and install the hub's certificate on the laptop once, or use a Tailscale tunnel |
 | Paired phones share one MQTT login (`phone`), so revoking a phone closes its frame link but not its MQTT access | Per-device broker logins need the hub to rewrite Mosquitto's password file and reload it | Per-device MQTT logins, or MQTT through the hub |
 | Code-only pairing (no QR) trusts the first certificate it sees, checked only by comparing 8 characters by eye | It is the fallback for a phone without a working camera | Use the QR code |
-| Pairing is open to anyone who can see the kiosk screen for two minutes | The kiosk is in a staffed room, and pairing is opened by staff | A PIN entered on the laptop as a second factor |
+| While pairing is open, anyone who can see the System page's QR (or the kiosk's, if staff turned it on) for two minutes can pair | The QR is on the admin's own screen by default; the kiosk display is opt-in and ends with the window | A PIN entered on the laptop as a second factor |
 | The ESP32 finger sensor uses a password over plain MQTT | Its TLS stack is small and it is on hold | MQTT over TLS on the ESP32 |
 | Session files and face pictures on the hub's disk are not encrypted | Physical access is out of scope | Disk encryption on the kiosk PC |
 
@@ -68,6 +71,7 @@ anything on the internet (the system has no port forwarding and no cloud service
 | --- | --- | --- |
 | 2026-12-20 | mDNS for discovery, not fixed IPs or the router's DNS | The hub moves between the laptop (development) and the kiosk; no router change needed |
 | 2026-12-20 | QR code on the kiosk screen with the certificate fingerprint | The kiosk screen is the one trusted, physically present display; the phone already has a camera |
+| 2026-12-20 | QR moved to the System page; kiosk display opt-in (supersedes the row above) | The phone is mounted under the kiosk screen and cannot scan it; a QR on a public screen lets anyone in the room pair |
 | 2026-12-20 | TLS with a pinned self-signed certificate instead of a certificate authority | No internet, no domain; pinning is standard and simpler than running a CA |
 | 2026-12-20 | Do not build custom encryption on top of the WebSocket | Rolling one's own cryptography is where real systems break; TLS does the job |
 | 2026-12-20 | Plain HTTP for the management pages, behind a login | Browser warnings for self-signed certificates; accepted as a stated limit |
