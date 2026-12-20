@@ -143,19 +143,28 @@ pub fn ingest_rule(
     }
 }
 
+/// Is the caller on the hub's own side of the line: on this machine, or talking over the TLS
+/// listener (8443)? A Display on another machine reaches the hub only that way, through a channel
+/// pinned to the hub's certificate (docs/PROTOCOL.md 15.8). Plain HTTP from another address is
+/// never local. Camera pictures do not use this: they stay loopback-only (see `shown`).
+pub fn local_channel(loopback: bool, via: Via) -> bool {
+    loopback || via == Via::Tls
+}
+
 /// What an endpoint asks of its caller (docs/PROTOCOL.md 15.5). There is no loopback exemption:
-/// the Management pages and admin APIs need a session from every address.
+/// the Management pages and admin APIs need a session from every address. "Local" below means
+/// [`local_channel`]: this machine, or the TLS listener.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     /// Anyone who can reach the port (static pages, login, `/health`).
     Open,
-    /// A client on this machine, paired or not: what an unpaired Display may use to set itself up
-    /// (the hub list, the pairing request, its status).
+    /// A client on this machine or on the TLS listener, paired or not: what an unpaired Display
+    /// may use to set itself up (the hub list, the pairing request, its status).
     Loopback,
     /// A valid admin session (Management).
     Admin,
     /// The kiosk page's data (MQTT `display` login, the camera picture, leaving): an admin
-    /// always; Display only from this machine with a valid display token (cookie `rppg_display`).
+    /// always; Display only from a local channel with a valid display token (cookie `rppg_display`).
     Display,
     /// The pairing QR and code: an admin always; a paired Display only while pairing is open and
     /// Management ticked "Also show on the kiosk screen".
@@ -164,33 +173,29 @@ pub enum Access {
 
 /// The one rule behind every `Access` (pure, so tests need no sockets). `on_kiosk` means pairing
 /// is open and the kiosk was asked to show it; `display_token` means the request carries a valid,
-/// not removed display token.
+/// not removed display token. `local` is [`local_channel`].
 pub fn allowed(
     access: Access,
-    loopback: bool,
+    local: bool,
     session_valid: bool,
     on_kiosk: bool,
     display_token: bool,
 ) -> bool {
     match access {
         Access::Open => true,
-        Access::Loopback => loopback,
+        Access::Loopback => local,
         Access::Admin => session_valid,
-        Access::Display => session_valid || (loopback && display_token),
-        Access::PairingDisplay => session_valid || (loopback && display_token && on_kiosk),
+        Access::Display => session_valid || (local && display_token),
+        Access::PairingDisplay => session_valid || (local && display_token && on_kiosk),
     }
 }
 
 /// Which MQTT login `GET /api/broker` hands out: an admin session gets `admin`; a paired Display
-/// (a valid display token, from this machine) gets the subscribe-only `display`; others nothing.
-pub fn broker_role(
-    loopback: bool,
-    session_valid: bool,
-    display_token: bool,
-) -> Option<&'static str> {
+/// (a valid display token, from a local channel) gets the subscribe-only `display`; others nothing.
+pub fn broker_role(local: bool, session_valid: bool, display_token: bool) -> Option<&'static str> {
     if session_valid {
         Some("admin")
-    } else if loopback && display_token {
+    } else if local && display_token {
         Some("display")
     } else {
         None
@@ -841,6 +846,19 @@ mod tests {
         assert!(!allowed(PairingDisplay, false, false, true, true));
         assert!(allowed(PairingDisplay, false, true, false, false));
         // MQTT login by role
+        // the TLS listener counts as local, plain HTTP from another address does not
+        assert!(local_channel(true, Via::Plain));
+        assert!(local_channel(true, Via::Tls));
+        assert!(local_channel(false, Via::Tls));
+        assert!(!local_channel(false, Via::Plain));
+        assert_eq!(
+            broker_role(local_channel(false, Via::Tls), false, true),
+            Some("display")
+        );
+        assert_eq!(
+            broker_role(local_channel(false, Via::Plain), false, true),
+            None
+        );
         assert_eq!(broker_role(true, true, false), Some("admin"));
         assert_eq!(broker_role(false, true, false), Some("admin"));
         assert_eq!(broker_role(true, false, true), Some("display"));

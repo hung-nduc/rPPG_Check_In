@@ -2642,7 +2642,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rppg-management"
+name = "rppg-client-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2659,11 +2659,33 @@ dependencies = [
  "serde_json",
  "sha2",
  "subtle",
- "tauri",
- "tauri-build",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
+name = "rppg-display"
+version = "0.1.0"
+dependencies = [
+ "rppg-client-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tokio",
+]
+
+[[package]]
+name = "rppg-management"
+version = "0.1.0"
+dependencies = [
+ "rppg-client-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tokio",
 ]
 
 [[package]]

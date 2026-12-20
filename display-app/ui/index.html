@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Display Service</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Display Service</h1>
+      <h2 id="title">Choose the hub</h2>
+      <p id="lead"></p>
+      <p id="note" role="status"></p>
+      <div id="info" hidden>
+        <div class="small">Fingerprint of the hub</div>
+        <div id="short">---- ----</div>
+        <div id="groups" class="groups"></div>
+        <p class="small" id="where"></p>
+      </div>
+      <ul id="menu" role="listbox" aria-label="Choices"></ul>
+    </div>
+    <div id="pad">
+      <span id="padState">No controller found: press a button on it.</span>
+      <span><b>Up/Down</b> move &nbsp; <b>A</b> choose &nbsp; <b>B</b> back</span>
+    </div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

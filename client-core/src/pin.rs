@@ -243,7 +243,9 @@ async fn tcp(host: &str, addr: Option<&str>, port: u16) -> Result<TcpStream, Str
     match try_one(host.to_string()).await {
         Ok(s) => Ok(s),
         Err(e) => match addr {
-            Some(a) if a != host => try_one(a.to_string()).await.map_err(|e2| format!("{e}; {e2}")),
+            Some(a) if a != host => try_one(a.to_string())
+                .await
+                .map_err(|e2| format!("{e}; {e2}")),
             _ => Err(e),
         },
     }
@@ -263,7 +265,9 @@ pub async fn connect_pinned(
 ) -> Result<TlsStream<TcpStream>, ConnError> {
     let v = Arc::new(Pinned::new(fp));
     let refused = v.refused.clone();
-    let s = tcp(host, addr, port).await.map_err(ConnError::Unreachable)?;
+    let s = tcp(host, addr, port)
+        .await
+        .map_err(ConnError::Unreachable)?;
     let res = tokio::time::timeout(
         CONNECT_TIMEOUT,
         TlsConnector::from(config(v)).connect(server_name(host), s),
@@ -275,7 +279,9 @@ pub async fn connect_pinned(
             Some(seen) => Err(ConnError::Mismatch(seen)),
             None => Err(ConnError::Unreachable(format!("TLS to {host}:{port}: {e}"))),
         },
-        Err(_) => Err(ConnError::Unreachable(format!("TLS to {host}:{port}: timed out"))),
+        Err(_) => Err(ConnError::Unreachable(format!(
+            "TLS to {host}:{port}: timed out"
+        ))),
     }
 }
 
@@ -292,7 +298,11 @@ pub async fn probe(host: &str, addr: Option<&str>, port: u16) -> Result<String, 
     .await
     .map_err(|_| format!("TLS to {host}:{port}: timed out"))?
     .map_err(|e| format!("{host}:{port} did not complete a TLS handshake: {e}"))?;
-    let der = leaf.lock().unwrap().take().ok_or("no certificate was sent")?;
+    let der = leaf
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or("no certificate was sent")?;
     Ok(fingerprint_of(&der))
 }
 
@@ -367,7 +377,8 @@ pub mod tests {
         assert_eq!(short(&fp), "e3b0 c442");
         assert!(groups(&fp).starts_with("e3b0 c442 98fc 1c14 "));
         assert_eq!(groups(&fp).split(' ').count(), 16);
-        let typed = "E3B0 C442:98FC 1C14 9AFB F4C8 996F B924 27AE 41E4 649B 934C A495 991B 7852 B855";
+        let typed =
+            "E3B0 C442:98FC 1C14 9AFB F4C8 996F B924 27AE 41E4 649B 934C A495 991B 7852 B855";
         assert_eq!(normalize(typed).as_deref(), Some(fp.as_str()));
         assert_eq!(normalize("e3b0"), None);
         assert_eq!(normalize(&"g".repeat(64)), None);

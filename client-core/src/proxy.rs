@@ -9,8 +9,13 @@
 //! What is forwarded: HTTP (any path) and two WebSockets: `/picture` to the hub's TLS port, and
 //! `/mqtt` to the broker's TLS WebSocket port. `GET /api/broker` is answered by the hub but its
 //! `ws_url` is changed to `ws://127.0.0.1:<port>/mqtt`, so the hub's pages need no change.
+//!
+//! Two options (see [`Options`]) serve the Display app: the proxy can keep one cookie itself
+//! (the display token: stored in a file, sent to the hub, never given to the webview), and the
+//! failure pages can carry a hint and a script (a controller can leave them).
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -32,7 +37,36 @@ use crate::config::HubConfig;
 use crate::pin::{self, ConnError};
 use crate::rewrite::{self, APP_COOKIE};
 
+/// A cookie the proxy keeps for the app: it takes the hub's `Set-Cookie` of this name, stores the
+/// value in `file` (private to the user), and adds it to the requests it sends to the hub. The
+/// webview never sees it. A cleared cookie (empty value or `Max-Age=0`) deletes the file.
+#[derive(Debug, Clone)]
+pub struct KeepCookie {
+    pub name: String,
+    pub file: PathBuf,
+}
+
+/// What a full-screen app without a menu adds to the failure pages: html for the hint under the
+/// text, and a script (a controller button leaves the page).
+#[derive(Debug, Clone, Default)]
+pub struct FailurePage {
+    /// Shown under a certificate mismatch (html).
+    pub mismatch_hint: String,
+    /// Shown when the hub does not answer (html).
+    pub unreachable_hint: String,
+    /// Javascript run on both pages.
+    pub script: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    pub keep_cookie: Option<KeepCookie>,
+    pub failure: Option<FailurePage>,
+}
+
 struct Inner {
+    opts: Options,
+    kept: Mutex<Option<String>>,
     port: u16,
     secret: String,
     tokens: Mutex<Vec<String>>,
@@ -55,9 +89,21 @@ pub fn random_hex(bytes: usize) -> String {
 impl Proxy {
     /// Binds 127.0.0.1 on a free port and serves until the process ends.
     pub async fn start(hub: Option<HubConfig>) -> anyhow::Result<Self> {
+        Self::start_with(hub, Options::default()).await
+    }
+
+    pub async fn start_with(hub: Option<HubConfig>, opts: Options) -> anyhow::Result<Self> {
+        let kept = opts
+            .keep_cookie
+            .as_ref()
+            .and_then(|k| std::fs::read_to_string(&k.file).ok())
+            .map(|t| t.trim().to_string())
+            .filter(|t| valid_cookie_value(t));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let inner = Arc::new(Inner {
+            opts,
+            kept: Mutex::new(kept),
             port,
             secret: random_hex(32),
             tokens: Mutex::default(),
@@ -76,7 +122,19 @@ impl Proxy {
 
     pub fn set_hub(&self, hub: Option<HubConfig>) {
         self.inner.wss_port.store(0, Ordering::Relaxed);
+        // what the kept cookie holds belongs to the previous hub
+        self.inner.keep(None);
         *self.inner.hub.write().unwrap() = hub;
+    }
+
+    /// Is there a kept cookie (the Display holds a token)?
+    pub fn has_kept(&self) -> bool {
+        self.inner.kept.lock().unwrap().is_some()
+    }
+
+    /// Forgets the kept cookie and deletes its file.
+    pub fn forget_kept(&self) {
+        self.inner.keep(None);
     }
 
     pub fn hub(&self) -> Option<HubConfig> {
@@ -101,6 +159,91 @@ impl Proxy {
             pct_encode(rewrite::safe_next(next))
         )
     }
+}
+
+/// Cookie values the hub makes are URL-safe base64; anything else is not kept or sent.
+fn valid_cookie_value(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 256
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'='))
+}
+
+impl Inner {
+    /// Stores (Some) or deletes (None) the kept cookie's value, in memory and in its file.
+    fn keep(&self, value: Option<String>) {
+        let Some(k) = &self.opts.keep_cookie else {
+            return;
+        };
+        match &value {
+            Some(v) => {
+                let _ = write_private(&k.file, v.as_bytes());
+            }
+            None => {
+                let _ = std::fs::remove_file(&k.file);
+            }
+        }
+        *self.kept.lock().unwrap() = value;
+    }
+
+    /// Handles a `Set-Cookie` of the hub: true when it was the kept cookie (then it is not
+    /// passed on to the webview).
+    fn take_set_cookie(&self, v: &str) -> bool {
+        let Some(k) = &self.opts.keep_cookie else {
+            return false;
+        };
+        let mut parts = v.split(';').map(str::trim);
+        let Some((name, value)) = parts.next().and_then(|c| c.split_once('=')) else {
+            return false;
+        };
+        if name != k.name {
+            return false;
+        }
+        let expired = parts.any(|p| p.eq_ignore_ascii_case("max-age=0"));
+        if value.is_empty() || expired || !valid_cookie_value(value) {
+            self.keep(None);
+        } else {
+            self.keep(Some(value.to_string()));
+        }
+        true
+    }
+
+    /// The `Cookie` header for the hub: the webview's cookies without the app's own and without a
+    /// kept one, plus the kept one.
+    fn cookie_to_hub(&self, raw: &str) -> Option<String> {
+        let base = rewrite::cookie_for_hub(raw);
+        let Some(k) = &self.opts.keep_cookie else {
+            return base;
+        };
+        let mut parts: Vec<String> = base
+            .iter()
+            .flat_map(|c| c.split(';'))
+            .map(str::trim)
+            .filter(|c| !c.is_empty() && c.split('=').next() != Some(k.name.as_str()))
+            .map(str::to_string)
+            .collect();
+        if let Some(v) = self.kept.lock().unwrap().as_ref() {
+            parts.push(format!("{}={v}", k.name));
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+}
+
+/// Writes a file only the user can read (mode 600 on Unix).
+pub fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path)?;
+    f.write_all(data)
 }
 
 fn pct_encode(s: &str) -> String {
@@ -182,7 +325,12 @@ fn html(status: StatusCode, title: &str, color: &str, body: &str) -> Response {
 }
 
 /// The page for a failed connection. A wrong certificate is a full-screen warning with no way on.
-fn failure(hub: &HubConfig, e: &ConnError) -> Response {
+fn failure(st: &Inner, hub: &HubConfig, e: &ConnError) -> Response {
+    let fp = st.opts.failure.as_ref();
+    let script = fp
+        .filter(|f| !f.script.is_empty())
+        .map(|f| format!("<script>{}</script>", f.script))
+        .unwrap_or_default();
     match e {
         ConnError::Mismatch(seen) => html(
             StatusCode::BAD_GATEWAY,
@@ -194,9 +342,12 @@ fn failure(hub: &HubConfig, e: &ConnError) -> Response {
                  will not continue.</p>\
                  <p>Approved: <code>{want}</code><br>Presented: <code>{got}</code></p>\
                  <p>Possible causes: another device took the hub's address, or the hub's identity was \
-                 reset (its <code>tls</code> folder was deleted). Ask whoever runs the hub. If the hub was \
-                 reset on purpose, use <b>Hub &gt; Change hub</b> and compare the new fingerprint with \
-                 the one on the kiosk screen.</p>",
+                 reset (its <code>tls</code> folder was deleted). Ask whoever runs the hub. {hint}</p>{script}",
+                hint = fp.map_or(
+                    "If the hub was reset on purpose, use <b>Hub &gt; Change hub</b> and compare the new \
+                     fingerprint with the one on the kiosk screen.",
+                    |f| f.mismatch_hint.as_str()
+                ),
                 host = esc(&hub.host),
                 port = hub.port,
                 name = esc(&hub.name),
@@ -211,8 +362,12 @@ fn failure(hub: &HubConfig, e: &ConnError) -> Response {
             &format!(
                 "<p>Could not open a secure connection to <b>{name}</b> at <code>{host}:{port}</code>.</p>\
                  <p><code>{m}</code></p>\
-                 <p>Check that the hub is running and that this laptop is on the same Wi-Fi, then use \
-                 <b>Hub &gt; Reload</b>.</p>",
+                 <p>{hint}</p>{script}",
+                hint = fp.map_or(
+                    "Check that the hub is running and that this laptop is on the same Wi-Fi, then use \
+                     <b>Hub &gt; Reload</b>.",
+                    |f| f.unreachable_hint.as_str()
+                ),
                 name = esc(&hub.name),
                 host = esc(&hub.host),
                 port = hub.port,
@@ -366,7 +521,7 @@ async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
         .iter()
         .filter_map(|v| v.to_str().ok())
         .collect();
-    if let Some(c) = rewrite::cookie_for_hub(&cookies.join("; ")) {
+    if let Some(c) = st.cookie_to_hub(&cookies.join("; ")) {
         up = up.header(header::COOKIE, c);
     }
     up = up
@@ -380,7 +535,7 @@ async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
         match pin::connect_pinned(&hub.host, hub.addr.as_deref(), hub.port, &hub.fingerprint).await
         {
             Ok(s) => s,
-            Err(e) => return failure(hub, &e),
+            Err(e) => return failure(st, hub, &e),
         };
     let sent = async {
         let (mut sender, conn) =
@@ -393,6 +548,7 @@ async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
         Ok(r) => r,
         Err(e) => {
             return failure(
+                st,
                 hub,
                 &ConnError::Unreachable(format!("the hub closed the connection: {e}")),
             );
@@ -407,6 +563,9 @@ async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
     for (name, value) in &rp.headers {
         if rewrite::hop_by_hop(name.as_str()) || (is_broker && name == header::CONTENT_LENGTH) {
             continue;
+        }
+        if name == header::SET_COOKIE && value.to_str().is_ok_and(|v| st.take_set_cookie(v)) {
+            continue; // a kept cookie goes to the app's file, not to the webview
         }
         let v = match (name.as_str(), value.to_str()) {
             ("set-cookie", Ok(v)) => {
@@ -498,7 +657,7 @@ async fn ws(st: &Inner, hub: &HubConfig, req: Request) -> Response {
         .filter_map(|v| v.to_str().ok())
         .collect();
     let cookie = if path == "/picture" {
-        rewrite::cookie_for_hub(&cookies.join("; "))
+        st.cookie_to_hub(&cookies.join("; "))
     } else {
         None
     };
@@ -509,7 +668,7 @@ async fn ws(st: &Inner, hub: &HubConfig, req: Request) -> Response {
 
     let upstream = match connect_upstream(hub, port, &target, want_mqtt, cookie).await {
         Ok(u) => u,
-        Err(e) => return failure(hub, &e),
+        Err(e) => return failure(st, hub, &e),
     };
     let upgrade = if want_mqtt {
         upgrade.protocols(["mqtt"])
@@ -607,8 +766,14 @@ mod tests {
 
     #[test]
     fn percent_coding() {
-        assert_eq!(pct_encode("/admin?a=1&b=é"), "%2Fadmin%3Fa%3D1%26b%3D%C3%A9");
-        assert_eq!(pct_decode("%2Fadmin%3Fa%3D1%26b%3D%C3%A9"), "/admin?a=1&b=é");
+        assert_eq!(
+            pct_encode("/admin?a=1&b=é"),
+            "%2Fadmin%3Fa%3D1%26b%3D%C3%A9"
+        );
+        assert_eq!(
+            pct_decode("%2Fadmin%3Fa%3D1%26b%3D%C3%A9"),
+            "/admin?a=1&b=é"
+        );
         assert_eq!(pct_decode("100%"), "100%");
         assert_eq!(pct_decode("%zz%2"), "%zz%2");
         assert_eq!(
@@ -621,6 +786,8 @@ mod tests {
     #[test]
     fn broker_answer_points_at_the_proxy() {
         let st = Inner {
+            opts: Options::default(),
+            kept: Mutex::default(),
             port: 5555,
             secret: String::new(),
             tokens: Mutex::default(),
@@ -716,6 +883,20 @@ mod tests {
                             "Location: https://hub.test:8443/system\r\n".to_string(),
                             String::new(),
                         )
+                    } else if first.contains("/token-set") {
+                        (
+                            "200 OK",
+                            "Set-Cookie: rppg_display=tok-ABC_123; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000\r\n"
+                                .to_string(),
+                            seen.clone(),
+                        )
+                    } else if first.contains("/token-clear") {
+                        (
+                            "200 OK",
+                            "Set-Cookie: rppg_display=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0\r\n"
+                                .to_string(),
+                            seen.clone(),
+                        )
                     } else if first.contains("/api/broker") {
                         (
                             "200 OK",
@@ -787,7 +968,10 @@ mod tests {
         let path = url.split_once(&p.origin()).unwrap().1.to_string();
         let (status, head, _) = get(p.port, "GET", &path, &[], "").await;
         assert_eq!(status, 303, "{head}");
-        assert!(head.to_ascii_lowercase().contains("location: /system"), "{head}");
+        assert!(
+            head.to_ascii_lowercase().contains("location: /system"),
+            "{head}"
+        );
         let c = head
             .lines()
             .find(|l| l.to_ascii_lowercase().starts_with("set-cookie: rppg_app="))
@@ -800,6 +984,131 @@ mod tests {
             .next()
             .unwrap()
             .to_string()
+    }
+
+    /// The Display app's option: the hub's token cookie is kept by the proxy (in a file), added to
+    /// what goes to the hub, hidden from the webview, and forgotten when the hub clears it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_kept_cookie_stays_out_of_the_webview() {
+        let cert = make_cert();
+        let (hp, wp) = fake_hub(&cert).await;
+        let file = std::env::temp_dir().join(format!("rppg-kept-{}/token", std::process::id()));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        let opts = Options {
+            keep_cookie: Some(KeepCookie {
+                name: "rppg_display".into(),
+                file: file.clone(),
+            }),
+            failure: None,
+        };
+        let p = Proxy::start_with(Some(cfg(&cert, hp, wp)), opts.clone())
+            .await
+            .unwrap();
+        let app = started(&p).await;
+        assert!(!p.has_kept());
+
+        // the hub hands out the token: stored, not passed to the webview
+        let (s, head, _) = get(p.port, "GET", "/token-set", &[("Cookie", &app)], "").await;
+        assert_eq!(s, 200);
+        assert!(
+            !head.to_ascii_lowercase().contains("rppg_display"),
+            "{head}"
+        );
+        assert!(
+            head.contains("rppg_session=abc"),
+            "other cookies still pass: {head}"
+        );
+        assert!(p.has_kept());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "tok-ABC_123");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        // it goes to the hub with every request, whatever the webview sends
+        let both = format!("{app}; rppg_display=forged; rppg_dreq=poll");
+        let (_, _, body) = get(p.port, "GET", "/api/x", &[("Cookie", &both)], "").await;
+        let cookie_line = body
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("cookie:"))
+            .unwrap();
+        assert!(
+            cookie_line.contains("rppg_display=tok-ABC_123"),
+            "{cookie_line}"
+        );
+        assert!(!cookie_line.contains("forged"), "{cookie_line}");
+        assert!(cookie_line.contains("rppg_dreq=poll"), "{cookie_line}");
+
+        // a new run of the app finds it again
+        let p2 = Proxy::start_with(Some(cfg(&cert, hp, wp)), opts.clone())
+            .await
+            .unwrap();
+        assert!(p2.has_kept());
+
+        // the hub clears it (removed, or left): gone from memory and disk
+        let (_, head, _) = get(p.port, "GET", "/token-clear", &[("Cookie", &app)], "").await;
+        assert!(
+            !head.to_ascii_lowercase().contains("rppg_display"),
+            "{head}"
+        );
+        assert!(!p.has_kept());
+        assert!(!file.exists());
+        let (_, _, body) = get(p.port, "GET", "/api/x", &[("Cookie", &app)], "").await;
+        assert!(!body.contains("rppg_display"), "{body}");
+
+        // another hub chosen: the token of the old one is dropped
+        get(p.port, "GET", "/token-set", &[("Cookie", &app)], "").await;
+        assert!(p.has_kept());
+        p.set_hub(Some(cfg(&cert, hp, wp)));
+        assert!(!p.has_kept() && !file.exists());
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// The failure pages of an app without a menu carry the app's hint and script.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn failure_pages_carry_the_apps_hint_and_script() {
+        let cert = make_cert();
+        let other = make_cert();
+        let (hp, wp) = fake_hub(&other).await; // answers with a certificate that is not pinned
+        let opts = Options {
+            keep_cookie: None,
+            failure: Some(FailurePage {
+                mismatch_hint: "PRESS-A-TO-LEAVE".into(),
+                unreachable_hint: "TRYING-AGAIN".into(),
+                script: "window.__leave=1;".into(),
+            }),
+        };
+        let mut c = cfg(&cert, hp, wp);
+        let p = Proxy::start_with(Some(c.clone()), opts.clone())
+            .await
+            .unwrap();
+        let app = started(&p).await;
+        let (s, _, body) = get(p.port, "GET", "/kiosk", &[("Cookie", &app)], "").await;
+        assert_eq!(s, 502);
+        assert!(body.contains("Security warning"), "{body}");
+        assert!(
+            body.contains("PRESS-A-TO-LEAVE") && body.contains("window.__leave=1;"),
+            "{body}"
+        );
+        assert!(!body.contains("Change hub"), "{body}");
+
+        // nothing listens: "does not answer"
+        let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        c.port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let p = Proxy::start_with(Some(c), opts).await.unwrap();
+        let app = started(&p).await;
+        let (s, _, body) = get(p.port, "GET", "/kiosk", &[("Cookie", &app)], "").await;
+        assert_eq!(s, 502);
+        assert!(
+            body.contains("TRYING-AGAIN") && body.contains("window.__leave=1;"),
+            "{body}"
+        );
+        assert!(!body.contains("laptop"), "{body}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -825,7 +1134,10 @@ mod tests {
         let path = url.split_once(&p.origin()).unwrap().1.to_string();
         let (s, head, _) = get(p.port, "GET", &path, &[], "").await;
         assert_eq!(s, 303);
-        assert!(head.to_ascii_lowercase().contains("location: /system"), "{head}");
+        assert!(
+            head.to_ascii_lowercase().contains("location: /system"),
+            "{head}"
+        );
         assert_eq!(
             get(p.port, "GET", &path, &[], "").await.0,
             403,
@@ -850,7 +1162,10 @@ mod tests {
         let lower = body.to_ascii_lowercase();
         assert!(lower.contains(&format!("host: 127.0.0.1:{hp}")), "{body}");
         assert!(lower.contains("cookie: rppg_session=zzz"), "{body}");
-        assert!(!body.contains("rppg_app"), "the app's secret never reaches the hub: {body}");
+        assert!(
+            !body.contains("rppg_app"),
+            "the app's secret never reaches the hub: {body}"
+        );
         assert!(
             lower.contains(&format!("referer: https://127.0.0.1:{hp}/admin")),
             "{body}"
@@ -860,7 +1175,10 @@ mod tests {
             .lines()
             .find(|l| l.to_ascii_lowercase().starts_with("set-cookie"))
             .unwrap();
-        assert!(sc.contains("rppg_session=abc") && sc.contains("HttpOnly"), "{sc}");
+        assert!(
+            sc.contains("rppg_session=abc") && sc.contains("HttpOnly"),
+            "{sc}"
+        );
         assert!(!sc.contains("Domain") && !sc.contains("Secure"), "{sc}");
 
         // a POST body passes; a foreign Origin on a POST is refused
@@ -893,7 +1211,10 @@ mod tests {
         c2.addr = Some("127.0.0.1".into());
         c2.port = hp;
         // the Location names port 8443: only a hub on 8443 matches
-        p.set_hub(Some(HubConfig { http_port: 8080, ..c2 }));
+        p.set_hub(Some(HubConfig {
+            http_port: 8080,
+            ..c2
+        }));
         let (s, head, _) = get(p.port, "GET", "/redirect", &[("Cookie", &cookie)], "").await;
         assert_eq!(s, 303);
         assert!(head.contains("https://hub.test:8443/system"), "{head}");
@@ -912,7 +1233,10 @@ mod tests {
         p.set_hub(Some(cfg(&cert, hp2, wp2)));
         let (s, _, body) = get(p.port, "GET", "/system", &[("Cookie", &cookie)], "").await;
         assert_eq!(s, 502);
-        assert!(body.contains("Security warning") && !body.contains("<button") && !body.contains("<a "), "{body}");
+        assert!(
+            body.contains("Security warning") && !body.contains("<button") && !body.contains("<a "),
+            "{body}"
+        );
         assert!(
             body.contains(&pin::groups(&pin::fingerprint_of(&other.der))),
             "the presented fingerprint is shown"
@@ -964,7 +1288,10 @@ mod tests {
         // without the app cookie: refused
         assert!(connect(None).await.is_err());
         let (mut ws, resp) = connect(Some(&cookie)).await.unwrap();
-        assert_eq!(resp.headers().get("sec-websocket-protocol").unwrap(), "mqtt");
+        assert_eq!(
+            resp.headers().get("sec-websocket-protocol").unwrap(),
+            "mqtt"
+        );
         ws.send(TMessage::Binary(vec![0x10, 0x01, 0x02].into()))
             .await
             .unwrap();

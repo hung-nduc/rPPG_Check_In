@@ -18,7 +18,7 @@ Four services, and who may use what:
 | Service | What it is | Where it runs |
 | --- | --- | --- |
 | **Hub** | Processing, saving, managing: receives frames, computes heart rate, stores sessions, pairs phones, serves the pages and the API | The kiosk PC. During development: the laptop |
-| **Display** | The kiosk screen: a browser at `/kiosk` with no keyboard, so no login; it is **paired** once with a code (below) and then proves itself with a token in a cookie | The kiosk PC (shares the machine with the Hub). During development: a browser on the laptop |
+| **Display** | The kiosk screen: the **Display app** (`display-app/`, Tauri, full screen; step 9 below) showing the Hub's `/kiosk` page, with no keyboard, so no login; it is **paired** once with a code (below) and then proves itself with a token that the app keeps in its data folder | The kiosk PC (the Hub is on the same machine and the app reaches it at `127.0.0.1`), or any machine on the network that can reach the Hub's TLS port. During development: a browser on the laptop |
 | **Management** | Staff's browser pages (`/admin`, `/experiments`, `/signal`, `/system`): sessions, settings, pairing, devices, the technician PIN | A laptop, in the **Management app** (`management-app/`, pinned TLS; step 8 below) or, as an unencrypted fallback, a browser on `http://<hub>:8080`. Logs in with a user name and password. During development: the same laptop as the Hub |
 | **Phone camera** | Sends frames and its own readings | Pairs by the QR shown by Management (or by Display when Management ticks "Also show on the kiosk screen") |
 
@@ -30,11 +30,13 @@ Four services, and who may use what:
    type its address, compare the fingerprint the app shows with the one on the kiosk screen's
    Display setup page (or the Hub's console log), confirm, and log in with the user name and
    password. (Fallback: the Hub's address in the laptop's browser, unencrypted.)
-3. **Management adds the Display.** The screen opens its setup page (a first boot lands there:
-   `/kiosk` sends an unpaired screen to `/display-setup`), the person chooses the Hub from the list
-   the screen found, and the screen shows a one-time 6-digit code and the Hub's fingerprint. In
-   Management, System, Displays, Add a display: type the code, check that the fingerprint on
-   the screen is the one Management shows, approve.
+3. **Management adds the Display.** The Display app starts on its own hub choice (a first boot
+   lands there), the person picks the Hub from the list the app found by mDNS (the Hub on the
+   same machine is marked "This machine"), compares the fingerprint the app shows with the one
+   in Management's System page and confirms, which pins the Hub's certificate in the app. The
+   screen then shows a one-time 6-digit code and the Hub's fingerprint. In Management, System,
+   Displays, Add a display: type the code, check that the fingerprint on the screen is the one
+   Management shows, approve.
 4. **Management adds the Camera.** System, Paired phones, Pair a phone: the phone scans the QR.
 
 Management manages the Display (list, return to setup, remove) and the Camera (list, unlock,
@@ -42,21 +44,22 @@ remove) from the System page; neither of them pairs itself.
 
 | | Display (paired) | Display (not paired) | Management | Phone | Anyone on the network |
 | --- | --- | --- | --- | --- | --- |
-| Credential | a 256-bit display token in an HttpOnly cookie, and it must be on the Hub's own machine (loopback) | none, loopback only | user name and password, then a 12 h session cookie | pairing code once, then a 256-bit token and the `phone` MQTT login | none |
+| Credential | a 256-bit display token (the Display app keeps it in a file and the proxy adds it to every request), valid from the Hub's own machine (loopback) or over the Hub's TLS port | none, but only from the Hub's own machine or over the TLS port | user name and password, then a 12 h session cookie | pairing code once, then a 256-bit token and the `phone` MQTT login | none |
 | Setup page `/display-setup`, login page, static files, `/health` | yes | yes | yes | no | yes (no data in them) |
-| Display setup APIs (hub list, ask for a code, status) | yes | yes (loopback only) | no | no | no |
+| Display setup APIs (hub list, ask for a code, status) | yes | yes (this machine, or over TLS: a Display on another machine) | no | no | no (plain HTTP: refused; TLS: it can ask for a code, not read data) |
 | Kiosk page `/kiosk` | yes | no, sent to `/display-setup` | yes | no | no, sent to `/display-setup` |
 | Heart rate and status (MQTT) | read only, `display` login | no | read and write, `admin` login | `phone` login: send its own readings, read commands | no |
-| Camera picture `/picture` | yes (loopback) | no | on this machine; elsewhere only while the preview is on | no | only while the preview is on |
+| Camera picture `/picture` | yes, only a Display on the Hub's machine (loopback); a Display on another machine gets the face points and "no video" | no | on this machine; elsewhere only while the preview is on | no | only while the preview is on |
 | Pairing QR and code | only while pairing is open and Management ticked "Also show on the kiosk screen" | no | always, on the System page | scans it | no |
 | Devices, displays, technician PIN, open and close pairing, settings, studies | no (it can only leave its own pairing) | no | yes | no | no |
 | `/ingest` frames | no | no | no | yes (token) | no |
-| Connection to the Hub | loopback, plain | loopback, plain | **Management app: TLS pinned to the approved certificate, nothing in clear**; browser fallback: plain HTTP and ws | TLS pinned by the QR (8443, 8883) | none |
+| Connection to the Hub | **Display app: TLS pinned to the approved certificate** (the Hub on the same machine through `127.0.0.1:8443`, another Hub over the network); the only plain hop is inside the app, between its webview and its own loopback proxy | the same, to the one hub chosen | **Management app: TLS pinned to the approved certificate, nothing in clear**; browser fallback: plain HTTP and ws | TLS pinned by the QR (8443, 8883) | none |
 
 There is no exemption for the machine the Hub runs on: Management needs the login on the
 laptop and on the kiosk PC alike, and the Display needs its token there too. A process on the
 kiosk PC that has neither can ask for display pairing (and show a code on a screen nobody
-sees) but cannot read data. Full endpoint list: PROTOCOL 15.5 and 15.8.
+sees) but cannot read data; so can any host on the network, but only over the TLS port, where it
+also must be the certificate it expects. Full endpoint list: PROTOCOL 15.5 and 15.8.
 
 | Asset | Why it matters |
 | --- | --- |
@@ -140,8 +143,8 @@ anything on the internet (the system has no port forwarding and no cloud service
    is not the one the display asked. Five wrong codes in Management drop the waiting codes and
    block lookups for a minute. The setup page works with a game controller (a stand-in for the
    touchscreen of a real kiosk), the arrow keys, or touch (PROTOCOL 15.8). Pairing with a Hub
-   on another machine is designed (the local Hub acts as the screen's agent over pinned TLS,
-   the fingerprint pinned only after the human confirmed it) but not built.
+   on another machine is built in step 9: the Display app itself talks to that Hub over pinned
+   TLS (the earlier idea, that the local Hub acts as the screen's agent, was dropped).
 
 8. **Management app: pinned TLS through a local proxy** (T1 and T2 for the laptop). A browser would
    show a certificate warning for the Hub's self-signed certificate, so the Management pages used
@@ -165,6 +168,34 @@ anything on the internet (the system has no port forwarding and no cloud service
    Management session it already has, but it cannot reach the file system, the pin or other
    sites. Switching hubs clears the window's cookies.
 
+9. **Display app: the kiosk screen as its own program, pinned TLS to any Hub** (T1, T2, T4).
+   The kiosk used to be Chromium on `http://127.0.0.1:8080/kiosk`, which only worked because the
+   Hub was on the same machine. The Display is now a Tauri app (`display-app/`, full screen, no
+   window decorations, pointer hidden) that replaces Chromium under `cage`, and it shares the
+   pinned-TLS code with Management (`client-core/`: pin verifier, local proxy, mDNS, stored hub
+   choice). Its steps: (a) a hub choice shown on the screen and driven by the controller, the
+   keyboard or touch, listing the hubs found by mDNS; a hub whose TLS fingerprint equals the one
+   at `https://127.0.0.1:8443` is marked "This machine" and is reached through `127.0.0.1`, so the
+   loopback rules (the camera picture) still apply to it; (b) the fingerprint step: the app shows
+   the certificate's first 8 hex characters large and the person compares them with Management's
+   System page, then confirms (the highlighted choice is "go back", so a stray A approves
+   nothing); the pin is stored; (c) the Hub's own `/display-setup?hub=self` page, loaded through
+   the proxy, shows the 6-digit code and Management approves it as in step 7; (d) `/kiosk`,
+   with its MQTT over the proxy to the broker's TLS WebSocket (9443). Any pin mismatch, later,
+   is a full-screen warning that the controller can leave to the hub choice, which is how a
+   technician re-pairs after a Hub was reinstalled. **The token never reaches the webview:** the
+   Hub's `rppg_display` cookie is taken by the proxy, written to `display-token` in the app's
+   data folder (mode 600) and added to the requests to the Hub; the pages cannot read it even if
+   they were compromised. **Access rules for a Display on another machine** (the Hub's
+   `security::local_channel`): the display pairing endpoints and the display token count as local
+   when the request comes in on the TLS listener, from any address; on the plain port they still
+   need loopback; the camera picture needs loopback as before. So a remote Display can show the
+   heart rate and the face points but never the picture. Like step 8, the Hub's pages run with no
+   Tauri capability, the window may not leave the proxy, and the app's commands check that their
+   caller is the app's own page. "Return to setup" (held B or Start+Back, Management's button,
+   Remove) ends at the hub's plain `/display-setup`, which the window takes over as the hub
+   choice.
+
 ## What it does not protect (limits to state in the report)
 
 | Limit | Why it was accepted | Next step |
@@ -177,11 +208,14 @@ anything on the internet (the system has no port forwarding and no cloud service
 | The ESP32 finger sensor uses a password over plain MQTT | Its TLS stack is small and it is on hold | MQTT over TLS on the ESP32 |
 | The PIN hash is on the phone, so someone who can read the app's storage (a rooted phone, a backup, a USB debugging session) can try PINs offline against it; 4 to 8 digits fall in seconds to hours | A fixed kiosk phone with no one trusted to be near its USB port; PBKDF2 slows each guess but cannot save a short PIN. Reading app storage already needs access that also allows pairing data and the token to be read | Use a longer PIN (8 digits is about 10^8 guesses), keep USB debugging off, and pin the app |
 | Until the broker's topic rules are installed, every MQTT login can publish and subscribe anywhere, so the shared `phone` login could publish `rppg/ctrl/#` (for example `unlock_s`) and the `display` login is read-only only by convention. The dev broker (rumqttd 0.20) has logins but no topic rules | Mosquitto's rules are written (`kiosk/mosquitto/rppg.acl`) but installing them changes the kiosk's broker, which needs the owner's OK | Install the ACL file and test that `phone` is refused on `rppg/ctrl/#` |
-| The display token is a file on the kiosk PC (the cookie in Chromium's profile folder), so anyone who can read that user's files can copy it and use it from loopback: read the heart rate, the `display` MQTT login, the camera picture and, while shown on the kiosk, the pairing QR. A local process that is not that user cannot | The kiosk has no keyboard, so the token must live in the browser; local and physical access to the kiosk PC is out of scope. The token is bound to loopback, not to the browser, and Management can remove it | Keep the profile folder mode 700 (the session script does), full-disk encryption, and remove a display whose screen was taken |
+| The display token is a file on the kiosk's disk (`display-token` in the Display app's data folder, `~kiosk/.local/share/vn.hust.rppg.display/`, mode 600), so anyone who can read that user's files can copy it and use it: from the Hub's own machine, or over the TLS port from anywhere, read the heart rate, the `display` MQTT login, the face points and, from loopback, the camera picture and, while shown on the kiosk, the pairing QR. A local process that is not that user cannot | The kiosk has no keyboard, so the token must be stored; local and physical access to the kiosk PC is out of scope. The token is not bound to the machine, and Management can remove it | Keep the folder private (the app does), full-disk encryption, and remove a display whose screen was taken |
 | Anyone with the controller can hold B for 5 seconds and send the kiosk back to the setup page; the pairing is gone and a person with Management must pair it again (the screen shows only its code, nothing else). A visitor cannot pair it to anything else without the Management password. The controller is a stand-in for a touchscreen, which has no hidden gesture | A demo needs a way back to setup without a keyboard | Real kiosk: a touchscreen with a staff-only gesture, or no on-device way back and use Remove in Management |
-| An unpaired screen on the Hub's machine can ask for display pairing and gets a code (not data); 4 requests wait at most, each lasts 5 minutes | The code is not a secret to a person at that screen; approving still needs the Management password | A button on the System page that opens display pairing for two minutes, as for phones |
-| Display pairing to a hub on another machine is not built: the list shows such hubs (from mDNS, which is not authenticated) and choosing one says so | The kiosk page would have to load from, and send its token to, the other hub, and the local Hub would need a pinned TLS client; none of that is needed while the Hub and the Display share a PC | Pinned-TLS client in the Hub, token stored in its data folder, kiosk page served by the chosen hub |
-| Chromium writes its cookie file a few seconds after the cookie is set and on a clean exit, so cutting the power right after pairing may lose it | Rare, and the fix is to pair again | Wait a minute after pairing before cutting power |
+| An unpaired screen on the Hub's machine, or any host on the network over the Hub's TLS port, can ask for display pairing and gets a code (not data); 4 requests wait at most, each lasts 5 minutes, so a host on the Wi-Fi can push a real screen's request out of the list by asking repeatedly | The code is not a secret to a person at that screen; approving still needs the Management password and the person sees the asker's address | A button on the System page that opens display pairing for two minutes, as for phones |
+| mDNS announcements are not authenticated, so a rogue device can appear in the Display app's hub list | The list only names candidates: the person compares the certificate fingerprint with Management's before the app pins anything, and a hub whose announced id differs from its certificate is refused | None needed |
+| The Display app's pairing page and the kiosk page reach the app's loopback proxy over plain HTTP; any local process that can read the app's process memory or the loopback traffic of the kiosk user could see them | The proxy accepts only loopback peers that carry a random per-run secret in a cookie, so other programs cannot use it; the machine itself is trusted (as in step 8) | Run the app in a sandbox of its own user |
+| The Display app keeps working with the Hub's certificate that was pinned: a Hub reinstalled with a new certificate shows the mismatch warning until a technician returns the screen to setup and compares the new fingerprint | This is the intended safe failure | None needed |
+| The Display app's WebKit gamepad and rendering paths were not run on the kiosk during development (the build was done on Windows with `cargo check`); the first run on the kiosk is the test | No GPU, Wayland and controller on the development machine | Run it on the kiosk and fix what shows |
+| Chromium, if the Display app is not installed, still reads the hub over plain `127.0.0.1:8080` (the old behaviour) and keeps its token in the profile folder | A fallback so the screen is never blank | Remove the fallback once the app is installed |
 | The Management password is not hidden as it is typed by `--set-admin`, and there is one shared account (typed on plain HTTP only in the browser fallback) | A private WPA2 network, a small team, and the first limit above | Per-person accounts |
 | Session files and face pictures on the hub's disk are not encrypted | Physical access is out of scope | Disk encryption on the kiosk PC |
 
@@ -198,13 +232,18 @@ anything on the internet (the system has no port forwarding and no cloud service
 | 2026-12-20 | Plain HTTP for the management pages, behind a login | Browser warnings for self-signed certificates; accepted as a stated limit |
 | 2026-12-20 | Login on every Management request, no loopback exemption; Display gets a read-only role | On the kiosk PC the browser and every local process are on loopback, so the old exemption gave admin rights (devices, PIN, pairing, `admin` MQTT login) to anything running there. The kiosk page still has to work without a keyboard, so it is a separate role that can only read and sees the pairing QR only when Management turns it on. The password is a PBKDF2 hash in `admin.json`, not the plaintext `admin.secret` |
 | 2026-12-20 | Display pairing: the screen shows a one-time code and the Hub's fingerprint, Management types the code and approves, the Hub sets a display token as a cookie (supersedes "any client on this machine without a session") | The old Display role was any local process. The screen has no keyboard but has a screen; Management has a keyboard and a login, so the secret goes from the screen to the person to Management and a human compares the fingerprints (numeric comparison, as in Bluetooth). A separate table keeps a display token away from `/ingest`. The setup order is Hub, Management, Display, Camera |
-| 2026-12-20 | The Chromium profile of the kiosk is persistent (no `--incognito`); a game controller drives the setup page | The cookie must survive a reboot; a controller stands in for a touchscreen in the demo, and a controller needs the Gamepad API, so no extra software |
-| 2026-12-20 | Pairing with a hub on another machine is not built | The kiosk page would have to be served by, and speak to, that hub; the list shows such hubs so the design is visible |
+| 2026-12-20 | The Chromium profile of the kiosk is persistent (no `--incognito`); a game controller drives the setup page (applies to the Chromium fallback; the Display app keeps its token in its own file) | The cookie must survive a reboot; a controller stands in for a touchscreen in the demo, and a controller needs the Gamepad API, so no extra software |
+| 2026-12-20 | Pairing with a hub on another machine is not built (superseded by the Display app row below) | The kiosk page would have to be served by, and speak to, that hub; the list shows such hubs so the design is visible |
 | 2026-12-20 | The hub is set up at its console (SSH or keyboard), not through a web setup page; only the admin password is set there, everything after goes through Management | The console is the root of trust: a web "first setup" page on a fresh hub would let the first person on the network become admin. Cost: installing needs SSH and a terminal, which suits a technician-installed kiosk, not a consumer product |
 | 2026-12-20 | Management gets a dedicated Tauri app that reaches the Hub only over pinned TLS, through a local proxy (supersedes "Plain HTTP for the management pages", which stays only as the browser fallback) | A browser cannot pin a self-signed certificate without a warning or an install on the laptop, and Management is where the password and the heart-rate data move. A webview that talks plain HTTP to a loopback proxy keeps the hub's pages unchanged and puts the whole TLS decision in a few hundred lines of Rust, the same pinning as the phone; the cost is one more program to install |
 | 2026-12-20 | The proxy rewrites the `ws_url` in `/api/broker` instead of the pages knowing about the app | The hub's pages stay identical for browser, kiosk and app; nothing in them has to detect the app, and the broker login still comes from the hub's session check |
 | 2026-12-20 | The hub's pages run in a window with no Tauri capability; the app's own pages (picker, About) are separate windows with the commands | Remote content must not reach the pin, the file system or the shell, so even a script injected into a page can only do what its session allows |
 | 2026-12-20 | First run: numeric comparison of the fingerprint (app against kiosk screen or Hub console), no trust on first use without a person | The same reasoning as Display pairing: a human compares two numbers derived from the Hub's key, which exposes a Hub that is not the one the person means |
+| 2026-12-20 | The Display is its own Tauri app (`display-app/`) that reaches the Hub only over pinned TLS, replacing Chromium on the kiosk; the Hub's `/kiosk` page is unchanged and runs in it | The four services should be modular: the Display must not depend on sharing the Hub's machine, and a browser cannot pin a self-signed certificate. The webview and proxy of Management already did exactly this, so the code moved to a shared crate (`client-core/`) and the app is small. The cost is a second program to build and install on the kiosk (done in a container, nothing installed on the host) |
+| 2026-12-20 | The remote-Hub case is built by the app, not by the Hub acting as an agent (supersedes "Pairing with a hub on another machine is not built") | An agent Hub would hold the other hub's pairing and would have to serve its pages to the screen: more trust and more code than the app connecting to that hub itself with a pin the person approved |
+| 2026-12-20 | The Hub treats the TLS listener as "local" for display pairing and the display token (`security::local_channel`); camera pictures stay loopback-only | A Display on another machine needs those endpoints, and the TLS port is already pinned to the Hub's certificate; the picture is the most sensitive data and only the Hub's own machine gets it, as before. Plain HTTP from another address still gets nothing |
+| 2026-12-20 | The proxy keeps the display token in a file and adds it to requests; the webview never holds it | A cookie in WebKit's storage would depend on where and when WebKit saves it and would be readable by any script of the page; the proxy needs the token anyway to pin the connection |
+| 2026-12-20 | The Display app's own hub choice replaces the hub's setup page as "setup": a plain `/display-setup` navigation is taken over by the window | The kiosk page and Management already send the screen to `/display-setup` for "return to setup" and "Remove"; taking that navigation over keeps all those paths working without changing them, and the hub's page then only does the code step (`?hub=self`) |
 
 ## From prototype to deployment
 
@@ -219,6 +258,7 @@ What this project builds, and what a system deployed in a hospital would use ins
 | Phone lock-down | Settings lock with remote unlock and technician PIN; Android App pinning by hand | simplified | Mobile device management (for example Android Enterprise or Samsung Knox): one-app kiosk mode, settings and USB locked, updates pushed, remote wipe |
 | Network | Private Wi-Fi AP (WPA2 password); broker logins with per-topic rules | simplified | Separate medical-device network (VLAN with firewall rules); devices admitted by certificate (802.1X) instead of a shared password |
 | Management traffic | Management app: pinned TLS (page, API, MQTT WebSocket, camera picture) through a local proxy; the browser fallback is still plain HTTP and ws | built for the app, simplified | TLS everywhere with certificates the browsers already trust (the hospital's own CA), no plain ports, a signed and centrally deployed client |
+| Kiosk screen (Display) | Display app (Tauri) in a `cage` session: pinned TLS to the hub, the hub chosen and confirmed once by a person, token in a private file; Chromium fallback | built for the app, simplified | A signed, centrally deployed kiosk image locked to one app (for example Android Enterprise or a locked-down Linux image), the display enrolled with a certificate from the hospital's CA and revoked from a console; no controller or keyboard on the device |
 | Audit | Events on `rppg/log` and the hub's console log | simplified | Central, tamper-evident audit log of who did what and when, kept for a set period and monitored |
 | Patient data | Recordings in SQLite on the kiosk, no patient names | simplified | Encrypted at rest, retention rules, results sent to the patient record (HL7 or FHIR); consent and data-protection law (for example GDPR, Vietnam's Decree 13/2023) |
 | Updates | Rebuilt and installed over SSH | out of scope | Signed updates with rollback, software bill of materials (SBOM), a process for reported weaknesses |

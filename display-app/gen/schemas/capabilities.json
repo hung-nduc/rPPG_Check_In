@@ -1,0 +1,1 @@
+{"ui":{"identifier":"ui","description":"The app's own page (hub choice, fingerprint). The hub's pages are remote content: they get no capability and cannot call any command.","local":true,"windows":["main"],"permissions":["allow-saved-hub","allow-discover-hubs","allow-probe-hub","allow-confirm-hub","allow-open-saved"]}}

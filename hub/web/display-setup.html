@@ -273,6 +273,11 @@
       requestAnimationFrame(frame);
 
       // ------------------------------------------------------------ screens
+      // `?hub=self`: opened by the Display app, which has already chosen and pinned the hub. There
+      // is no list of hubs here: the page asks the hub it was loaded from, and Cancel or Back
+      // leaves for the app's own hub choice (the app takes over the navigation to /display-setup).
+      const self = new URLSearchParams(location.search).get("hub") === "self";
+      const toApp = () => (location.href = "/display-setup");
       let timers = [];
       const every = (fn, ms) => timers.push(setInterval(fn, ms));
       const stop = () => {
@@ -324,8 +329,8 @@
         await new Promise((r) => setTimeout(r, 2500));
         showHubs("");
       }
-      async function choose(h) {
-        note("Asking the hub…");
+      async function choose(h, message = "") {
+        note(message || "Asking the hub…");
         const r = await json("POST", "/api/display/request", { hub_id: h.hub_id });
         if (!r.ok) {
           note(r.data?.error ?? `The hub refused (${r.status}).`, true);
@@ -348,8 +353,15 @@
           until = s.expires_ms;
         };
         set(st);
-        items = [{ label: "Cancel", sub: "Back to the list of hubs", run: () => showHubs() }];
-        onBack = () => showHubs();
+        const cancel = () => (self ? toApp() : showHubs());
+        items = [
+          {
+            label: "Cancel",
+            sub: self ? "Back to the choice of hub" : "Back to the list of hubs",
+            run: cancel,
+          },
+        ];
+        onBack = cancel;
         index = 0;
         render();
         const tick = () => {
@@ -365,6 +377,7 @@
             stop();
             location.href = "/kiosk";
           } else if (r.data.state === "waiting") set(r.data);
+          else if (self) choose({ hub_id: "self" }, "The code ran out. Here is a new one.");
           else showHubs("The code ran out. Choose the hub again for a new one.");
         }, 1500);
       }
@@ -384,7 +397,8 @@
             sub: "Forget this pairing and choose a hub",
             run: async () => {
               await json("POST", "/api/display/leave");
-              showHubs();
+              if (self) toApp();
+              else showHubs();
             },
           },
         ];
@@ -393,7 +407,16 @@
       }
 
       const st = await json("GET", "/api/display/status");
-      if (st.ok && st.data.state === "paired") showPaired(st.data);
+      if (self) {
+        // the app's own flow: paired goes straight to the kiosk page, otherwise ask for a code
+        if (st.ok && st.data.state === "paired") location.href = "/kiosk";
+        else if (st.ok && st.data.state === "waiting") showCode(st.data);
+        else if (st.ok) choose({ hub_id: "self" });
+        else {
+          note("The hub does not answer. Trying again…", true);
+          setTimeout(() => location.reload(), 4000);
+        }
+      } else if (st.ok && st.data.state === "paired") showPaired(st.data);
       else if (st.ok && st.data.state === "waiting") showCode(st.data);
       else
         showHubs(

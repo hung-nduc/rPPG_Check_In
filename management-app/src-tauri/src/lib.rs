@@ -5,11 +5,8 @@
 //! commands below; the `hub` window shows the hub's pages (remote content) and has no
 //! capability at all, so those pages cannot call any command or Tauri API.
 
-pub mod config;
-pub mod discover;
-pub mod pin;
-pub mod proxy;
-pub mod rewrite;
+// The pinned-TLS pieces are shared with the Display app: see client-core/.
+pub use client_core::{config, discover, pin, proxy, rewrite};
 
 use std::path::PathBuf;
 use std::time::Duration;

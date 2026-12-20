@@ -4,6 +4,7 @@ data/
 # Build outputs
 target/
 build/
+!display-app/build/
 .gradle/
 .kotlin/
 node_modules/

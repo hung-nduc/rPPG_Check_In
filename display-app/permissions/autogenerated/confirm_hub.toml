@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirm-hub"
+description = "Enables the confirm_hub command without any pre-configured scope."
+commands.allow = ["confirm_hub"]
+
+[[permission]]
+identifier = "deny-confirm-hub"
+description = "Denies the confirm_hub command without any pre-configured scope."
+commands.deny = ["confirm_hub"]

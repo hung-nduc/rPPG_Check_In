@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{ConnectInfo, Extension, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::api::may;
 use crate::display::{self, Attempt, Poll};
-use crate::security::{self, Access};
+use crate::security::{self, Access, Via};
 use crate::shown::is_loopback;
 use crate::tls::{hub_id, lan_ipv4, short_fp};
 use crate::{App, Level, now_ns};
@@ -48,9 +48,10 @@ pub fn routes() -> Router<Arc<App>> {
 pub async fn kiosk_page(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
-    if may(&app, addr, &headers, Access::Display) {
+    if may(&app, addr, via, &headers, Access::Display) {
         (
             [(header::CACHE_CONTROL, "no-store")],
             axum::response::Html(include_str!("../web/kiosk.html")),
@@ -61,11 +62,13 @@ pub async fn kiosk_page(
     }
 }
 
-fn only_here(app: &App, addr: SocketAddr, headers: &HeaderMap) -> Option<Response> {
-    (!may(app, addr, headers, Access::Loopback)).then(|| {
+/// Display setup is for this machine or for a Display on the TLS port (pinned to this hub's
+/// certificate); plain HTTP from another address gets nothing.
+fn only_here(app: &App, addr: SocketAddr, via: Via, headers: &HeaderMap) -> Option<Response> {
+    (!may(app, addr, via, headers, Access::Loopback)).then(|| {
         err(
             StatusCode::FORBIDDEN,
-            "display setup works only on the hub's own machine",
+            "display setup works only on the hub's own machine or over its TLS port",
         )
     })
 }
@@ -76,9 +79,10 @@ fn only_here(app: &App, addr: SocketAddr, headers: &HeaderMap) -> Option<Respons
 async fn hubs(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
-    if let Some(r) = only_here(&app, addr, &headers) {
+    if let Some(r) = only_here(&app, addr, via, &headers) {
         return r;
     }
     let Some(cfg) = app.sec.cfg() else {
@@ -124,9 +128,10 @@ async fn hubs(
 async fn rescan(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
-    if let Some(r) = only_here(&app, addr, &headers) {
+    if let Some(r) = only_here(&app, addr, via, &headers) {
         return r;
     }
     app.hubs.request_rescan();
@@ -142,19 +147,22 @@ struct RequestReq {
 async fn request(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
     Json(req): Json<RequestReq>,
 ) -> Response {
-    if let Some(r) = only_here(&app, addr, &headers) {
+    if let Some(r) = only_here(&app, addr, via, &headers) {
         return r;
     }
     let Some(cfg) = app.sec.cfg() else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
     };
     let me = hub_id(&cfg.identity.fingerprint);
-    if req.hub_id != me {
-        // a hub on another machine: the local hub would have to act as the Display's agent over
-        // pinned TLS and the kiosk page would have to talk to that hub; not built (15.8)
+    // "self": a Display app that connected to this hub by its pinned address (no list of hubs)
+    if req.hub_id != me && req.hub_id != "self" {
+        // A hub on another machine: this hub does not act as an agent for it. The Display app
+        // connects to that hub itself over pinned TLS (15.8); only the old browser page, which
+        // asks the local hub for everything, ends here.
         return if app.hubs.list().iter().any(|h| h.hub_id == req.hub_id) {
             err(
                 StatusCode::NOT_IMPLEMENTED,
@@ -164,8 +172,17 @@ async fn request(
             err(StatusCode::NOT_FOUND, "no such hub")
         };
     }
-    let name = format!("Display on {}", cfg.name);
-    let address = format!("{} (this machine)", addr.ip());
+    let (name, address) = if is_loopback(addr.ip()) {
+        (
+            format!("Display on {}", cfg.name),
+            format!("{} (this machine)", addr.ip()),
+        )
+    } else {
+        (
+            format!("Display at {}", addr.ip()),
+            format!("{} (over TLS)", addr.ip()),
+        )
+    };
     let replace = security::cookie_value(&headers, display::REQ_COOKIE).map(str::to_string);
     let (poll, code, expires_ms) = app.sec.displays.lock().unwrap().create(
         now_ms(),
@@ -200,10 +217,12 @@ async fn request(
 async fn status(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
     let now = now_ms();
-    let loopback = is_loopback(addr.ip());
+    // this machine, or the TLS port (a Display app on another machine)
+    let loopback = security::local_channel(is_loopback(addr.ip()), via);
     let session = app.sec.session_valid(&headers, now);
     if !loopback && !session {
         return err(StatusCode::UNAUTHORIZED, "login required");
@@ -279,9 +298,10 @@ async fn status(
 async fn leave(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
-    if !may(&app, addr, &headers, Access::Display) {
+    if !may(&app, addr, via, &headers, Access::Display) {
         return err(StatusCode::UNAUTHORIZED, "not paired");
     }
     if let (Some(cfg), Some((id, _, _))) = (app.sec.cfg(), app.sec.display_for(&headers)) {
@@ -301,7 +321,7 @@ async fn leave(
 // ---------------------------------------------------------------- Management
 
 fn admin(app: &App, addr: SocketAddr, headers: &HeaderMap) -> Option<Response> {
-    (!may(app, addr, headers, Access::Admin))
+    (!may(app, addr, Via::Plain, headers, Access::Admin))
         .then(|| err(StatusCode::UNAUTHORIZED, "login required"))
 }
 

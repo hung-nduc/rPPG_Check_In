@@ -20,10 +20,15 @@ cd management-app
 npm install
 npx tauri build          # NSIS installer
 npx tauri dev            # debug run (a window opens; Ctrl+C to stop)
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo test -p rppg-client-core    # the pinned-TLS code and its tests (shared, see below)
 ```
 
-The installer is `src-tauri/target/release/bundle/nsis/rPPG Management_0.1.0_x64-setup.exe`
+This crate is part of the Cargo workspace at the repository root (`Cargo.toml`: `client-core`,
+`management-app/src-tauri`, `display-app`), so `target/` and `Cargo.lock` are in the repository root.
+The pin, proxy, rewrite, mDNS and stored-choice code lives in `client-core/`, shared with the
+Display app (`display-app/`); this app only adds the windows, the menu and its commands.
+
+The installer is `../target/release/bundle/nsis/rPPG Management_0.1.0_x64-setup.exe`
 (per-user install, no administrator rights). The bundler downloads NSIS the first time. The
 installer is not code-signed, so Windows SmartScreen asks for confirmation.
 

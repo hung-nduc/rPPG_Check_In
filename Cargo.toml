@@ -1,0 +1,12 @@
+# Cargo workspace of the two Tauri apps and the code they share. The hub (`hub/`) and the older
+# prototypes have their own, separate Cargo projects and are not part of it.
+[workspace]
+resolver = "3"
+members = ["client-core", "management-app/src-tauri", "display-app"]
+exclude = ["hub", "home-server", "code"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

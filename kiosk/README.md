@@ -5,7 +5,7 @@ repo installed there (`D:\coding-projects\home-server\kiosk`, read only for this
 
 | Mode | Runs | Screen shows |
 | --- | --- | --- |
-| `heart` (default) | `rppg-hub` (plutonium's user service) | Chromium full screen at `http://127.0.0.1:8080/kiosk`; an unpaired screen is sent to `/display-setup` |
+| `heart` (default) | `rppg-hub` (plutonium's user service) | the **Display app** (`/opt/rppg-display/rppg-display`, Tauri) full screen: hub choice, fingerprint, pairing code, then the hub's `/kiosk` page over pinned TLS. Chromium at `http://127.0.0.1:8080/kiosk` if the app is not installed |
 | `home` | MagicMirror (`magicmirror.service`, plutonium's user unit) as today | the bedside screen, via the existing `kiosk-session` |
 
 MagicMirror and the hub both listen on port 8080, so exactly one of them runs at a time.
@@ -17,7 +17,7 @@ The old heart-station watcher (started by `kiosk-session`) only runs in home mod
 | --- | --- | --- |
 | `kiosk-mode` | `/usr/local/bin/kiosk-mode` (root) | `heart`, `home`, `status`. Stops the old program, starts the new one, restarts the screen if it is on |
 | `sudoers-kiosk-mode` | `/etc/sudoers.d/kiosk-mode` | plutonium may run only `kiosk-mode` as root, no password (same pattern as `kiosk-display`) |
-| `rppg-kiosk-session` | `/usr/local/bin/rppg-kiosk-session` | what cage runs: heart mode starts Chromium at `/kiosk`, home mode `exec`s the existing `kiosk-session`. `wait` argument is the pre-start wait |
+| `rppg-kiosk-session` | `/usr/local/bin/rppg-kiosk-session` | what cage runs: heart mode starts the Display app (Chromium if its binary is missing), home mode `exec`s the existing `kiosk-session`. `wait` argument is the pre-start wait |
 | `kiosk.service.d/rppg.conf` | `/etc/systemd/system/kiosk.service.d/rppg.conf` | drop-in: replaces `ExecStart` (cage runs our session script) and the wait-for-port `ExecStartPre`. `kiosk.service` itself is not edited |
 | `rppg-hub.service` | `~plutonium/.config/systemd/user/` | the hub; skipped while the home marker exists; enabled at boot |
 | `magicmirror-rppg.conf` | `~plutonium/.config/systemd/user/magicmirror.service.d/rppg.conf` | drop-in: MagicMirror starts only in home mode |
@@ -32,14 +32,23 @@ The hub runs `rppg-hub --listen 0.0.0.0:8080 --mqtt-host/--mqtt-port/--mqtt-user
 env file and `--data ~plutonium/rppg-hub-data`. The password is passed only through the
 environment.
 
-Chromium in heart mode runs **without `--incognito`**, with its own profile folder
+The Display app keeps what it needs in `~kiosk/.local/share/vn.hust.rppg.display/` (`hub.json`: the
+hub it pinned; `display-token`: the pairing token, mode 600; WebKit's own storage) and its cache
+under `~kiosk/.cache/`. Deleting those un-pairs the screen on this side (`kiosk-mode reset-display`
+does it). Environment chosen in `rppg-kiosk-session` for the app under cage: `GDK_BACKEND=wayland`
+(cage has no X server) and `WEBKIT_DISABLE_DMABUF_RENDERER=1` (WebKitGTK's DMA-BUF renderer shows
+a blank window on some GPUs under wlroots compositors). If the screen still stays blank or black,
+add `Environment=WEBKIT_DISABLE_COMPOSITING_MODE=1` in a drop-in of `kiosk.service` next; to try the
+default renderer again, set `WEBKIT_DISABLE_DMABUF_RENDERER=0` the same way.
+
+The fallback, Chromium in heart mode, runs **without `--incognito`**, with its own profile folder
 (`~kiosk/.local/state/rppg-kiosk/chromium`, mode 700, made by `rppg-kiosk-session`): the screen's
 pairing token is a cookie, and an incognito window would forget it at every boot and land in
 display setup again. Nothing else is kept there that matters. Deleting that folder un-pairs the
 screen on this side.
 
-Chromium in heart mode gets no camera permission flag: the kiosk page never uses the browser's
-camera. The phone is the camera, and the hub sends its picture to the page over `/picture`.
+Neither the app nor the Chromium fallback gets a camera permission: the kiosk page never uses the
+screen's camera. The phone is the camera, and the hub sends its picture to the page over `/picture`.
 
 ## Install
 
@@ -47,7 +56,9 @@ camera. The phone is the camera, and the hub sends its picture to the page over 
 2. Copy this `kiosk/` folder to the kiosk and run `sudo sh install.sh`
    (add `--mode heart` to switch right away).
 3. Edit `~/.config/rppg-hub/env` as plutonium: broker settings and the password.
-4. `kiosk-mode heart`, then reboot once to confirm it comes back in heart mode.
+4. Build the Display app and put it at `/opt/rppg-display/rppg-display` (next section). Without
+   it the screen falls back to Chromium.
+5. `kiosk-mode heart`, then reboot once to confirm it comes back in heart mode.
 
 Safe to re-run. It never overwrites an existing env file. On a first install with no hub
 binary yet it records home mode so a reboot does not land on an empty page.
@@ -62,9 +73,44 @@ kiosk-mode reset-display            # demo: factory reset of the Display (it for
 kiosk-mode reset-display --hub-too  # ... and the hub forgets every display too
 ```
 
+`reset-display` stops the screen, wipes the Display app's folders under `~kiosk` (`.local/share/vn.hust.rppg.display`,
+`.cache`, `.config`, and the old Chromium profile `.local/state/rppg-kiosk`) and starts it again in the
+hub choice, as after a factory reset. The hub still lists the display (offline) unless `--hub-too`
+is given or it is removed in Management.
+
 If the screen was switched off (`kiosk-display off`), a switch does not turn it on; the
 next "on" starts it in the current mode. In heart mode `systemctl --user start magicmirror`
 does nothing on purpose (it would take the hub's port); use `kiosk-mode home`.
+
+## Installing the Display app
+
+The Display app (`display-app/`, Tauri 2) needs WebKitGTK 4.1 at run time, which the kiosk already
+has (`libwebkit2gtk-4.1-0`, `libmanette-0.2-0`), but its **-dev packages are not installed and
+must not be**. So it is built inside a Debian 13 container (podman): same distribution, so the
+binary links exactly the libraries the host has. Nothing is installed on the host.
+
+As plutonium, with the repository checked out on the kiosk (it needs internet for the image,
+packages and crates; the first build takes 10 to 30 minutes, later ones are incremental):
+
+```sh
+sh display-app/build/build-on-kiosk.sh        # -> ~/rppg/out/rppg-display, then lists any missing library
+sudo install -m 755 ~/rppg/out/rppg-display /opt/rppg-display/rppg-display
+sudo sh kiosk/install.sh                      # once: makes /opt/rppg-display and installs the new session script
+kiosk-mode heart                              # restarts the screen: it shows the hub choice
+```
+
+`/opt/rppg-display` is made by `install.sh` (owned by plutonium, like `/opt/rppg-hub`); to update
+the app, build again and `install` again, then `sudo systemctl restart kiosk`. Cache of the
+build: `~/rppg/cache` (crates and compiled objects); delete it to start clean.
+
+First start: the screen shows **Choose the hub** (controller: A chooses, B goes back). Pick the entry
+marked **This machine**, compare the fingerprint (`f7ed 46fc`) with the one on Management's System
+page, choose "They match", then enter the 6-digit code in Management (System, Displays, Add a display).
+Reset for a demo: `kiosk-mode reset-display` (see below).
+
+If the controller is not seen: WebKitGTK reads it through libmanette, which needs read access to
+`/dev/input/event*`; check `id kiosk` (group `input`) and that a button press was made once
+(browsers show a controller only after a press).
 
 ## Build the hub (choose one)
 
@@ -129,11 +175,13 @@ The hub only gives the kiosk page to a screen it has paired (PROTOCOL 15.8, docs
 
 1. Hub first: it must be running (`kiosk-mode heart`), and you need its Management password (see
    above).
-2. On the screen, with the game controller: **press any button once** (Chromium shows a
-   controller to a page only after that; the line at the bottom says "Controller: ..." when it
-   did). **D-pad or left stick up/down** moves, **A** chooses, **B** goes back. Choose the entry
-   marked **This machine**. (Hubs on other machines are listed but cannot be paired yet; the
-   screen says so.) The keyboard arrows, Enter and Escape and a touch work the same.
+2. On the screen, with the game controller: **press any button once** (a controller is shown to
+   a page only after that; the line at the bottom says "Controller: ..." when it did).
+   **D-pad or left stick up/down** moves, **A** chooses, **B** goes back. Choose the entry
+   marked **This machine** (hubs on other machines can be chosen too: the app pins their
+   certificate the same way). The keyboard arrows, Enter and Escape and a touch work the same.
+   The next screen shows the hub's fingerprint (`f7ed 46fc`): compare it with Management's System
+   page and choose **They match** (the highlighted choice is "go back", so a stray A is safe).
 3. The screen shows a 6-digit code and the hub's fingerprint (`3fa2 c1d0`).
 4. On the laptop, in Management: **System, Displays, Add a display**, type the code, **Look up**,
    check that the fingerprint shown there is the one on the screen, **Approve**.
@@ -141,7 +189,10 @@ The hub only gives the kiosk page to a screen it has paired (PROTOCOL 15.8, docs
 
 To pair it again: in Management, **Return to setup** or **Remove** on the display's row; or on the
 screen hold **B** (or **Start + Back**) for 5 seconds (a bar fills after 1 second; let go to
-cancel). If the code ran out, choose the hub again for a new one. The code works for 5 minutes,
+cancel). The screen then shows the hub choice again ("Use <hub>" is the saved one). If the code
+ran out, the screen asks for a new one by itself. After a hub was reinstalled (new certificate)
+the screen shows a red warning: press **A** to return to the hub choice and compare the new
+fingerprint. The code works for 5 minutes,
 once; five wrong codes in Management block lookups for a minute.
 
 Check on the kiosk with the controller (not done yet, nothing was run there):
@@ -150,12 +201,17 @@ Check on the kiosk with the controller (not done yet, nothing was run there):
 - The focus ring is visible from a metre away at 1024x768, D-pad and stick both move it, A
   chooses, B on the code screen goes back to the list, and holding the stick does not skip items.
 - The code and fingerprint are readable, and after Approve the screen goes to the kiosk by itself.
-- Reboot the kiosk PC: it comes back on the kiosk page, not on setup (the cookie survived; if not,
+- Reboot the kiosk PC: it comes back on the kiosk page, not on setup (the token file
+  `~kiosk/.local/share/vn.hust.rppg.display/display-token` survived; with the Chromium fallback,
   check that `rppg-kiosk-session` runs without `--incognito`).
 - Hold B for 5 s on the kiosk page: setup appears. Pair again.
 - Remove the display in Management: within 3 seconds the screen shows setup.
 - With a keyboard or phone on the same Wi-Fi, `http://<kiosk-ip>:8080/kiosk` redirects to
   `/display-setup` and its data calls are refused.
+- The camera picture shows on the kiosk page (the app reached the hub through `127.0.0.1`, so the
+  hub counts it as local) and the heart rate updates (MQTT through the proxy to the broker's 9443).
+- Unplug the hub's network or stop the hub: the screen shows "The hub does not answer" and comes
+  back by itself when the hub is back.
 
 ## Broker ports
 

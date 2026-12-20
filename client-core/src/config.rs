@@ -123,9 +123,14 @@ mod tests {
             parse_address("https://hub.local:8443/").unwrap(),
             ("hub.local".into(), 8443)
         );
-        assert_eq!(parse_address("[fe80::1]").unwrap(), ("[fe80::1]".into(), 8443));
+        assert_eq!(
+            parse_address("[fe80::1]").unwrap(),
+            ("[fe80::1]".into(), 8443)
+        );
         assert_eq!(parse_address("[::1]:1234").unwrap(), ("[::1]".into(), 1234));
-        for bad in ["", "a:b", "a:0", "a:70000", "fe80::1", "a b", "a;b", "[::1", "[::1]x", "a/b"] {
+        for bad in [
+            "", "a:b", "a:0", "a:70000", "fe80::1", "a b", "a;b", "[::1", "[::1]x", "a/b",
+        ] {
             assert!(parse_address(bad).is_err(), "{bad:?}");
         }
     }

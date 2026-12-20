@@ -9,15 +9,15 @@
 //! | `/kiosk` | `Display`; without it a redirect to `/display-setup` |
 //! | `GET /api/pair` (open, kiosk, expires, short_fp) | `Open`; the `code` field only with `PairingDisplay` |
 //! | `GET /api/pair/qr.svg` | `PairingDisplay`: admin, or a paired Display while pairing is shown on the kiosk |
-//! | `GET /api/broker` | admin session: `admin` MQTT login; paired Display (loopback, token): `display` login; else 401 |
-//! | `GET /api/display/hubs`, `POST /api/display/request`, `/rescan` | `Loopback`: an unpaired Display sets itself up |
-//! | `GET /api/display/status` | loopback or an admin session |
+//! | `GET /api/broker` | admin session: `admin` MQTT login; paired Display (token, from this machine or on the TLS port): `display` login; else 401 |
+//! | `GET /api/display/hubs`, `POST /api/display/request`, `/rescan` | `Loopback` (this machine or the TLS port): an unpaired Display sets itself up |
+//! | `GET /api/display/status` | this machine, the TLS port, or an admin session |
 //! | `POST /api/display/leave` | `Display` |
 //! | `GET /api/displays`, `POST /api/displays/lookup`, `/approve`, `/{id}/setup`, `DELETE /api/displays/{id}` | `Admin` |
 //! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/admin`, `/experiments`, `/signal`, `/system` | `Admin` |
 //! | `POST /api/pair` | the phone, with the pairing code, on the TLS port only |
 //! | `/ingest` | paired phone token; loopback on the plain port (fake phone, tests) |
-//! | `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (PROTOCOL 11) |
+//! | `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (PROTOCOL 11); a Display on another machine gets points only |
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -47,7 +47,13 @@ fn err(status: StatusCode, msg: &str) -> Response {
 }
 
 /// May this caller use an endpoint of this access class?
-pub(crate) fn may(app: &App, addr: SocketAddr, headers: &HeaderMap, access: Access) -> bool {
+pub(crate) fn may(
+    app: &App,
+    addr: SocketAddr,
+    via: Via,
+    headers: &HeaderMap,
+    access: Access,
+) -> bool {
     let now = now_ms();
     let on_kiosk = access == Access::PairingDisplay && app.sec.pairing_on_kiosk(now);
     // the display token is looked up only where it can count
@@ -55,7 +61,7 @@ pub(crate) fn may(app: &App, addr: SocketAddr, headers: &HeaderMap, access: Acce
         && app.sec.display_for(headers).is_some();
     security::allowed(
         access,
-        is_loopback(addr.ip()),
+        security::local_channel(is_loopback(addr.ip()), via),
         app.sec.session_valid(headers, now),
         on_kiosk,
         display_token,
@@ -63,7 +69,8 @@ pub(crate) fn may(app: &App, addr: SocketAddr, headers: &HeaderMap, access: Acce
 }
 
 fn admin(app: &App, addr: SocketAddr, headers: &HeaderMap) -> bool {
-    may(app, addr, headers, Access::Admin)
+    // an admin session decides, from every address and either listener
+    may(app, addr, Via::Plain, headers, Access::Admin)
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -239,6 +246,7 @@ async fn pair_kiosk(
 async fn pair_status(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
     let (st, on_kiosk) = {
@@ -253,7 +261,7 @@ async fn pair_status(
         "short_fp": sf,
     });
     if let Some(s) = st
-        && may(&app, addr, &headers, Access::PairingDisplay)
+        && may(&app, addr, via, &headers, Access::PairingDisplay)
     {
         v["code"] = json!(s.code);
     }
@@ -263,9 +271,10 @@ async fn pair_status(
 async fn pair_qr(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
-    if !may(&app, addr, &headers, Access::PairingDisplay) {
+    if !may(&app, addr, via, &headers, Access::PairingDisplay) {
         return err(StatusCode::UNAUTHORIZED, "login required");
     }
     let st = app.sec.pairing.lock().unwrap().status(now_ms());
@@ -384,11 +393,12 @@ async fn pair(
 async fn broker(
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
     let display = app.sec.display_for(&headers);
     let Some(role) = security::broker_role(
-        is_loopback(addr.ip()),
+        security::local_channel(is_loopback(addr.ip()), via),
         app.sec.session_valid(&headers, now_ms()),
         display.is_some(),
     ) else {

@@ -16,7 +16,12 @@ pub fn set_cookie_for_webview(v: &str) -> String {
             if *i == 0 {
                 return true;
             }
-            let name = part.split('=').next().unwrap_or("").trim().to_ascii_lowercase();
+            let name = part
+                .split('=')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
             name != "domain" && name != "secure"
         })
         .map(|(_, p)| p.trim())
@@ -52,8 +57,10 @@ pub fn location_for_webview(loc: &str, hosts: &[&str], tls_port: u16, http_port:
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    (s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && s[..prefix.len()].eq_ignore_ascii_case(prefix))
-        .then(|| &s[prefix.len()..])
+    (s.len() >= prefix.len()
+        && s.is_char_boundary(prefix.len())
+        && s[..prefix.len()].eq_ignore_ascii_case(prefix))
+    .then(|| &s[prefix.len()..])
 }
 
 /// `Origin` or `Referer` toward the hub: the proxy's own origin becomes the hub's.
@@ -153,7 +160,10 @@ mod tests {
         assert_eq!(f("https://192.168.88.253:8443"), "/");
         assert_eq!(f("https://192.168.88.253:8443?x=1"), "/?x=1");
         // other hosts, other ports, look-alikes: untouched
-        assert_eq!(f("https://evil.example/system"), "https://evil.example/system");
+        assert_eq!(
+            f("https://evil.example/system"),
+            "https://evil.example/system"
+        );
         assert_eq!(
             f("https://plutoniumhost.local:9999/x"),
             "https://plutoniumhost.local:9999/x"
@@ -162,16 +172,26 @@ mod tests {
             f("https://plutoniumhost.local.evil.com:8443/x"),
             "https://plutoniumhost.local.evil.com:8443/x"
         );
-        assert_eq!(f("https://plutoniumhost.local/x"), "https://plutoniumhost.local/x");
+        assert_eq!(
+            f("https://plutoniumhost.local/x"),
+            "https://plutoniumhost.local/x"
+        );
     }
 
     #[test]
     fn origin_and_cookie_toward_the_hub() {
         assert_eq!(
-            origin_for_hub("http://127.0.0.1:5000/system", "http://127.0.0.1:5000", "https://h:8443"),
+            origin_for_hub(
+                "http://127.0.0.1:5000/system",
+                "http://127.0.0.1:5000",
+                "https://h:8443"
+            ),
             "https://h:8443/system"
         );
-        assert_eq!(origin_for_hub("https://x", "http://127.0.0.1:5000", "https://h:8443"), "https://x");
+        assert_eq!(
+            origin_for_hub("https://x", "http://127.0.0.1:5000", "https://h:8443"),
+            "https://x"
+        );
         assert_eq!(
             cookie_for_hub("rppg_app=SECRET; rppg_session=abc").as_deref(),
             Some("rppg_session=abc")

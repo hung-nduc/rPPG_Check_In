@@ -27,7 +27,9 @@ pub fn parse_txt(prop: impl Fn(&str) -> Option<String>) -> Option<Txt> {
         return None;
     }
     let id = prop("id").filter(|i| {
-        i.len() == 8 && i.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        i.len() == 8
+            && i.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })?;
     let port = |k: &str, d: u16| match prop(k) {
         None => Some(d),
@@ -63,7 +65,10 @@ fn instance_of(fullname: &str) -> String {
 
 fn usable(a: &Ipv4Addr) -> bool {
     let o = a.octets();
-    !a.is_loopback() && !a.is_link_local() && !a.is_unspecified() && !(o[0] == 100 && (64..128).contains(&o[1]))
+    !a.is_loopback()
+        && !a.is_link_local()
+        && !a.is_unspecified()
+        && !(o[0] == 100 && (64..128).contains(&o[1]))
 }
 
 /// Private addresses first, never loopback, link-local or Tailscale (100.64/10).
@@ -145,7 +150,10 @@ mod tests {
     use std::collections::HashMap;
 
     fn txt(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let m: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let m: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         move |k: &str| m.get(k).cloned()
     }
 
@@ -201,10 +209,35 @@ mod tests {
         assert_eq!(h.addr.as_deref(), Some("192.168.88.253"));
         assert_eq!((h.port, h.id.as_str()), (8443, "f7ed46fc"));
         // no usable address but a host name: still a candidate
-        let h = seen_from("x._rppg._tcp.local.", "x.local.", 8443, &[], txt(&[("v", "1"), ("id", "00000000")])).unwrap();
+        let h = seen_from(
+            "x._rppg._tcp.local.",
+            "x.local.",
+            8443,
+            &[],
+            txt(&[("v", "1"), ("id", "00000000")]),
+        )
+        .unwrap();
         assert_eq!((h.host.as_str(), h.addr), ("x.local", None));
         // neither: dropped; bad TXT: dropped
-        assert!(seen_from("x._rppg._tcp.local.", "", 8443, &[], txt(&[("v", "1"), ("id", "00000000")])).is_none());
-        assert!(seen_from("x._rppg._tcp.local.", "x.local.", 8443, &[ip("10.0.0.1")], txt(&[])).is_none());
+        assert!(
+            seen_from(
+                "x._rppg._tcp.local.",
+                "",
+                8443,
+                &[],
+                txt(&[("v", "1"), ("id", "00000000")])
+            )
+            .is_none()
+        );
+        assert!(
+            seen_from(
+                "x._rppg._tcp.local.",
+                "x.local.",
+                8443,
+                &[ip("10.0.0.1")],
+                txt(&[])
+            )
+            .is_none()
+        );
     }
 }

@@ -1,0 +1,24 @@
+# Build image for the Display app (display-app/), for a Debian 13 kiosk PC where no -dev package
+# may be installed. The image is the same distribution as the kiosk (trixie), so the binary
+# links the very libraries the kiosk already has (libwebkit2gtk-4.1-0, libjavascriptcoregtk-4.1-0,
+# libsoup-3.0-0, GTK 3, libmanette-0.2-0). Nothing of this image is installed on the host.
+# Used by build-on-kiosk.sh; the repository is mounted at /src and the output at /out.
+FROM docker.io/library/debian:trixie
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        build-essential pkg-config curl ca-certificates git file \
+        libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev \
+        librsvg2-dev libmanette-0.2-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# Rust stable (the apps use edition 2024). RUSTUP_HOME and CARGO_HOME are outside /root so a
+# rootless podman user namespace can use them; the registry cache is mounted over
+# $CARGO_HOME/registry by the script.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+  | sh -s -- -y --profile minimal --default-toolchain stable \
+ && chmod -R a+rwX /opt/rustup /opt/cargo
+
+WORKDIR /src

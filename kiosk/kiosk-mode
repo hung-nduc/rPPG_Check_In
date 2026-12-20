@@ -25,7 +25,7 @@ HUB=rppg-hub.service       # plutonium's user unit installed by kiosk/install.sh
 # the controller without grabbing it, so in heart mode it would still act on the buttons the
 # Display setup page uses: heart mode stops it, home mode starts it again.
 PAD=gamepad.service
-KIOSK=kiosk.service        # system unit: cage + Chromium on tty1
+KIOSK=kiosk.service        # system unit: cage + the Display app on tty1
 # Tailscale Serve forwards https://<tailnet name>:8080 to MagicMirror. That listener holds
 # port 8080 on the Tailscale address, so the hub (which listens on 0.0.0.0:8080) cannot
 # start while it exists. Heart mode removes it (MagicMirror is stopped then anyway) and home
@@ -103,15 +103,32 @@ fi
 install -d -m 755 "$STATE_DIR"
 
 # reset-display: a simulated factory reset of the Display service, for demos. The screen
-# forgets its pairing (its browser profile, which holds the display token, is wiped) and
-# comes back in Display setup. With --hub-too the hub also forgets every display
+# forgets its pairing (the Display app's data folder, which holds the hub it pinned and the
+# display token, is wiped; so is the profile of the old Chromium screen, if there is one) and
+# comes back in the hub choice. With --hub-too the hub also forgets every display
 # (`rppg-hub --forget-displays`); without it the hub still lists the old display, as it would
 # after a real reset, and Management removes it there.
 if [ "$cmd" = reset-display ]; then
     systemctl stop "$KIOSK" || true
     kiosk_home=$(getent passwd kiosk | cut -d: -f6)
-    if [ -n "$kiosk_home" ] && [ -d "$kiosk_home/.local/state/rppg-kiosk" ]; then
-        rm -rf "$kiosk_home/.local/state/rppg-kiosk"
+    wiped=0
+    if [ -n "$kiosk_home" ]; then
+        # the app's data (XDG data: pin, token, WebKit storage), config and cache; the names are
+        # the app's identifier (Tauri) and its program name (WebKitGTK's own folders)
+        for d in \
+            "$kiosk_home/.local/share/vn.hust.rppg.display" \
+            "$kiosk_home/.local/share/rppg-display" \
+            "$kiosk_home/.config/vn.hust.rppg.display" \
+            "$kiosk_home/.cache/vn.hust.rppg.display" \
+            "$kiosk_home/.cache/rppg-display" \
+            "$kiosk_home/.local/state/rppg-kiosk"; do
+            if [ -e "$d" ]; then
+                rm -rf "$d"
+                wiped=1
+            fi
+        done
+    fi
+    if [ "$wiped" -eq 1 ]; then
         echo "display: pairing wiped"
     else
         echo "display: nothing stored"
@@ -121,7 +138,7 @@ if [ "$cmd" = reset-display ]; then
         runuser -u "$OWNER" -- /opt/rppg-hub/rppg-hub --data "$owner_home/rppg-hub-data" --forget-displays
     fi
     if [ "$(current)" = heart ]; then systemctl start --no-block "$KIOSK"; fi
-    echo "mode: $(current); the screen shows Display setup"
+    echo "mode: $(current); the screen shows the hub choice of Display setup"
     exit 0
 fi
 

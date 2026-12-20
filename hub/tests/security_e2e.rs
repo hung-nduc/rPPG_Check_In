@@ -936,7 +936,29 @@ async fn picture_sent(h: &Hub, cookie: Option<&str>) -> bool {
     if let Some(c) = cookie {
         req.headers_mut().insert("Cookie", c.parse().unwrap());
     }
-    let (mut pic, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    let (pic, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    feed_and_read_picture(h, pic).await
+}
+
+/// The same for a page on another machine, connected over the TLS port (a Display app).
+async fn picture_sent_remote(h: &Hub, ip: IpAddr, cookie: Option<&str>) -> bool {
+    let mut req = format!("wss://{ip}:{}/picture", h.tls)
+        .into_client_request()
+        .unwrap();
+    if let Some(c) = cookie {
+        req.headers_mut().insert("Cookie", c.parse().unwrap());
+    }
+    let s = tls_stream(ip, h.tls, &h.fp).await.unwrap();
+    let (pic, _) = tokio_tungstenite::client_async(req, s).await.unwrap();
+    feed_and_read_picture(h, pic).await
+}
+
+/// Sends frames with a face through loopback `/ingest` and says whether the page `pic` was told
+/// there is a picture for it.
+async fn feed_and_read_picture<S>(h: &Hub, mut pic: tokio_tungstenite::WebSocketStream<S>) -> bool
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let (mut ws, _) =
         tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{}/ingest", h.plain))
             .await
@@ -1453,6 +1475,157 @@ async fn display_pairing_needs_management() {
 }
 
 /// A hub on another machine is listed but pairing with it is not built: a clear answer, not a code.
+/// A Display app on another machine (the remote-hub case of PROTOCOL 15.8): it pairs over the
+/// pinned TLS port, uses its token there, is refused on plain HTTP from the same address, and
+/// does not get camera pictures (those stay on this machine).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_display_on_another_machine_pairs_and_works_over_tls() {
+    let h = start("remote-display", false).await;
+    let Some(lan) = h.lan else {
+        eprintln!("no LAN address on this machine: skipped");
+        return;
+    };
+    let (p, t) = (h.plain, h.tls);
+    let tls =
+        |method: &'static str, path: &'static str, cookie: Option<String>, body: Option<Value>| {
+            let fp = h.fp.clone();
+            async move {
+                let s = tls_stream(lan, t, &fp).await.expect("pinned handshake");
+                let c = cookie.unwrap_or_default();
+                let hdr: Vec<(&str, &str)> = if c.is_empty() {
+                    vec![]
+                } else {
+                    vec![("Cookie", &c)]
+                };
+                http(s, method, path, &hdr, body.as_ref()).await
+            }
+        };
+    let plain_lan = |method: &'static str, path: &'static str, cookie: Option<String>| async move {
+        let c = cookie.unwrap_or_default();
+        let hdr: Vec<(&str, &str)> = if c.is_empty() {
+            vec![]
+        } else {
+            vec![("Cookie", &c)]
+        };
+        plain(lan, p, method, path, &hdr, None).await
+    };
+
+    // plain HTTP from another address gets nothing
+    let body = json!({"hub_id": "self"});
+    let r = plain(lan, p, "POST", "/api/display/request", &[], Some(&body)).await;
+    assert_eq!(r.status, 403);
+    assert_eq!(
+        plain_lan("GET", "/api/display/status", None).await.status,
+        401
+    );
+
+    // over TLS it can ask ("self": the hub it is connected to), and Management approves the code
+    let r = tls("POST", "/api/display/request", None, Some(body)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v = r.json();
+    let code = v["code"].as_str().unwrap().to_string();
+    assert_eq!(v["short_fp"].as_str().unwrap().len(), 9);
+    let dreq = r
+        .header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let st = tls("GET", "/api/display/status", Some(dreq.clone()), None).await;
+    assert_eq!(st.json()["state"], "waiting");
+    let lookup = plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/displays/lookup",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"code": code})),
+    )
+    .await;
+    assert_eq!(lookup.status, 200, "{}", lookup.body);
+    assert!(
+        lookup.json()["address"]
+            .as_str()
+            .unwrap()
+            .contains("over TLS")
+    );
+    let ok = plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/displays/approve",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"code": code})),
+    )
+    .await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    let st = tls("GET", "/api/display/status", Some(dreq), None).await;
+    assert_eq!(st.json()["state"], "paired");
+    let token = st
+        .all("set-cookie")
+        .into_iter()
+        .find(|c| c.starts_with("rppg_display="))
+        .expect("the token comes as a cookie")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // the token works over TLS from this address ...
+    assert_eq!(
+        tls("GET", "/kiosk", Some(token.clone()), None).await.status,
+        200
+    );
+    let st = tls("GET", "/api/display/status", Some(token.clone()), None).await;
+    assert_eq!(st.json()["state"], "paired");
+    let b = tls("GET", "/api/broker", Some(token.clone()), None).await;
+    assert_eq!(b.status, 200, "{}", b.body);
+    assert_eq!(b.json()["user"], "display");
+    assert_eq!(b.json()["wss_port"], 9443);
+    // ... and is no good over plain HTTP from the same address
+    let k = plain_lan("GET", "/kiosk", Some(token.clone())).await;
+    assert_eq!(k.header("location"), Some("/display-setup"));
+    assert_eq!(
+        plain_lan("GET", "/api/broker", Some(token.clone()))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        plain_lan("GET", "/api/display/status", Some(token.clone()))
+            .await
+            .status,
+        401
+    );
+    // Management's pages stay closed to it
+    assert_eq!(
+        tls("GET", "/api/displays", Some(token.clone()), None)
+            .await
+            .status,
+        401
+    );
+    assert_eq!(
+        tls("GET", "/system", Some(token.clone()), None)
+            .await
+            .status,
+        303
+    );
+
+    // pictures stay on this machine: the remote Display gets the face points only
+    assert!(!picture_sent_remote(&h, lan, Some(&token)).await);
+    assert!(
+        picture_sent(&h, Some(&token)).await,
+        "a Display on this machine does"
+    );
+
+    // it leaves: the token is revoked at once
+    let r = tls("POST", "/api/display/leave", Some(token.clone()), None).await;
+    assert_eq!(r.status, 200);
+    let k = tls("GET", "/kiosk", Some(token), None).await;
+    assert_eq!(k.header("location"), Some("/display-setup"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn another_hub_is_listed_but_not_paired_with() {
     let h = start("otherhub", false).await;

@@ -1,0 +1,150 @@
+/* Sized for a 1024x768 panel, read from a metre away, driven by a controller or a finger. The
+   colours follow the hub's own Display setup page, so the two steps look like one flow. */
+:root {
+  --bg: #11161d;
+  --surface: #1a222c;
+  --ink: #f0f3f7;
+  --ink-2: #a6b2c2;
+  --axis: #3a4656;
+  --s1: #5aa9ff;
+  --s3: #6b7a90;
+  --fair: #f2c14e;
+  --weak: #ff7a70;
+}
+* {
+  cursor: none !important;
+}
+html,
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  font: 24px/1.35 system-ui, "Segoe UI", sans-serif;
+  overflow-x: hidden;
+}
+.wrap {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 18px 32px 80px;
+}
+h1 {
+  font-size: 36px;
+  margin: 0 0 2px;
+}
+h2 {
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 0 0 6px;
+}
+#lead {
+  color: var(--ink-2);
+  margin: 0 0 10px;
+}
+#note {
+  min-height: 1.4em;
+  margin: 0 0 14px;
+  color: var(--fair);
+}
+#note.bad {
+  color: var(--weak);
+}
+#menu {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+#menu button {
+  width: 100%;
+  min-height: 76px;
+  text-align: left;
+  font: inherit;
+  font-size: 28px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 2px solid var(--axis);
+  border-radius: 12px;
+  padding: 12px 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+#menu button small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 20px;
+  margin-top: 2px;
+}
+.tag {
+  font-size: 18px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 4px 14px;
+  background: var(--s3);
+  color: #fff;
+  white-space: nowrap;
+}
+.tag.here {
+  background: var(--s1);
+  color: #000;
+}
+.tag.open {
+  background: var(--fair);
+  color: #000;
+}
+#menu button:focus,
+#menu button.sel {
+  outline: 6px solid var(--s1);
+  outline-offset: 3px;
+  background: #22303f;
+  border-color: var(--s1);
+}
+#info {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 12px 24px;
+  margin: 0 0 14px;
+}
+#info[hidden] {
+  display: none;
+}
+#info .small {
+  color: var(--ink-2);
+  font-size: 20px;
+}
+#short {
+  font-size: 96px;
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: var(--s1);
+  margin: 6px 0;
+}
+.groups {
+  font-size: 22px;
+  letter-spacing: 0.05em;
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  color: var(--ink-2);
+  word-spacing: 0.4em;
+}
+#pad {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 12px 32px;
+  background: #000;
+  color: var(--ink-2);
+  font-size: 18px;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+#pad b {
+  color: var(--ink);
+}

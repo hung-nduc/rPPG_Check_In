@@ -29,6 +29,24 @@ if [ "$mode" = home ]; then
     exec /usr/local/bin/kiosk-session
 fi
 
+DISPLAY_APP=/opt/rppg-display/rppg-display
+if [ -x "$DISPLAY_APP" ]; then
+    # cage is a Wayland compositor with no X server: say so, or GTK may look for X11.
+    GDK_BACKEND=wayland
+    # WebKitGTK's DMA-BUF renderer shows a blank or black window on some GPUs under wlroots
+    # compositors such as cage; the fallback path is slower but works everywhere. A different
+    # value in the service's environment wins (set it to 0 to try the default again).
+    : "${WEBKIT_DISABLE_DMABUF_RENDERER:=1}"
+    export GDK_BACKEND WEBKIT_DISABLE_DMABUF_RENDERER
+    # The app keeps the hub it pinned and its display token in ~/.local/share/vn.hust.rppg.display
+    # (kiosk-mode reset-display wipes it).
+    exec "$DISPLAY_APP"
+fi
+
+echo "rppg-kiosk-session: $DISPLAY_APP is not installed, showing the hub's kiosk page in Chromium" >&2
+command -v logger >/dev/null 2>&1 &&
+    logger -t rppg-kiosk-session "$DISPLAY_APP is not installed, falling back to Chromium"
+
 # Same Chromium flags as kiosk-session, except --incognito: the Display keeps its pairing token
 # in a cookie (docs/PROTOCOL.md 15.8), and an incognito window forgets cookies, so it would land
 # in Display setup after every boot. A profile folder of its own keeps the cookie and nothing

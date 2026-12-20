@@ -90,6 +90,7 @@ if [ ! -e "$home/.config/rppg-hub/env" ]; then
 fi
 mkdir_owner "$home/rppg-hub-data"
 install -d -m 755 -o "$OWNER" -g "$OWNER" /opt/rppg-hub # where the hub binary goes
+install -d -m 755 -o "$OWNER" -g "$OWNER" /opt/rppg-display # where the Display app goes
 
 # --- first install: do not leave the screen without a program -------------------------
 # A missing marker means heart mode. If the hub binary is not there yet, heart mode would
@@ -119,6 +120,8 @@ fi
 if [ -e "$MARKER" ]; then cur=home; else cur=heart; fi
 echo "installed. Mode on record: $cur (applies at next boot or next kiosk-mode switch)"
 [ -x "$HUB_BIN" ] || echo "note: $HUB_BIN is not installed yet (see kiosk/README.md, building the hub)"
+[ -x /opt/rppg-display/rppg-display ] ||
+    echo "note: /opt/rppg-display/rppg-display is not installed: the screen falls back to Chromium (see kiosk/README.md, building the Display app)"
 
 if [ -n "$want" ]; then
     /usr/local/bin/kiosk-mode "$want"

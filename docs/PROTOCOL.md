@@ -464,7 +464,9 @@ copy of the frames).
 
 - A page whose connection comes from the hub machine itself (loopback, `127.0.0.1` or `::1`)
   **and** carries a display token (15.8) or a Management session gets the stream. That is the
-  kiosk screen; an unpaired page on the hub's machine gets only the points. During development, when the hub runs on the laptop,
+  kiosk screen (the Display app reaches the hub at `127.0.0.1:8443` when it runs on the hub's
+  machine); an unpaired page on the hub's machine gets only the points, and so does a Display
+  on another machine. During development, when the hub runs on the laptop,
   the laptop is the kiosk.
 - Any other address gets only the points, at every level, unless the laptop preview is on.
 - The preview is switched on from the diagnostics page with `{"preview_until": <ms since 1970>}`
@@ -590,9 +592,9 @@ Deleting `<data>/tls/` makes a new identity, after which every phone must pair a
 | Port | What | Who may use it |
 | --- | --- | --- |
 | 8080 (HTTP, ws) | kiosk page, management pages, `/picture`, `/api/*` except pairing, `/ingest` | `/ingest` from loopback only (fake phone, tests); `/picture` pictures to loopback with a display token or a session, and to others while the preview is on; the rest as in 15.5 |
-| 8443 (HTTPS, wss) | everything on 8080, plus `POST /api/pair` | phones (paired ones for `/ingest`), browsers that accept the certificate |
+| 8443 (HTTPS, wss) | everything on 8080, plus `POST /api/pair` | phones (paired ones for `/ingest`), the Management app and the Display app (pinned), browsers that accept the certificate. The display pairing endpoints and the display token also work here from any address (15.5, 15.8) |
 | 1883 / 9001 (MQTT, MQTT over ws) | broker | with a broker login (15.4) |
-| 9443 (MQTT over wss) | broker, same certificate as the hub | the Management app, pinned (15.9) |
+| 9443 (MQTT over wss) | broker, same certificate as the hub | the Management app and the Display app, pinned (15.9, 15.8) |
 | 8883 (MQTT over TLS) | broker, same certificate as the hub | phones |
 
 `--allow-unpaired` (off by default) lets any peer use `/ingest` on either port, for debugging.
@@ -637,8 +639,9 @@ only finds candidates; the pinned fingerprint decides.
 
 ### 15.5 Who may do what
 
-Four services (docs/SECURITY.md, "Services"): **Hub**, **Display** (the kiosk page in a browser on
-the hub's own machine), **Management** (a browser on a laptop) and the **Phone**. Each caller is
+Four services (docs/SECURITY.md, "Services"): **Hub**, **Display** (the Display app, or a browser,
+showing the kiosk page; on the hub's own machine or over the TLS port), **Management** (an app or
+a browser on a laptop) and the **Phone**. Each caller is
 one of four kinds, and the hub decides by what the request carries, not by where it comes from,
 except where the table says loopback.
 
@@ -648,9 +651,12 @@ except where the table says loopback.
   exemption:** the laptop that runs the hub, and the kiosk PC itself, log in like any other
   address. A wrong user or password is 401 (the answer does not say which); 5 wrong logins from
   one address lock that address for 60 s (429 with `Retry-After`, `{"error":...,"wait_s":n}`).
-- **Display** = a valid display token (the cookie `rppg_display`, 15.8), from loopback. It gets the
-  kiosk page and what that page needs, and nothing else (rows below). A client on this machine
-  that is **not paired** gets only the setup page and its three APIs (15.8).
+- **Display** = a valid display token (the cookie `rppg_display`, 15.8), from loopback **or on the
+  TLS port (8443) from any address**. It gets the kiosk page and what that page needs, and nothing
+  else (rows below). A client on this machine or on the TLS port that is **not paired** gets only
+  the setup page and its three APIs (15.8). On the plain port (8080) a Display from another
+  address gets nothing, paired or not. "Local" in the table below means *loopback, or the TLS
+  port*; `/picture` pictures are the exception and stay loopback-only.
 - **Phone** = `Authorization: Bearer <token>` on `/ingest` (8443), or the pairing code on
   `POST /api/pair`.
 - **Anyone** = whoever can reach the port.
@@ -659,8 +665,8 @@ except where the table says loopback.
 | --- | --- |
 | `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/common.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
 | `/kiosk` | Display, Management; anyone else is redirected (307) to `/display-setup` |
-| `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | loopback only (an unpaired Display sets itself up); 403 from other addresses |
-| `GET /api/display/status` | loopback, or Management; 401 otherwise |
+| `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | local (an unpaired Display sets itself up): loopback, or the TLS port; 403 from other addresses on the plain port |
+| `GET /api/display/status` | local, or Management; 401 otherwise |
 | `POST /api/display/leave` | Display (paired); also Management, which has nothing to leave |
 | `GET /api/displays`, `POST /api/displays/lookup`, `POST /api/displays/approve`, `POST /api/displays/<id>/setup`, `DELETE /api/displays/<id>` | Management |
 | `POST /api/login`, `POST /api/logout` | anyone (login is rate limited per address) |
@@ -669,15 +675,16 @@ except where the table says loopback.
 | `GET`, `POST`, `DELETE /api/tech-pin` | Management |
 | `POST /api/pair/open`, `/api/pair/close`, `/api/pair/kiosk` | Management |
 | `GET /api/pair` | anyone: `open`, `kiosk`, `expires_ms`, `short_fp`; plus `code` for Management, and for a paired Display while pairing is open and `kiosk` is true |
-| `GET /api/pair/qr.svg` | Management; a paired Display (loopback, token) only while pairing is open and `kiosk` is true; otherwise 401 |
-| `GET /api/broker` | Management: the `admin` MQTT login; a paired Display (loopback, token): the `display` MQTT login; anyone else 401 |
+| `GET /api/pair/qr.svg` | Management; a paired Display (local, token) only while pairing is open and `kiosk` is true; otherwise 401 |
+| `GET /api/broker` | Management: the `admin` MQTT login; a paired Display (local, token): the `display` MQTT login; anyone else 401 |
 | `POST /api/pair` | the phone with the right code, TLS port only (15.4) |
 | `/ingest` | a paired phone (token); loopback on the plain port; `--allow-unpaired` opens it (debugging) |
-| `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (section 11); without those only the points |
+| `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (section 11); without those only the points (a Display over the TLS port from another machine gets points only) |
 
-In the code this is `security::allowed(Access, loopback, session, on_kiosk, display_token)` and
-`security::broker_role`, called from one helper in `api.rs`, and the table is repeated as a
-comment at the top of that file.
+In the code this is `security::allowed(Access, local, session, on_kiosk, display_token)` and
+`security::broker_role`, called from one helper in `api.rs` that computes
+`local = security::local_channel(is_loopback(peer), via)` (`via` is the listener the request came
+in on), and the table is repeated as a comment at the top of that file.
 
 - **Login account.** One account, user name `admin` unless changed. `<data>/admin.json` (mode 600)
   holds `{"user":"admin","salt":b64,"iter":100000,"hash":b64}`: PBKDF2-HMAC-SHA256 of the
@@ -755,8 +762,8 @@ kiosk phone.
 
 ### 15.8 Display pairing **(proposed)**
 
-The Display (the kiosk page on the hub's own machine) has a screen and, for the demo, a game
-controller, but no keyboard. It therefore **shows** a one-time code and Management **types** it.
+The Display (the kiosk page, shown by the Display app, 15.8.1, or a browser on the hub's own
+machine) has a screen and, for the demo, a game controller, but no keyboard. It therefore **shows** a one-time code and Management **types** it.
 Why, and the threat model: docs/SECURITY.md (step 7). Order of setup: Hub, Management logs in,
 Management adds the Display, Management adds the Camera.
 
@@ -831,16 +838,64 @@ again" (which leaves).
 | Arrow keys, Enter or Space, Escape or Backspace | the same as D-pad, A, B | |
 | Touch, mouse | tap an item | |
 
-Chromium reports a controller to a page only after a button was pressed on it, so the first press
-wakes it; the footer of the setup page says whether one was found. The controller stands in for
+Chromium and WebKitGTK report a controller to a page only after a button was pressed on it, so the
+first press wakes it; the footer of the setup page says whether one was found. The controller stands in for
 the touchscreen of a real kiosk.
 
-**Not built: a hub on another machine.** The design: the local hub acts as the screen's agent,
-connects to the chosen hub's TLS port, pins the fingerprint taken from mDNS only after the person
-confirmed it on the screen, requests display pairing there, and the kiosk page is then served by,
-and talks to, that hub with a token the local hub keeps in its data folder. None of it exists: the
-list shows other hubs but `POST /api/display/request` for one answers 501, and nothing leaves the
-machine.
+**A hub on another machine** is paired by the Display app itself (below), not by the local hub:
+the hub's own list endpoints (`/api/display/hubs`, used by the old browser page) still show other
+hubs, and `POST /api/display/request` with another hub's id still answers 501 because *this* hub
+cannot act for it. A Display on a third machine connects to the hub it wants over TLS and asks
+that hub.
+
+### 15.8.1 The Display app (pinned TLS)
+
+`display-app/` is a Tauri program that is the kiosk screen: full screen, no decorations, pointer
+hidden, one window. It uses `client-core/` (certificate pin, local proxy, mDNS, stored choice)
+like the Management app (15.9); docs/SECURITY.md step 9 has the reasoning. Flow:
+
+1. **Hub choice (the app's own page).** The hubs seen by mDNS (`_rppg._tcp.local.`, 3 s), with
+   name, address, `id` and `pair` (TXT, 15.3), driven by controller, keyboard or touch (the logic
+   of `display-nav.js`, copied to `display-app/ui/nav.js`; a test keeps the two equal). The app
+   also probes `https://127.0.0.1:8443`: a hub whose id equals the one of that certificate is
+   marked **This machine**, listed first (added if mDNS did not announce it), and connected to
+   through `127.0.0.1:8443`, so the hub sees a loopback peer and the camera picture works as on
+   a browser on the kiosk. A saved hub is offered first ("Use <name>").
+2. **Fingerprint.** The app connects to the chosen hub's TLS port, takes the leaf certificate (an
+   announced `id` that is not its first 8 hex characters is refused), and shows the first 8 hex
+   characters large (`f7ed 46fc`) and all 64 in groups of 4. The person compares with Management's
+   System page and chooses "They match" (the highlighted choice is the safe one, "go back").
+   The app connects once more pinned to that exact certificate, stores
+   `{name, host, addr, port, fingerprint, http_port, wss_port}` as `hub.json` in its data folder
+   (`~/.local/share/vn.hust.rppg.display/` on Linux) and forgets any token of a previous hub.
+3. **Pairing.** The window loads `/display-setup?hub=self` from the proxy. This is the hub's own
+   setup page with the list of hubs skipped: it reads `GET /api/display/status`; `paired` goes
+   to `/kiosk`, `waiting` shows the code, otherwise `POST /api/display/request {"hub_id":"self"}`
+   (the id of the hub itself is also accepted) and shows the 6-digit code and the short
+   fingerprint, exactly as 15.8 steps 3 to 6. Management approves; the token comes as the
+   `rppg_display` cookie on the status answer **to the proxy**, which writes it to `display-token`
+   (mode 600) in the data folder and adds it to every later request; the webview never gets it.
+   A code that ran out is replaced by a new one. A hub that does not answer: the page retries
+   every 4 s.
+4. **Kiosk.** The page goes to `/kiosk`. Its MQTT goes to `ws://127.0.0.1:<port>/mqtt` (the
+   proxy rewrites `ws_url` of `GET /api/broker`) and from there over TLS to the broker's 9443
+   listener, pinned to the same certificate; `/picture` goes to the hub's 8443 listener with the
+   token (a hub on another machine sends the face points only).
+5. **Back to setup.** Held B for 5 s, Start+Back, Management's "Return to setup" and Remove all
+   end with the page navigating to the plain `/display-setup` (after `POST /api/display/leave`
+   where the token is still valid). The window takes that navigation over: it loads the app's own
+   hub choice instead, and the proxy drops the stored token when the hub clears the cookie.
+   `/display-setup` with `?hub=self` is the only form that reaches the hub.
+6. **Failure.** Another certificate at the pinned address: a full-screen warning with no way on
+   except "press A to return to setup" (a controller's A or B, Enter or Escape). A hub that does
+   not answer: a "does not answer" page that retries every 5 s and can be left the same way.
+
+Hub side of a remote Display (`tests/security_e2e.rs`, `a_display_on_another_machine_pairs_and_works_over_tls`):
+over the TLS port from a non-loopback address, request, status, token use (`/kiosk`,
+`/api/broker`, `/api/display/leave`) work; the same requests on the plain port from that address
+are refused (403 or 401, the kiosk page redirects); Management's APIs stay closed to the token; a
+`/picture` socket on the TLS port from that address gets `"picture": false`. The address recorded
+for such a display reads `<ip> (over TLS)` and its name `Display at <ip>`.
 
 ### 15.9 Management app (pinned TLS) **(proposed)**
 
