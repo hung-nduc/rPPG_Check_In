@@ -270,6 +270,14 @@ pub const TABLE: &str = "CREATE TABLE IF NOT EXISTS displays (
 );";
 
 impl Devices {
+    /// Marks every display not yet removed as removed (`rppg-hub --forget-displays`, the hub side
+    /// of a Display factory reset); returns how many. The rows stay, so Management shows them as
+    /// removed, and each token stops working at its next request.
+    pub fn displays_revoke_all(&self) -> Result<usize> {
+        let db = self.db.lock().unwrap();
+        Ok(db.execute("UPDATE displays SET revoked = 1 WHERE revoked = 0", [])?)
+    }
+
     pub fn display_add(&self, name: &str, address: &str, token: &str, now_ms: i64) -> Result<i64> {
         let db = self.db.lock().unwrap();
         db.execute(
@@ -557,5 +565,19 @@ mod tests {
         );
         assert!(set_req_cookie("p").contains("Path=/api/display"));
         assert!(clear_cookie().contains("Max-Age=0") && clear_req_cookie().contains("Max-Age=0"));
+    }
+
+    #[test]
+    fn forget_displays_revokes_every_token() {
+        let dir = std::env::temp_dir().join(format!("rppg-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = Devices::open(&dir.join("rppg.sqlite")).unwrap();
+        d.display_add("Display A", "127.0.0.1", "tok-a", 1).unwrap();
+        d.display_add("Display B", "127.0.0.1", "tok-b", 2).unwrap();
+        assert_eq!(d.displays_revoke_all().unwrap(), 2);
+        assert_eq!(d.displays_revoke_all().unwrap(), 0, "already removed");
+        assert!(d.display_get("tok-a").is_none_or(|(_, _, revoked)| revoked));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -34,7 +34,7 @@ TS_SERVE_PORT=8080
 TS_SERVE_TARGET=http://127.0.0.1:8080
 
 usage() {
-    echo "usage: kiosk-mode heart|home|status" >&2
+    echo "usage: kiosk-mode heart|home|status|reset-display [--hub-too]" >&2
     exit 2
 }
 
@@ -92,15 +92,38 @@ if [ "$cmd" = status ]; then
 fi
 
 case "$cmd" in
-heart | home) ;;
+heart | home | reset-display) ;;
 *) usage ;;
 esac
 
 if [ "$(id -u)" -ne 0 ]; then
-    exec sudo -n /usr/local/bin/kiosk-mode "$cmd"
+    exec sudo -n /usr/local/bin/kiosk-mode "$@"
 fi
 
 install -d -m 755 "$STATE_DIR"
+
+# reset-display: a simulated factory reset of the Display service, for demos. The screen
+# forgets its pairing (its browser profile, which holds the display token, is wiped) and
+# comes back in Display setup. With --hub-too the hub also forgets every display
+# (`rppg-hub --forget-displays`); without it the hub still lists the old display, as it would
+# after a real reset, and Management removes it there.
+if [ "$cmd" = reset-display ]; then
+    systemctl stop "$KIOSK" || true
+    kiosk_home=$(getent passwd kiosk | cut -d: -f6)
+    if [ -n "$kiosk_home" ] && [ -d "$kiosk_home/.local/state/rppg-kiosk" ]; then
+        rm -rf "$kiosk_home/.local/state/rppg-kiosk"
+        echo "display: pairing wiped"
+    else
+        echo "display: nothing stored"
+    fi
+    if [ "${2:-}" = --hub-too ]; then
+        owner_home=$(getent passwd "$OWNER" | cut -d: -f6)
+        runuser -u "$OWNER" -- /opt/rppg-hub/rppg-hub --data "$owner_home/rppg-hub-data" --forget-displays
+    fi
+    if [ "$(current)" = heart ]; then systemctl start --no-block "$KIOSK"; fi
+    echo "mode: $(current); the screen shows Display setup"
+    exit 0
+fi
 
 if [ "$cmd" = heart ]; then
     rm -f "$MARKER" # first, so the units' conditions see the new mode

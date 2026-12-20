@@ -58,6 +58,8 @@ binary yet it records home mode so a reboot does not land on an empty page.
 kiosk-mode home     # MagicMirror back, hub stopped
 kiosk-mode heart    # hub back, MagicMirror stopped
 kiosk-mode status   # mode, screen, hub, magicmirror
+kiosk-mode reset-display            # demo: factory reset of the Display (it forgets its pairing)
+kiosk-mode reset-display --hub-too  # ... and the hub forgets every display too
 ```
 
 If the screen was switched off (`kiosk-display off`), a switch does not turn it on; the

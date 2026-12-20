@@ -27,6 +27,10 @@ struct Args {
     /// write `<data>/admin.json` and exit. Restart a running hub afterwards.
     #[arg(long, value_name = "USER")]
     set_admin: Option<String>,
+    /// Mark every paired display as removed (the hub side of a Display factory reset), print how
+    /// many, and exit. Safe while the hub runs: tokens are checked on every request.
+    #[arg(long)]
+    forget_displays: bool,
     /// Folder for the database, session folders, `tls/`, `mqtt.secrets` and `admin.json`.
     #[arg(long, default_value = "data")]
     data: std::path::PathBuf,
@@ -106,6 +110,12 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     std::fs::create_dir_all(&args.data)?;
+    if args.forget_displays {
+        let devices = rppg_hub::security::Devices::open(&args.data.join("rppg.sqlite"))?;
+        let n = devices.displays_revoke_all()?;
+        println!("forgot {n} display(s): each must pair again");
+        return Ok(());
+    }
     if let Some(user) = &args.set_admin {
         return set_admin(&args.data, user);
     }
