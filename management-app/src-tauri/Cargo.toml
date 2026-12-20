@@ -22,3 +22,19 @@ tauri-build = { version = "2", features = [] }
 name = "rppg-management"
 path = "src/main.rs"
 
+[features]
+# A plain `cargo build --release` (no Tauri CLI, e.g. for the .deb) must embed the pages in ui/.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[package.metadata.deb]
+name = "rppg-management"
+maintainer = "rPPG check-in project"
+section = "net"
+depends = "$auto"
+extended-description = "Management app of the rPPG camera heart-rate check-in system. Finds hubs by mDNS and reaches them only over TLS pinned to the hub certificate (docs/SECURITY.md)."
+assets = [
+  ["target/release/rppg-management", "usr/bin/", "755"],
+  ["../../packaging/rppg-management.desktop", "usr/share/applications/", "644"],
+  ["icons/128x128.png", "usr/share/icons/hicolor/128x128/apps/rppg-management.png", "644"],
+]

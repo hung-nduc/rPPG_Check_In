@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=rPPG Management
+Comment=Management app of the rPPG check-in system
+Exec=rppg-management
+Icon=rppg-management
+Categories=Network;Utility;
+Terminal=false

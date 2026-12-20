@@ -44,3 +44,18 @@ tokio-tungstenite = "0.30.0"
 # Dependencies optimised in debug builds too: JPEG coding in tests is otherwise slow.
 [profile.dev.package."*"]
 opt-level = 2
+
+[package.metadata.deb]
+name = "rppg-hub"
+maintainer = "rPPG check-in project"
+section = "net"
+depends = "$auto"
+extended-description = "Hub of the rPPG camera heart-rate check-in system: receives phone frames over pinned TLS, computes heart rate, stores sessions, serves the Display and Management pages, announces itself by mDNS. Installed to /opt/rppg-hub, where kiosk/rppg-hub.service runs it; the kiosk set-up files are in /usr/share/rppg-hub/kiosk (run install.sh there)."
+assets = [
+  ["target/release/rppg-hub", "opt/rppg-hub/rppg-hub", "755"],
+  ["../kiosk/*", "usr/share/rppg-hub/kiosk/", "644"],
+  ["../kiosk/kiosk.service.d/*", "usr/share/rppg-hub/kiosk/kiosk.service.d/", "644"],
+  ["../kiosk/mosquitto/*", "usr/share/rppg-hub/kiosk/mosquitto/", "644"],
+  ["../docs/PROTOCOL.md", "usr/share/doc/rppg-hub/", "644"],
+  ["../docs/SECURITY.md", "usr/share/doc/rppg-hub/", "644"],
+]

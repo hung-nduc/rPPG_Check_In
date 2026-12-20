@@ -26,3 +26,15 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[package.metadata.deb]
+name = "rppg-display"
+maintainer = "rPPG check-in project"
+section = "net"
+depends = "$auto"
+extended-description = "Display service of the rPPG camera heart-rate check-in system: the kiosk screen, full screen, controller navigation, reaching the hub only over pinned TLS. Installed to /opt/rppg-display, where kiosk/rppg-kiosk-session starts it."
+assets = [
+  ["target/release/rppg-display", "opt/rppg-display/rppg-display", "755"],
+  ["../kiosk/rppg-kiosk-session", "usr/share/rppg-display/kiosk/", "644"],
+  ["README.md", "usr/share/doc/rppg-display/README.md", "644"],
+]
