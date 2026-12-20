@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Set up this display</title>
+    <title>Display Service: pairing with a hub</title>
     <link rel="stylesheet" href="/common.css" />
     <style>
       /* Sized for a 1024x768 panel, read from a metre away, driven by a controller or a finger. */
@@ -18,9 +18,17 @@
         padding: 18px 32px 80px;
       }
       h1 {
-        font-size: 32px;
-        margin: 0 0 4px;
+        font-size: 36px;
+        margin: 0 0 2px;
         display: block;
+      }
+      h2 {
+        font-size: 24px;
+        font-weight: 600;
+        color: var(--ink-2);
+        margin: 0 0 6px;
+        text-transform: none;
+        letter-spacing: 0;
       }
       #lead {
         color: var(--ink-2);
@@ -136,7 +144,8 @@
   </head>
   <body>
     <div class="wrap">
-      <h1 id="title">Set up this display</h1>
+      <h1>Display Service</h1>
+      <h2 id="title">Pairing with a hub</h2>
       <p id="lead"></p>
       <p id="note" role="status"></p>
       <div id="info" hidden>
@@ -275,7 +284,7 @@
       async function showHubs(message = "") {
         stop();
         $("info").hidden = true;
-        $("title").textContent = "Choose the hub";
+        $("title").textContent = "Pairing with a hub: choose the hub";
         $("lead").textContent =
           "Which hub should this display show? It must be the one Management logs in to.";
         note(message, !!message);
@@ -329,7 +338,7 @@
       function showCode(st) {
         stop();
         note("");
-        $("title").textContent = "Pair this display";
+        $("title").textContent = "Pairing with a hub: enter the code in Management";
         $("lead").textContent = `Hub: ${st.hub_name}`;
         $("info").hidden = false;
         let until = 0;
@@ -364,7 +373,7 @@
       function showPaired(st) {
         stop();
         $("info").hidden = true;
-        $("title").textContent = "This display is paired";
+        $("title").textContent = "Paired with the hub";
         $("lead").textContent = `Hub: ${st.hub_name}   Fingerprint: ${st.short_fp}`;
         note("");
         onBack = null;
