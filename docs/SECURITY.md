@@ -2,7 +2,7 @@
 
 Design note for the report's security section. The exact messages, ports and routes are in
 PROTOCOL.md section 15; this page says what the design protects, what it does not, and why it
-was chosen. Status: **proposed**, being built on 2026-12-20.
+was chosen. Status: built and first tested on 2026-12-20 (results at the end).
 
 ## The system and what is worth protecting
 
@@ -79,3 +79,12 @@ anything on the internet (the system has no port forwarding and no cloud service
 - A hub with a different certificate at the same address is refused by a paired phone (test: delete `<data>/tls/`, restart, the phone must ask to pair again).
 - The management pages ask for the password from another machine; the kiosk page does not.
 - One measured run with TLS against the earlier plain run: frame delay and the hub's CPU, for the report.
+
+## Results
+
+| Date | Check | Result |
+| --- | --- | --- |
+| 2026-12-20 | Hub, app and pages built to PROTOCOL section 15 | Hub: 85 unit + 10 end-to-end tests pass (pairing over pinned TLS, wrong/missing/revoked token refused, 5 wrong codes close pairing, login rules, broker logins and MQTT over TLS); app: 77 unit tests (QR parsing, pin accept/reject) |
+| 2026-12-20 | First real pairing: S23 scanned the QR on the laptop's kiosk page over the Wi-Fi AP | Paired as `SM-S911U kiosk`; the phone's first attempt on the plain port was refused as designed, then frames flowed over `wss://…:8443` |
+| 2026-12-20 | Delay with TLS, no face in view (low data rate) | Median frame delay 109–119 ms, the same as the plain link earlier (about 110 ms); 28–31 fps, no gaps. To repeat with a face in view (L1, higher data rate) and the hub's CPU measured |
+
