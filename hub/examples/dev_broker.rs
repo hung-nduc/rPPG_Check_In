@@ -8,6 +8,10 @@
 //!                                                           <data>/mqtt.secrets, and MQTT over
 //!                                                           TLS on :8883 with <data>/tls/hub.crt;
 //!                                                           start the hub first, it makes both)
+//!
+//! rumqttd 0.20 checks logins only: it has no per-topic rules, so every login (phone, display,
+//! ...) can publish and subscribe anywhere here. The rules are in kiosk/mosquitto/rppg.acl, for
+//! Mosquitto, and are not tested against this broker.
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

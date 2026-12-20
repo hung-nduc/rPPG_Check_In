@@ -588,7 +588,7 @@ Deleting `<data>/tls/` makes a new identity, after which every phone must pair a
 
 | Port | What | Who may use it |
 | --- | --- | --- |
-| 8080 (HTTP, ws) | kiosk page, management pages, `/picture`, `/api/*` except pairing, `/ingest` | `/ingest` only from loopback (fake phone, tests); the rest as in 15.5 |
+| 8080 (HTTP, ws) | kiosk page, management pages, `/picture`, `/api/*` except pairing, `/ingest` | `/ingest` and `/picture` from loopback only (fake phone, tests, the kiosk page; `/picture` also for others while the preview is on); the rest as in 15.5 |
 | 8443 (HTTPS, wss) | everything on 8080, plus `POST /api/pair` | phones (paired ones for `/ingest`), browsers that accept the certificate |
 | 1883 / 9001 (MQTT, MQTT over ws) | broker | with a broker login (15.4) |
 | 8883 (MQTT over TLS) | broker, same certificate as the hub | phones |
@@ -607,10 +607,10 @@ only finds candidates; the pinned fingerprint decides.
 1. **Open.** `POST /api/pair/open` (admin, 15.5) opens pairing for 120 s and returns
    `{"code":"483920","expires_ms":...,"hub_id":"3fa2c1d0","short_fp":"3fa2 c1d0","qr":"rppg://pair?..."}`;
    `POST /api/pair/close` closes it. `GET /api/pair` returns `{"open":bool,"kiosk":bool,"expires_ms":...,"short_fp":...}`
-   (and `code` to loopback or admin only). `rppg/hub/stats` carries `"pairing": true` while open
+   (and `code` only to an admin, or to Display, 15.5, while `kiosk` is true). `rppg/hub/stats` carries `"pairing": true` while open
    and `"pairing_kiosk": true` while the kiosk is asked to show the QR.
-2. **Show.** While open, the System page shows the QR from `GET /api/pair/qr.svg` (loopback or
-   admin only; 404 when closed), the 6-digit code and `short_fp`. The kiosk page shows them only
+2. **Show.** While open, the System page shows the QR from `GET /api/pair/qr.svg` (admin, or
+   Display while `kiosk` is true; 404 when closed), the 6-digit code and `short_fp`. The kiosk page shows them only
    after `POST /api/pair/kiosk?on=1` (admin; `on=0` hides them again; every new window starts
    off, and closing or expiry ends it). Reason: the phone is mounted under the kiosk screen and
    cannot see it, and a QR on a public screen lets anyone in the room pair.
@@ -635,23 +635,58 @@ only finds candidates; the pinned fingerprint decides.
 
 ### 15.5 Who may do what
 
-- **Phone:** `/ingest` needs `Authorization: Bearer <token>` (on 8443; the hub answers 401 to a
-  missing, unknown or revoked token). The hub keeps only SHA-256 of each token, in the
-  `devices` table (`id, name, model, token_sha256, created_ms, last_seen_ms, revoked`).
-- **Management pages** (`/admin`, `/experiments`, `/signal`, `/system`) and the admin APIs
-  (`/api/pair/*`, `/api/devices`, `/api/tech-pin`, `/api/broker`) need a login: `POST /api/login {"password":...}`
-  sets the cookie `rppg_session` (random, HttpOnly, SameSite=Strict, 12 h); `POST /api/logout`
-  ends it; a page without it redirects to `/login`. Loopback is exempt (the kiosk PC itself, or
-  the laptop when the hub runs there). The admin password comes from `RPPG_ADMIN_PASSWORD`,
-  else from `<data>/admin.secret`, made on the first start (mode 600; the log says where, never
-  the password).
-- **Kiosk page** `/kiosk`: no login; it runs on the hub's own screen.
-- **Broker:** `GET /api/broker` (admin or loopback) returns
-  `{"ws_url":"ws://<host>:9001","user":"admin","password":...}` so the pages log in to MQTT
-  with the one hub login. Logins: `hub`, `admin`, `phone` (shared by paired phones) and
-  `esp32`, with passwords made on the first start in `<data>/mqtt.secrets` (mode 600). The dev
-  broker reads that file and the hub's certificate (`dev_broker --lan --data <data>`); the
-  kiosk's Mosquitto gets them through `kiosk/` (not installed without the owner's OK).
+Four services (docs/SECURITY.md, "Services"): **Hub**, **Display** (the kiosk page in a browser on
+the hub's own machine), **Management** (a browser on a laptop) and the **Phone**. Each caller is
+one of four kinds, and the hub decides by what the request carries, not by where it comes from,
+except where the table says loopback.
+
+- **Management** = a valid session: `POST /api/login {"user":"admin","password":"..."}` sets the
+  cookie `rppg_session` (random, HttpOnly, SameSite=Strict, 12 h); `POST /api/logout` ends it; a
+  page without it redirects to `/login?next=<path>`, an API answers 401. **There is no loopback
+  exemption:** the laptop that runs the hub, and the kiosk PC itself, log in like any other
+  address. A wrong user or password is 401 (the answer does not say which); 5 wrong logins from
+  one address lock that address for 60 s (429 with `Retry-After`, `{"error":...,"wait_s":n}`).
+- **Display** = no session, from loopback. It gets the kiosk page and what that page needs, and
+  nothing else (rows below).
+- **Phone** = `Authorization: Bearer <token>` on `/ingest` (8443), or the pairing code on
+  `POST /api/pair`.
+- **Anyone** = whoever can reach the port.
+
+| Endpoint | Who may call it |
+| --- | --- |
+| `/kiosk`, `/`, `/common.js`, `/common.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
+| `POST /api/login`, `POST /api/logout` | anyone (login is rate limited per address) |
+| `/admin`, `/experiments`, `/signal`, `/system` | Management |
+| `GET /api/devices`, `DELETE /api/devices/<id>` | Management |
+| `GET`, `POST`, `DELETE /api/tech-pin` | Management |
+| `POST /api/pair/open`, `/api/pair/close`, `/api/pair/kiosk` | Management |
+| `GET /api/pair` | anyone: `open`, `kiosk`, `expires_ms`, `short_fp`; plus `code` for Management, and for Display while pairing is open and `kiosk` is true |
+| `GET /api/pair/qr.svg` | Management; Display (loopback, no session) only while pairing is open and `kiosk` is true; otherwise 401 |
+| `GET /api/broker` | Management: the `admin` MQTT login; Display (loopback, no session): the `display` MQTT login; anyone else 401 |
+| `POST /api/pair` | the phone with the right code, TLS port only (15.4) |
+| `/ingest` | a paired phone (token); loopback on the plain port; `--allow-unpaired` opens it (debugging) |
+| `/picture` | loopback, or anyone while the laptop preview is on (section 11) |
+
+In the code this is `security::allowed(Access, loopback, session, on_kiosk)` and
+`security::broker_role`, called from one helper in `api.rs`, and the table is repeated as a
+comment at the top of that file.
+
+- **Login account.** One account, user name `admin` unless changed. `<data>/admin.json` (mode 600)
+  holds `{"user":"admin","salt":b64,"iter":100000,"hash":b64}`: PBKDF2-HMAC-SHA256 of the
+  password, 16-byte random salt, same parameters and code as the technician PIN (15.7); the
+  password is never stored or logged. First start with no `admin.json`: an old plaintext
+  `admin.secret` is hashed into `admin.json` and deleted (the log says so); with neither file a
+  random 20-character password is made and **printed once on the console** (not in the log, not on
+  MQTT). `rppg-hub --data <dir> --set-admin <user>` reads a new password from standard input
+  (twice, at least 8 characters, not hidden as typed), writes `admin.json` and exits; restart the
+  hub afterwards. `RPPG_ADMIN_PASSWORD` and `--admin-password` no longer exist.
+- **Broker logins:** `hub`, `admin`, `phone` (shared by paired phones), `display` (the kiosk page;
+  it only subscribes) and `esp32`, with passwords made on the first start in `<data>/mqtt.secrets`
+  (mode 600; an older file gets `display` added). `GET /api/broker` returns
+  `{"ws_url":"ws://<host>:9001","user":"admin"|"display","password":...}`. Topic rules per login
+  are in `kiosk/mosquitto/rppg.acl` (not installed; section 15.7 and docs/SECURITY.md). The dev
+  broker (`dev_broker --lan --data <data>`, rumqttd 0.20) checks logins only; that version has no
+  per-topic rules, so until Mosquitto's ACL is installed any login can publish anywhere.
 - **Devices:** `GET /api/devices` lists paired phones; `DELETE /api/devices/<id>` revokes one and
   closes its `/ingest` link. The shared `phone` MQTT login is not revoked by this (a known limit,
   docs/SECURITY.md).
@@ -668,8 +703,8 @@ paired first. A fresh pairing therefore starts locked; unlock it from the System
 - *From the hub:* `{"unlock_s":300}` on `rppg/ctrl/phone` (section 8) unlocks for that many
   seconds, at most 3600; `{"unlock_s":0}` locks at once. The System page sends it with the admin
   MQTT login; the broker's access rules should let only `admin` and `hub` publish on
-  `rppg/ctrl/#`, so the paired phones' shared `phone` login cannot unlock itself (those rules are
-  Mosquitto's and are not in this repository). The System page's "Unlock phone settings for 5 min" and "Lock now" buttons send it.
+  `rppg/ctrl/#`, so the paired phones' shared `phone` login cannot unlock itself (written in
+  `kiosk/mosquitto/rppg.acl`, not installed yet). The System page's "Unlock phone settings for 5 min" and "Lock now" buttons send it.
   While unlocked, the Setup screen shows a "Lock now" button; at the end of the time, or when
   locked, a phone on Setup or Heart rate goes back to the Camera screen (leaving Heart rate ends
   its forced standalone mode as usual). The unlock is not saved: restarting the app locks it.
@@ -686,7 +721,7 @@ paired first. A fresh pairing therefore starts locked; unlock it from the System
 **The PIN on the hub.** `<data>/tech_pin.json` (mode 600, inside `data/`, which git ignores) holds
 `{"salt":b64,"iter":100000,"hash":b64}`: PBKDF2-HMAC-SHA256 of the PIN's ASCII digits, a random
 16-byte salt, 100 000 rounds, a 32-byte key; base64 is the standard alphabet with padding. The
-PIN itself is never stored or logged. Admin endpoints (login or loopback, section 15.5):
+PIN itself is never stored or logged. Management endpoints (a session, section 15.5):
 
 | Request | Effect |
 | --- | --- |

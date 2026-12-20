@@ -97,3 +97,36 @@ and the env file stay; delete them by hand if wanted.
 device only, so the hub can play the chime, step beep and SOS of PROTOCOL section 14. Check after
 installing: `ls -l /dev/input/by-path/*pcspkr*` shows plutonium as owner. If the `pcspkr` module
 is not loaded the hub stays silent and reports `"buzzer":"none"` in `rppg/hub/stats`.
+
+## Management login (first start and reset)
+
+The hub keeps the Management login (user name `admin` by default) as a salted PBKDF2 hash in
+`<data>/admin.json` (`~plutonium/rppg-hub-data/admin.json` here). On the first start, with no
+`admin.json` and no old `admin.secret`, it makes a random password and **prints it once on the
+console**: on the kiosk that is the unit's journal, `journalctl --user -u rppg-hub | grep -A4 "FIRST START"`.
+Write it down; it is not stored anywhere readable. To set or reset it, stop the hub and run
+
+    rppg-hub --data ~plutonium/rppg-hub-data --set-admin admin
+
+(it asks for the new password twice, shown as typed), then start the hub again. An old
+`admin.secret` from an earlier hub is hashed into `admin.json` and deleted at the next start.
+The kiosk page needs no login (Display role); every Management page does, also on the kiosk PC.
+
+## Broker topic rules (not installed)
+
+`mosquitto/rppg.acl` limits what each broker login may do: `phone` may publish only
+`rppg/phone/#` (and `rppg/log`) and read `rppg/ctrl/#` and `rppg/hub/hr`, so a phone cannot send
+`unlock_s`; `display` (the kiosk page's login) may only read; `hub` and `admin` may do
+everything. The dev broker on the laptop (rumqttd 0.20) has logins but no topic rules, so these
+rules are untested there. To install them, with the owner's OK, on the broker that serves
+1883/8883/9001:
+
+1. Copy the file to the broker's config folder (for example `/etc/mosquitto/rppg.acl`, readable
+   by the `mosquitto` user).
+2. Add `acl_file /etc/mosquitto/rppg.acl` to the listener's configuration next to its
+   `password_file` (the hub's `<data>/mqtt.secrets` lists the users and passwords; the `display`
+   user is new, so the password file needs it too).
+3. Reload Mosquitto (`SIGHUP` re-reads the ACL) and check: a `phone` login publishing
+   `rppg/ctrl/phone` is refused; the kiosk page still shows the heart rate.
+
+Nothing here has been installed or changed on the kiosk.

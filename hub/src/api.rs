@@ -1,4 +1,18 @@
 //! Pairing, login, devices and broker routes (docs/PROTOCOL.md section 15).
+//!
+//! Who may call what (the same table as PROTOCOL 15.5). Every check goes through [`may`], which
+//! applies `security::allowed`; there is no loopback exemption for Management.
+//!
+//! | Endpoint | Access |
+//! | --- | --- |
+//! | `/kiosk`, `/`, `/login`, `/common.*`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
+//! | `GET /api/pair` (open, kiosk, expires, short_fp) | `Open`; the `code` field only with `PairingDisplay` |
+//! | `GET /api/pair/qr.svg` | `PairingDisplay`: admin, or Display (loopback) while pairing is shown on the kiosk |
+//! | `GET /api/broker` | admin session: `admin` MQTT login; loopback without a session: `display` login; else 401 |
+//! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/admin`, `/experiments`, `/signal`, `/system` | `Admin` |
+//! | `POST /api/pair` | the phone, with the pairing code, on the TLS port only |
+//! | `/ingest` | paired phone token; loopback on the plain port (fake phone, tests) |
+//! | `/picture` | loopback, or anyone while the laptop preview is on (PROTOCOL 11) |
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -14,7 +28,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::pairing::{self, Outcome};
-use crate::security::{self, SecConfig, Via, is_admin};
+use crate::security::{self, Access, SecConfig, Via};
 use crate::shown::is_loopback;
 use crate::tls::{hub_id, lan_ipv4, short_fp};
 use crate::{App, Level, now_ns};
@@ -27,11 +41,20 @@ fn err(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({"error": msg}))).into_response()
 }
 
-fn admin(app: &App, addr: SocketAddr, headers: &HeaderMap) -> bool {
-    is_admin(
+/// May this caller use an endpoint of this access class?
+fn may(app: &App, addr: SocketAddr, headers: &HeaderMap, access: Access) -> bool {
+    let now = now_ms();
+    let on_kiosk = access == Access::PairingDisplay && app.sec.pairing_on_kiosk(now);
+    security::allowed(
+        access,
         is_loopback(addr.ip()),
-        app.sec.session_valid(headers, now_ms()),
+        app.sec.session_valid(headers, now),
+        on_kiosk,
     )
+}
+
+fn admin(app: &App, addr: SocketAddr, headers: &HeaderMap) -> bool {
+    may(app, addr, headers, Access::Admin)
 }
 
 pub fn routes() -> Router<Arc<App>> {
@@ -57,11 +80,7 @@ pub fn routes() -> Router<Arc<App>> {
 
 /// Middleware for the management pages: a visitor without a session goes to `/login`.
 pub async fn require_admin_page(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
-    let loopback = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .is_some_and(|c| is_loopback(c.0.ip()));
-    if is_admin(loopback, app.sec.session_valid(req.headers(), now_ms())) {
+    if app.sec.session_valid(req.headers(), now_ms()) {
         return next.run(req).await;
     }
     let target = req
@@ -78,15 +97,38 @@ async fn login_page() -> axum::response::Html<&'static str> {
 
 #[derive(Deserialize)]
 struct LoginReq {
+    user: String,
     password: String,
 }
 
-async fn login(State(app): State<Arc<App>>, Json(req): Json<LoginReq>) -> Response {
-    if !app.sec.check_password(&req.password) {
+async fn login(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(req): Json<LoginReq>,
+) -> Response {
+    let ip = addr.ip();
+    if let Some(wait) = app.sec.login_wait_ms(ip, now_ms()) {
+        let secs = (wait + 999) / 1000;
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, secs.to_string())],
+            Json(json!({"error": format!("too many wrong logins, wait {secs} s"), "wait_s": secs})),
+        )
+            .into_response();
+    }
+    // 100 000 rounds of PBKDF2 take tens of milliseconds: off the async threads.
+    let a = app.clone();
+    let ok = tokio::task::spawn_blocking(move || a.sec.check_login(&req.user, &req.password))
+        .await
+        .unwrap_or(false);
+    if !ok {
+        app.sec.login_failed(ip, now_ms());
+        app.log(Level::Warn, format!("wrong management login from {ip}"));
         // a pause makes guessing slow
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        return err(StatusCode::UNAUTHORIZED, "wrong password");
+        return err(StatusCode::UNAUTHORIZED, "wrong user name or password");
     }
+    app.sec.login_succeeded(ip);
     let token = app.sec.login(now_ms());
     (
         [(header::SET_COOKIE, security::set_cookie(&token))],
@@ -201,7 +243,7 @@ async fn pair_status(
         "short_fp": sf,
     });
     if let Some(s) = st
-        && admin(&app, addr, &headers)
+        && may(&app, addr, &headers, Access::PairingDisplay)
     {
         v["code"] = json!(s.code);
     }
@@ -213,7 +255,7 @@ async fn pair_qr(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
-    if !admin(&app, addr, &headers) {
+    if !may(&app, addr, &headers, Access::PairingDisplay) {
         return err(StatusCode::UNAUTHORIZED, "login required");
     }
     let st = app.sec.pairing.lock().unwrap().status(now_ms());
@@ -334,9 +376,12 @@ async fn broker(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
-    if !admin(&app, addr, &headers) {
+    let Some(role) = security::broker_role(
+        is_loopback(addr.ip()),
+        app.sec.session_valid(&headers, now_ms()),
+    ) else {
         return err(StatusCode::UNAUTHORIZED, "login required");
-    }
+    };
     let Some(cfg) = app.sec.cfg() else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
     };
@@ -355,8 +400,8 @@ async fn broker(
         .unwrap_or_else(|| "127.0.0.1".into());
     Json(json!({
         "ws_url": format!("ws://{host}:9001"),
-        "user": "admin",
-        "password": cfg.mqtt.password("admin"),
+        "user": role,
+        "password": cfg.mqtt.password(role),
     }))
     .into_response()
 }

@@ -32,7 +32,7 @@ pub struct PinRecord {
     pub hash: String,
 }
 
-fn derive(pin: &str, salt: &[u8], iter: u32) -> [u8; HASH_LEN] {
+pub(crate) fn derive(pin: &str, salt: &[u8], iter: u32) -> [u8; HASH_LEN] {
     let mut out = [0u8; HASH_LEN];
     pbkdf2::pbkdf2_hmac::<Sha256>(pin.as_bytes(), salt, iter, &mut out);
     out

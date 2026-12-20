@@ -376,21 +376,25 @@ const PAGES = [
   ["System", "/system"],
 ];
 
-/** True when this page is open on the hub's own machine (no login there). */
+/** True when this page is open on the hub's own machine (still needs a login). */
 export const isLocalHost = () => ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+
+/** Goes to the login page and comes back to this page afterwards; never returns. */
+export function goLogin() {
+  location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+  return new Promise(() => {});
+}
 
 /**
  * Asks the hub for the broker login (docs/PROTOCOL.md 15.5). 200: {url, user, password} from it;
- * 401: goes to /login (unless redirect is false, as on the kiosk) and never returns; anything
+ * 401: goes to /login (unless redirect is false, as on the kiosk) and never returns; a client on this
+ * machine without a session (the kiosk page) gets the subscribe-only `display` login instead; anything
  * else (404 from an older hub, no network): null, so the caller uses the saved settings.
  */
 export async function hubBroker({ redirect = true } = {}) {
   try {
     const r = await fetch("/api/broker", { cache: "no-store" });
-    if (r.status === 401 && redirect) {
-      location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
-      return new Promise(() => {});
-    }
+    if (r.status === 401 && redirect) return goLogin();
     if (!r.ok) return null;
     const b = await r.json();
     if (!b.ws_url) return null;
@@ -418,7 +422,7 @@ function header() {
   badge.hidden = true;
   const small = $("broker");
   small.parentElement.insertBefore(badge, small);
-  if (!isLocalHost()) {
+  {
     const out = document.createElement("a");
     out.href = "/login";
     out.id = "logout";

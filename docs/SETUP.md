@@ -63,6 +63,11 @@ cd analysis; uv run python tools/fake_phone.py --synthetic --bpm 72 --seconds 60
 adb reverse tcp:8080 tcp:8080; adb reverse tcp:1883 tcp:1883
 ```
 
+Management pages ask for a login, also on this machine. The first start prints the password
+once on the console (user `admin`); to set or reset it stop the hub and run
+`cargo run --release -- --set-admin admin` (it reads the new password from standard input,
+twice). The kiosk page needs no login.
+
 Pages: <http://127.0.0.1:8080/kiosk> and <http://127.0.0.1:8080/admin> (sessions, settings,
 live charts), <http://127.0.0.1:8080/signal> and <http://127.0.0.1:8080/system>
 (diagnostics; `/diagnostics` still works).

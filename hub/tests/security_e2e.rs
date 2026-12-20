@@ -1,12 +1,12 @@
 //! Pairing over TLS with a pinned certificate, tokens on /ingest, admin login (docs/PROTOCOL.md
 //! section 15). Peers that are not loopback connect to this machine's LAN address.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use rppg_hub::security::{Devices, MqttSecrets, SecConfig};
+use rppg_hub::security::{AdminAccount, AdminInit, Devices, MqttSecrets, SecConfig};
 use rppg_hub::{App, proto, tls};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -91,6 +91,8 @@ struct Hub {
     /// This machine's address on a real interface: a peer that is not loopback.
     lan: Option<IpAddr>,
     dir: std::path::PathBuf,
+    /// `Cookie` header value of a Management session (logged in from loopback).
+    cookie: String,
 }
 
 async fn start(name: &str, allow_unpaired: bool) -> Hub {
@@ -105,7 +107,7 @@ async fn start(name: &str, allow_unpaired: bool) -> Hub {
         devices: Devices::open(&dir.join("rppg.sqlite")).unwrap(),
         identity,
         name: "testhub".into(),
-        admin_password: "correct horse".into(),
+        admin: AdminAccount::new("admin", "correct horse"),
         mqtt: MqttSecrets::load_or_create(&dir).unwrap(),
         allow_unpaired,
         tls_port: 8443,
@@ -118,6 +120,7 @@ async fn start(name: &str, allow_unpaired: bool) -> Hub {
     let tls_port = l.local_addr().unwrap().port();
     tokio::spawn(rppg_hub::serve_tls(l, app.clone(), tls_cfg));
     tokio::time::sleep(Duration::from_millis(200)).await;
+    let cookie = login_cookie(LOOP, plain, "admin", "correct horse").await;
     Hub {
         app,
         plain,
@@ -125,6 +128,7 @@ async fn start(name: &str, allow_unpaired: bool) -> Hub {
         fp,
         lan: tls::lan_candidates().first().map(|a| IpAddr::V4(*a)),
         dir,
+        cookie,
     }
 }
 
@@ -220,8 +224,36 @@ async fn tls_stream(
 
 const LOOP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 
+/// Logs in and returns the `rppg_session=...` cookie pair.
+async fn login_cookie(ip: IpAddr, port: u16, user: &str, password: &str) -> String {
+    let r = plain(
+        ip,
+        port,
+        "POST",
+        "/api/login",
+        &[],
+        Some(&json!({"user": user, "password": password})),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    r.header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
 async fn open_pairing(h: &Hub) -> String {
-    let r = plain(LOOP, h.plain, "POST", "/api/pair/open", &[], None).await;
+    let r = plain(
+        LOOP,
+        h.plain,
+        "POST",
+        "/api/pair/open",
+        &[("Cookie", &h.cookie)],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 200, "{}", r.body);
     let v = r.json();
     assert_eq!(v["short_fp"].as_str().unwrap().len(), 9);
@@ -293,7 +325,7 @@ async fn pair_then_stream_over_wss() {
         h.plain,
         "POST",
         "/api/pair",
-        &[],
+        &[("Cookie", &h.cookie)],
         Some(&json!({"code": code})),
     )
     .await;
@@ -339,7 +371,15 @@ async fn pair_then_stream_over_wss() {
     assert_eq!(got.frame.seq, 0);
 
     // last_seen_ms was set on connect; the list shows the device and never the token
-    let r = plain(LOOP, h.plain, "GET", "/api/devices", &[], None).await;
+    let r = plain(
+        LOOP,
+        h.plain,
+        "GET",
+        "/api/devices",
+        &[("Cookie", &h.cookie)],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 200);
     let list = r.json();
     assert_eq!(list[0]["id"], "d1");
@@ -348,7 +388,15 @@ async fn pair_then_stream_over_wss() {
     assert!(!r.body.contains(&token));
 
     // revoking closes the live link and refuses the next one
-    let r = plain(LOOP, h.plain, "DELETE", "/api/devices/d1", &[], None).await;
+    let r = plain(
+        LOOP,
+        h.plain,
+        "DELETE",
+        "/api/devices/d1",
+        &[("Cookie", &h.cookie)],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 200);
     let closed = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -365,9 +413,16 @@ async fn pair_then_stream_over_wss() {
         401
     );
     assert_eq!(
-        plain(LOOP, h.plain, "DELETE", "/api/devices/d99", &[], None)
-            .await
-            .status,
+        plain(
+            LOOP,
+            h.plain,
+            "DELETE",
+            "/api/devices/d99",
+            &[("Cookie", &h.cookie)],
+            None
+        )
+        .await
+        .status,
         404
     );
 }
@@ -430,12 +485,7 @@ async fn five_wrong_codes_close_pairing() {
     // opening again starts clean
     let code = open_pairing(&h).await;
     assert_eq!(pair(&h, ip, &code).await.status, 200);
-    assert_eq!(
-        plain(ip, h.plain, "GET", "/api/pair/qr.svg", &[], None)
-            .await
-            .status,
-        404
-    );
+    assert_eq!(adm(&h, "GET", "/api/pair/qr.svg").await.status, 404);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -449,7 +499,15 @@ async fn qr_and_stats_while_open() {
         .unwrap();
     assert_eq!(v["pairing"], false);
     open_pairing(&h).await;
-    let svg = plain(LOOP, h.plain, "GET", "/api/pair/qr.svg", &[], None).await;
+    let svg = plain(
+        LOOP,
+        h.plain,
+        "GET",
+        "/api/pair/qr.svg",
+        &[("Cookie", &h.cookie)],
+        None,
+    )
+    .await;
     assert_eq!(svg.status, 200);
     assert!(
         svg.header("content-type")
@@ -468,75 +526,132 @@ async fn qr_and_stats_while_open() {
     .await
     .unwrap();
     assert_eq!(v["pairing"], true);
-    plain(LOOP, h.plain, "POST", "/api/pair/close", &[], None).await;
+    plain(
+        LOOP,
+        h.plain,
+        "POST",
+        "/api/pair/close",
+        &[("Cookie", &h.cookie)],
+        None,
+    )
+    .await;
     assert_eq!(
-        plain(LOOP, h.plain, "GET", "/api/pair/qr.svg", &[], None)
-            .await
-            .status,
+        plain(
+            LOOP,
+            h.plain,
+            "GET",
+            "/api/pair/qr.svg",
+            &[("Cookie", &h.cookie)],
+            None
+        )
+        .await
+        .status,
         404
     );
 }
 
+/// (`/api/broker` is not here: without a session it hands the subscribe-only Display login to this
+/// machine and refuses everyone else.)
+const ADMIN_APIS: [(&str, &str); 8] = [
+    ("GET", "/api/devices"),
+    ("POST", "/api/pair/open"),
+    ("POST", "/api/pair/close"),
+    ("POST", "/api/pair/kiosk?on=1"),
+    ("GET", "/api/pair/qr.svg"),
+    ("DELETE", "/api/devices/d1"),
+    ("GET", "/api/tech-pin"),
+    ("DELETE", "/api/tech-pin"),
+];
+
+/// There is no loopback exemption: the machine itself needs a session for every Management page
+/// and admin API, as every other address does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn management_needs_login_except_on_loopback() {
-    let h = start("login", false).await;
-    let Some(lan) = h.lan else {
-        eprintln!("no LAN address on this machine: test skipped");
-        return;
-    };
+async fn loopback_without_a_session_is_refused() {
+    let h = start("loopback", false).await;
     let p = h.plain;
-    // a peer without a session is sent to /login, or gets 401 from the APIs
-    let r = plain(lan, p, "GET", "/system", &[], None).await;
-    assert!(matches!(r.status, 303 | 307), "status {}", r.status);
-    assert_eq!(r.header("location"), Some("/login?next=%2Fsystem"));
-    assert!(matches!(
-        plain(lan, p, "GET", "/admin", &[], None).await.status,
-        303 | 307
-    ));
-    for (m, path) in [
-        ("GET", "/api/devices"),
-        ("GET", "/api/broker"),
-        ("POST", "/api/pair/open"),
-        ("POST", "/api/pair/close"),
-        ("GET", "/api/pair/qr.svg"),
-        ("DELETE", "/api/devices/d1"),
-        ("GET", "/api/tech-pin"),
-        ("DELETE", "/api/tech-pin"),
-    ] {
+    for page in ["/system", "/admin", "/signal", "/experiments"] {
+        let r = plain(LOOP, p, "GET", page, &[], None).await;
+        assert!(matches!(r.status, 303 | 307), "{page}: {}", r.status);
         assert_eq!(
-            plain(lan, p, m, path, &[], None).await.status,
-            401,
-            "{m} {path}"
+            r.header("location").map(str::to_string),
+            Some(format!("/login?next=%2F{}", &page[1..]))
         );
     }
-    // public: the kiosk page, the login page, the status without a code
-    assert_eq!(plain(lan, p, "GET", "/kiosk", &[], None).await.status, 200);
-    let login = plain(lan, p, "GET", "/login", &[], None).await;
-    assert_eq!(login.status, 200);
-    assert!(login.body.contains("/api/login"));
-    // the machine itself needs nothing
+    for (m, path) in ADMIN_APIS {
+        let r = plain(LOOP, p, m, path, &[], None).await;
+        assert_eq!(r.status, 401, "{m} {path}");
+        // a cookie that is not a session is no better
+        let r = plain(
+            LOOP,
+            p,
+            m,
+            path,
+            &[("Cookie", "rppg_session=made-up")],
+            None,
+        )
+        .await;
+        assert_eq!(r.status, 401, "{m} {path} with a made-up cookie");
+    }
+    // the same with a session
     assert_eq!(
-        plain(LOOP, p, "GET", "/system", &[], None).await.status,
+        plain(LOOP, p, "GET", "/system", &[("Cookie", &h.cookie)], None)
+            .await
+            .status,
         200
     );
-    let b = plain(LOOP, p, "GET", "/api/broker", &[], None).await.json();
-    assert_eq!(b["user"], "admin");
-    assert!(b["ws_url"].as_str().unwrap().ends_with(":9001"));
+    assert_eq!(
+        plain(
+            LOOP,
+            p,
+            "GET",
+            "/api/devices",
+            &[("Cookie", &h.cookie)],
+            None
+        )
+        .await
+        .status,
+        200
+    );
+    // public: the kiosk page, its assets, the login page, health
+    for path in [
+        "/kiosk",
+        "/common.js",
+        "/mqtt-lite.js",
+        "/common.css",
+        "/health",
+    ] {
+        assert_eq!(
+            plain(LOOP, p, "GET", path, &[], None).await.status,
+            200,
+            "{path}"
+        );
+    }
+    let login = plain(LOOP, p, "GET", "/login", &[], None).await;
+    assert_eq!(login.status, 200);
+    assert!(login.body.contains("/api/login") && login.body.contains("autocomplete=\"username\""));
+}
 
-    // wrong password, then the right one
-    let bad = plain(
-        lan,
-        p,
-        "POST",
-        "/api/login",
-        &[],
-        Some(&json!({"password": "nope"})),
-    )
-    .await;
-    assert_eq!(bad.status, 401);
-    assert!(bad.header("set-cookie").is_none());
-    let ok = plain(
-        lan,
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn login_needs_the_right_user_and_password() {
+    let h = start("login", false).await;
+    let p = h.plain;
+    let try_login = |user: &str, password: &str| {
+        let body = json!({"user": user, "password": password});
+        async move { plain(LOOP, p, "POST", "/api/login", &[], Some(&body)).await }
+    };
+    for (u, pw) in [
+        ("admin", "nope"),
+        ("root", "correct horse"),
+        ("", ""),
+        ("Admin", "correct horse"),
+    ] {
+        let r = try_login(u, pw).await;
+        assert_eq!(r.status, 401, "{u:?}/{pw:?}");
+        assert!(r.header("set-cookie").is_none());
+    }
+    // the old body (a password alone) is not a login
+    let r = plain(
+        LOOP,
         p,
         "POST",
         "/api/login",
@@ -544,6 +659,8 @@ async fn management_needs_login_except_on_loopback() {
         Some(&json!({"password": "correct horse"})),
     )
     .await;
+    assert!(r.status == 422 || r.status == 400, "{}", r.status);
+    let ok = try_login("admin", "correct horse").await;
     assert_eq!(ok.status, 200);
     let cookie = ok.header("set-cookie").unwrap();
     for part in [
@@ -555,27 +672,209 @@ async fn management_needs_login_except_on_loopback() {
         assert!(cookie.contains(part), "{cookie}");
     }
     let session = cookie.split(';').next().unwrap().to_string();
-    assert_eq!(
-        plain(lan, p, "GET", "/system", &[("Cookie", &session)], None)
-            .await
-            .status,
-        200
-    );
-    assert_eq!(
-        plain(lan, p, "GET", "/api/devices", &[("Cookie", &session)], None)
-            .await
-            .status,
-        200
-    );
+    let c = [("Cookie", session.as_str())];
+    assert_eq!(plain(LOOP, p, "GET", "/system", &c, None).await.status, 200);
+    let b = plain(LOOP, p, "GET", "/api/broker", &c, None).await.json();
+    assert_eq!(b["user"], "admin", "Management gets the admin MQTT login");
+    assert!(b["ws_url"].as_str().unwrap().ends_with(":9001"));
     // logout ends it
-    plain(lan, p, "POST", "/api/logout", &[("Cookie", &session)], None).await;
+    plain(LOOP, p, "POST", "/api/logout", &c, None).await;
     assert!(matches!(
-        plain(lan, p, "GET", "/system", &[("Cookie", &session)], None)
-            .await
-            .status,
+        plain(LOOP, p, "GET", "/system", &c, None).await.status,
         303 | 307
     ));
-    let _ = SocketAddr::new(lan, 0);
+    assert_eq!(
+        plain(LOOP, p, "GET", "/api/devices", &c, None).await.status,
+        401
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn five_wrong_logins_lock_the_address_for_a_minute() {
+    let h = start("lockout", false).await;
+    let p = h.plain;
+    let attempt = |pw: &'static str| async move {
+        plain(
+            LOOP,
+            p,
+            "POST",
+            "/api/login",
+            &[],
+            Some(&json!({"user": "admin", "password": pw})),
+        )
+        .await
+    };
+    for _ in 0..5 {
+        assert_eq!(attempt("wrong").await.status, 401);
+    }
+    // locked: even the right password waits, and the answer says how long
+    let r = attempt("correct horse").await;
+    assert_eq!(r.status, 429, "{}", r.body);
+    let wait: u64 = r.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&wait));
+    assert!(r.header("set-cookie").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn peers_without_a_session_get_nothing() {
+    let h = start("peer", false).await;
+    let Some(lan) = h.lan else {
+        eprintln!("no LAN address on this machine: test skipped");
+        return;
+    };
+    let p = h.plain;
+    let r = plain(lan, p, "GET", "/system", &[], None).await;
+    assert!(matches!(r.status, 303 | 307), "status {}", r.status);
+    assert_eq!(r.header("location"), Some("/login?next=%2Fsystem"));
+    for (m, path) in ADMIN_APIS {
+        assert_eq!(
+            plain(lan, p, m, path, &[], None).await.status,
+            401,
+            "{m} {path}"
+        );
+    }
+    // even with pairing open and shown on the kiosk, a peer sees no QR and no code
+    let code = open_pairing(&h).await;
+    adm(&h, "POST", "/api/pair/kiosk?on=1").await;
+    assert_eq!(
+        plain(lan, p, "GET", "/api/pair/qr.svg", &[], None)
+            .await
+            .status,
+        401
+    );
+    let st = plain(lan, p, "GET", "/api/pair", &[], None).await;
+    assert_eq!(st.status, 200);
+    assert_eq!(st.json()["open"], true);
+    assert!(st.json().get("code").is_none() && !st.body.contains(&code));
+    assert_eq!(
+        plain(lan, p, "GET", "/api/broker", &[], None).await.status,
+        401,
+        "no MQTT login for a peer without a session"
+    );
+    // a peer logging in gets in as before
+    let c = login_cookie(lan, p, "admin", "correct horse").await;
+    assert_eq!(
+        plain(lan, p, "GET", "/api/devices", &[("Cookie", &c)], None)
+            .await
+            .status,
+        200
+    );
+    let b = plain(lan, p, "GET", "/api/broker", &[("Cookie", &c)], None)
+        .await
+        .json();
+    assert_eq!(b["user"], "admin");
+}
+
+async fn adm(h: &Hub, method: &str, path: &str) -> Reply {
+    plain(LOOP, h.plain, method, path, &[("Cookie", &h.cookie)], None).await
+}
+
+/// Display (the kiosk page on this machine, no session) sees the pairing QR and code only while
+/// pairing is open and Management turned "Also show on the kiosk screen" on, and gets the
+/// subscribe-only MQTT login.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn display_role_sees_pairing_only_when_shown_on_the_kiosk() {
+    let h = start("display", false).await;
+    let p = h.plain;
+    let qr = || plain(LOOP, p, "GET", "/api/pair/qr.svg", &[], None);
+    let status = || async { plain(LOOP, p, "GET", "/api/pair", &[], None).await.json() };
+    // closed: nothing
+    assert_eq!(qr().await.status, 401);
+    assert_eq!(status().await["open"], false);
+    // open, kiosk off: the kiosk is told it is open but is not shown the code or the QR
+    let code = open_pairing(&h).await;
+    let st = status().await;
+    assert_eq!(
+        (st["open"].clone(), st["kiosk"].clone()),
+        (json!(true), json!(false))
+    );
+    assert!(st.get("code").is_none());
+    assert_eq!(qr().await.status, 401);
+    // the admin always sees both
+    assert_eq!(adm(&h, "GET", "/api/pair/qr.svg").await.status, 200);
+    assert_eq!(
+        adm(&h, "GET", "/api/pair").await.json()["code"],
+        code.as_str()
+    );
+    // kiosk on: Display sees them
+    assert_eq!(
+        adm(&h, "POST", "/api/pair/kiosk?on=1").await.json()["kiosk"],
+        true
+    );
+    let svg = qr().await;
+    assert_eq!(svg.status, 200);
+    assert!(svg.body.contains("<svg"));
+    assert_eq!(status().await["code"], code.as_str());
+    // kiosk off again, and closed
+    adm(&h, "POST", "/api/pair/kiosk?on=0").await;
+    assert_eq!(qr().await.status, 401);
+    adm(&h, "POST", "/api/pair/kiosk?on=1").await;
+    adm(&h, "POST", "/api/pair/close").await;
+    assert_eq!(qr().await.status, 401);
+    assert!(status().await.get("code").is_none());
+    // Display never gets an admin API
+    for (m, path) in ADMIN_APIS {
+        if path != "/api/pair/qr.svg" {
+            assert_eq!(
+                plain(LOOP, p, m, path, &[], None).await.status,
+                401,
+                "{m} {path}"
+            );
+        }
+    }
+    // MQTT: Display gets its own login, Management the admin one
+    let secrets = MqttSecrets::load_or_create(&h.dir).unwrap();
+    let b = plain(LOOP, p, "GET", "/api/broker", &[], None).await.json();
+    assert_eq!(b["user"], "display");
+    assert_eq!(b["password"], secrets.password("display").unwrap());
+    assert_ne!(secrets.password("display"), secrets.password("admin"));
+    let b = adm(&h, "GET", "/api/broker").await.json();
+    assert_eq!(b["user"], "admin");
+    assert_eq!(b["password"], secrets.password("admin").unwrap());
+}
+
+/// An older hub kept the password in `<data>/admin.secret`; the new one hashes it, deletes the
+/// file and the same password still logs in as `admin`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn old_admin_secret_is_migrated() {
+    let dir = std::env::temp_dir().join(format!("rppg-sec-e2e-migrate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("admin.secret"), "Old-Secret-Pw\n").unwrap();
+    let (admin, init) = rppg_hub::security::load_or_init_admin(&dir).unwrap();
+    assert_eq!(init, AdminInit::Migrated);
+    assert!(!dir.join("admin.secret").exists());
+    let json_file = std::fs::read_to_string(dir.join("admin.json")).unwrap();
+    assert!(!json_file.contains("Old-Secret-Pw"));
+    let v: Value = serde_json::from_str(&json_file).unwrap();
+    assert_eq!(v["user"], "admin");
+    assert!(v["salt"].is_string() && v["hash"].is_string() && v["iter"] == 100_000);
+
+    // a hub started on that folder takes the same password
+    let identity = tls::Identity::load_or_create(&dir.join("tls"), "testhost").unwrap();
+    let app = App::new(8);
+    app.sec.configure(SecConfig {
+        devices: Devices::open(&dir.join("rppg.sqlite")).unwrap(),
+        identity,
+        name: "testhub".into(),
+        admin,
+        mqtt: MqttSecrets::load_or_create(&dir).unwrap(),
+        allow_unpaired: false,
+        tls_port: 8443,
+        data_dir: dir.clone(),
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(rppg_hub::serve(l, app));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let c = login_cookie(LOOP, port, "admin", "Old-Secret-Pw").await;
+    assert_eq!(
+        plain(LOOP, port, "GET", "/api/devices", &[("Cookie", &c)], None)
+            .await
+            .status,
+        200
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The technician PIN endpoints (PROTOCOL 15.7): admin only, 4 to 8 digits, only the hash on disk,
@@ -585,7 +884,7 @@ async fn technician_pin_endpoints() {
     let h = start("techpin", false).await;
     let p = h.plain;
     let mut sent = h.app.phone_pin.subscribe();
-    let get = || plain(LOOP, p, "GET", "/api/tech-pin", &[], None);
+    let get = || adm(&h, "GET", "/api/tech-pin");
     assert_eq!(get().await.json(), json!({"set": false}));
     // bad shapes are refused and change nothing
     for bad in ["", "123", "123456789", "12ab", "12 34"] {
@@ -594,7 +893,7 @@ async fn technician_pin_endpoints() {
             p,
             "POST",
             "/api/tech-pin",
-            &[],
+            &[("Cookie", &h.cookie)],
             Some(&json!({"pin": bad})),
         )
         .await;
@@ -607,7 +906,7 @@ async fn technician_pin_endpoints() {
         p,
         "POST",
         "/api/tech-pin",
-        &[],
+        &[("Cookie", &h.cookie)],
         Some(&json!({"pin": "482915"})),
     )
     .await;
@@ -624,13 +923,21 @@ async fn technician_pin_endpoints() {
         p,
         "POST",
         "/api/tech-pin",
-        &[],
+        &[("Cookie", &h.cookie)],
         Some(&json!({"pin": "482915"})),
     )
     .await;
     assert_ne!(sent.try_recv().unwrap()["pin"]["salt"], msg["pin"]["salt"]);
     // clear
-    let r = plain(LOOP, p, "DELETE", "/api/tech-pin", &[], None).await;
+    let r = plain(
+        LOOP,
+        p,
+        "DELETE",
+        "/api/tech-pin",
+        &[("Cookie", &h.cookie)],
+        None,
+    )
+    .await;
     assert_eq!(r.status, 200);
     assert_eq!(sent.try_recv().unwrap(), json!({"pin": null}));
     assert_eq!(get().await.json(), json!({"set": false}));

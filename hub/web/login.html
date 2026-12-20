@@ -57,7 +57,9 @@
   <body>
     <form id="form">
       <h1>rPPG hub</h1>
-      <label for="password">Admin password</label>
+      <label for="user">Username</label>
+      <input id="user" type="text" value="admin" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+      <label for="password">Password</label>
       <input id="password" type="password" autocomplete="current-password" autofocus required />
       <p id="error" role="alert"></p>
       <button id="go" type="submit">Log in</button>
@@ -81,13 +83,20 @@
           const r = await fetch("/api/login", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ password: document.getElementById("password").value }),
+            body: JSON.stringify({
+              user: document.getElementById("user").value.trim(),
+              password: document.getElementById("password").value,
+            }),
           });
           if (r.ok) {
             location.href = target();
             return;
           }
-          error.textContent = r.status === 401 ? "Wrong password." : "Login failed (" + r.status + ").";
+          if (r.status === 401) error.textContent = "Wrong username or password.";
+          else if (r.status === 429) {
+            const w = (await r.json().catch(() => null))?.wait_s;
+            error.textContent = "Too many wrong tries" + (w ? ", wait " + w + " s." : ".");
+          } else error.textContent = "Login failed (" + r.status + ").";
         } catch {
           error.textContent = "Cannot reach the hub.";
         }

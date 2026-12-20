@@ -1,0 +1,35 @@
+# Mosquitto topic rules for the rPPG logins (acl_file syntax, see mosquitto.conf(5)).
+# NOT installed: the broker's owner must agree first. See "Broker topic rules" in kiosk/README.md.
+#
+# Logins are the users of <data>/mqtt.secrets (the hub makes them). With an acl_file a user gets
+# only what is listed; a user without a section gets nothing.
+# Check after installing with:  mosquitto_pub -u phone -P ... -t rppg/ctrl/phone -m '{"unlock_s":300}'
+# (must be refused, the phone must not be able to unlock itself).
+
+# The hub: processing and saving; it publishes rppg/hub/#, rppg/ctrl/phone_pin (retained) and
+# listens to everything the phone and the sensor send.
+user hub
+topic readwrite #
+
+# Management (the pages' MQTT login): settings, study, phone commands such as unlock_s.
+user admin
+topic readwrite #
+
+# Every paired phone shares this login. It may report and may receive commands, but must not
+# publish rppg/ctrl/# (that would let a phone unlock its own settings lock, PROTOCOL 15.7).
+user phone
+topic write rppg/phone/#
+topic write rppg/log
+topic read rppg/ctrl/#
+topic read rppg/hub/hr
+
+# Display (the kiosk page): look only, never publish.
+user display
+topic read rppg/hub/#
+topic read rppg/phone/health
+topic read rppg/ctrl/config
+
+# The ESP32 finger sensor (on hold): sends the reference pulse, receives nothing.
+user esp32
+topic write rppg/ref/#
+topic write rppg/esp32/status

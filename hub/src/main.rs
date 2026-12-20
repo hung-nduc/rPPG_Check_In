@@ -1,5 +1,5 @@
 use clap::Parser;
-use rppg_hub::security::{self, Devices, MqttSecrets, SecConfig};
+use rppg_hub::security::{self, AdminAccount, AdminInit, Devices, MqttSecrets, SecConfig};
 use rppg_hub::{App, Level, discovery, mqtt, tls};
 use tokio::net::TcpListener;
 
@@ -23,10 +23,11 @@ struct Args {
     /// password in `<data>/mqtt.secrets`.
     #[arg(long, env = "RPPG_MQTT_PASSWORD", hide_env_values = true)]
     mqtt_password: Option<String>,
-    /// Password of the management pages. Default: `<data>/admin.secret` (made on first start).
-    #[arg(long, env = "RPPG_ADMIN_PASSWORD", hide_env_values = true)]
-    admin_password: Option<String>,
-    /// Folder for the database, session folders, `tls/`, `mqtt.secrets` and `admin.secret`.
+    /// Set the Management login (user name, and the password read from standard input, twice),
+    /// write `<data>/admin.json` and exit. Restart a running hub afterwards.
+    #[arg(long, value_name = "USER")]
+    set_admin: Option<String>,
+    /// Folder for the database, session folders, `tls/`, `mqtt.secrets` and `admin.json`.
     #[arg(long, default_value = "data")]
     data: std::path::PathBuf,
     /// Run without a broker (receiving and logging only).
@@ -50,6 +51,51 @@ fn port_of(addr: &str, default: u16) -> u16 {
         .unwrap_or(default)
 }
 
+fn first_start_banner(user: &str, password: &str, data: &std::path::Path) -> String {
+    let bar = "=".repeat(66);
+    format!(
+        "{bar}\n FIRST START: management login created\n   username: {user}\n   password: {password}\n \
+         Shown only this once and stored nowhere readable (only its hash).\n \
+         Lost it? Stop the hub and run: rppg-hub --data {} --set-admin {user}\n{bar}",
+        data.display()
+    )
+}
+
+/// `--set-admin <user>`: reads the new password from standard input (twice) and writes the hash.
+/// The password is not hidden while it is typed: that would need a terminal crate. Pipe it in
+/// (`printf 'pw\npw\n' | rppg-hub --set-admin admin`) or clear the screen afterwards.
+fn set_admin(data: &std::path::Path, user: &str) -> anyhow::Result<()> {
+    use std::io::{BufRead, Write};
+    anyhow::ensure!(
+        security::valid_username(user),
+        "the user name must be 1 to 32 letters, digits or . _ - @"
+    );
+    let stdin = std::io::stdin();
+    let read = |prompt: &str| -> anyhow::Result<String> {
+        eprint!("{prompt}");
+        std::io::stderr().flush()?;
+        let mut line = String::new();
+        anyhow::ensure!(stdin.lock().read_line(&mut line)? > 0, "no password given");
+        Ok(line.trim_end_matches(['\r', '\n']).to_string())
+    };
+    let a = read(&format!("New password for {user} (shown as you type): "))?;
+    let b = read("Repeat it: ")?;
+    anyhow::ensure!(a == b, "the two entries differ; nothing was changed");
+    anyhow::ensure!(
+        a.chars().count() >= security::MIN_PASSWORD,
+        "the password must have at least {} characters",
+        security::MIN_PASSWORD
+    );
+    security::save_admin(data, &AdminAccount::new(user, &a))?;
+    // a plaintext leftover would be migrated over this on the next start
+    let _ = std::fs::remove_file(data.join(security::OLD_ADMIN_FILE));
+    eprintln!(
+        "Saved {}. Restart the hub if it is running (this also ends open sessions).",
+        data.join(security::ADMIN_FILE).display()
+    );
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -60,13 +106,20 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     std::fs::create_dir_all(&args.data)?;
+    if let Some(user) = &args.set_admin {
+        return set_admin(&args.data, user);
+    }
 
     // Identity, passwords and paired devices (docs/PROTOCOL.md section 15).
     let host = tls::host_name();
     let name = args.name.clone().unwrap_or_else(|| host.clone());
     let identity = tls::Identity::load_or_create(&args.data.join("tls"), &host)?;
     let mqtt_secrets = MqttSecrets::load_or_create(&args.data)?;
-    let admin_password = security::admin_password(&args.data, args.admin_password.clone())?;
+    let (admin, admin_init) = security::load_or_init_admin(&args.data)?;
+    if let AdminInit::Generated(pw) = &admin_init {
+        // On the console only: not in the log, not on MQTT, not in any file.
+        println!("{}", first_start_banner(&admin.user, pw, &args.data));
+    }
     let tls_config = identity.server_config()?;
     let hub_id = identity.hub_id();
     let tls_port = port_of(&args.listen_tls, 8443);
@@ -80,7 +133,7 @@ async fn main() -> anyhow::Result<()> {
         devices: Devices::open(&args.data.join("rppg.sqlite"))?,
         identity,
         name: name.clone(),
-        admin_password,
+        admin: admin.clone(),
         mqtt: mqtt_secrets,
         allow_unpaired: args.allow_unpaired,
         tls_port,
@@ -93,17 +146,29 @@ async fn main() -> anyhow::Result<()> {
             args.data.join("tls").display()
         ),
     );
-    if args.admin_password.is_some() {
-        app.log(Level::Info, "admin password: from RPPG_ADMIN_PASSWORD");
-    } else {
-        app.log(
-            Level::Info,
+    match admin_init {
+        AdminInit::Existing => {}
+        AdminInit::Migrated => app.log(
+            Level::Warn,
             format!(
-                "admin password: in {}",
-                args.data.join("admin.secret").display()
+                "admin.secret (plaintext) was hashed into {} and deleted; log in as `{}` with the same password",
+                args.data.join(security::ADMIN_FILE).display(),
+                admin.user
             ),
-        );
+        ),
+        AdminInit::Generated(_) => app.log(
+            Level::Info,
+            "first start: the management password was printed once on the console",
+        ),
     }
+    app.log(
+        Level::Info,
+        format!(
+            "management login: user `{}` (hash in {}); reset with --set-admin",
+            admin.user,
+            args.data.join(security::ADMIN_FILE).display()
+        ),
+    );
     app.log(
         Level::Info,
         format!(

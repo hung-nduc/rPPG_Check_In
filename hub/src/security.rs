@@ -2,13 +2,14 @@
 //! The rules are pure functions so tests need no sockets.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use axum::http::{HeaderMap, header};
 use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -142,9 +143,39 @@ pub fn ingest_rule(
     }
 }
 
-/// Management pages and admin APIs: loopback, or a valid session.
-pub fn is_admin(loopback: bool, session_valid: bool) -> bool {
-    loopback || session_valid
+/// What an endpoint asks of its caller (docs/PROTOCOL.md 15.5). There is no loopback exemption:
+/// the Management pages and admin APIs need a session from every address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Anyone who can reach the port (kiosk page and assets, login, `/health`).
+    Open,
+    /// A valid admin session (Management).
+    Admin,
+    /// The pairing QR and code: an admin always; Display (a client on this machine without a
+    /// session) only while pairing is open and Management turned "Also show on the kiosk screen" on.
+    PairingDisplay,
+}
+
+/// The one rule behind every `Access` (pure, so tests need no sockets). `on_kiosk` means pairing
+/// is open and the kiosk was asked to show it.
+pub fn allowed(access: Access, loopback: bool, session_valid: bool, on_kiosk: bool) -> bool {
+    match access {
+        Access::Open => true,
+        Access::Admin => session_valid,
+        Access::PairingDisplay => session_valid || (loopback && on_kiosk),
+    }
+}
+
+/// Which MQTT login `GET /api/broker` hands out: an admin session gets `admin`; the Display role
+/// (a client on this machine without a session) gets the subscribe-only `display`; others nothing.
+pub fn broker_role(loopback: bool, session_valid: bool) -> Option<&'static str> {
+    if session_valid {
+        Some("admin")
+    } else if loopback {
+        Some("display")
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------- sessions
@@ -294,7 +325,8 @@ pub struct MqttSecrets {
     pub users: Vec<(String, String)>,
 }
 
-pub const MQTT_USERS: [&str; 4] = ["hub", "admin", "phone", "esp32"];
+/// `display` is the kiosk page's login: it should only subscribe (kiosk/mosquitto/rppg.acl).
+pub const MQTT_USERS: [&str; 5] = ["hub", "admin", "phone", "esp32", "display"];
 
 impl MqttSecrets {
     pub fn parse(text: &str) -> Self {
@@ -342,23 +374,154 @@ impl MqttSecrets {
     }
 }
 
-/// The admin password: the environment, else `<data>/admin.secret` (made on the first start).
-pub fn admin_password(dir: &Path, from_env: Option<String>) -> Result<String> {
-    if let Some(p) = from_env.filter(|p| !p.is_empty()) {
-        return Ok(p);
-    }
-    let path = dir.join("admin.secret");
-    if let Ok(t) = std::fs::read_to_string(&path) {
-        let t = t.trim().to_string();
-        if !t.is_empty() {
-            return Ok(t);
+// ---------------------------------------------------------------- the Management account
+
+pub const ADMIN_FILE: &str = "admin.json";
+/// The plaintext file of older hubs; read once to migrate, then deleted.
+pub const OLD_ADMIN_FILE: &str = "admin.secret";
+pub const DEFAULT_ADMIN: &str = "admin";
+pub const MIN_PASSWORD: usize = 8;
+
+/// The Management login as stored in `<data>/admin.json`: PBKDF2-HMAC-SHA256 of the password
+/// (same helper and parameters as the technician PIN), never the password itself.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AdminAccount {
+    pub user: String,
+    pub salt: String,
+    pub iter: u32,
+    pub hash: String,
+}
+
+/// 1 to 32 characters: letters, digits and `. _ - @`.
+pub fn valid_username(u: &str) -> bool {
+    (1..=32).contains(&u.len())
+        && u.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_@".contains(&b))
+}
+
+impl AdminAccount {
+    pub fn with_salt(user: &str, password: &str, salt: &[u8; techpin::SALT_LEN]) -> Self {
+        Self {
+            user: user.to_string(),
+            salt: STANDARD.encode(salt),
+            iter: techpin::ITERATIONS,
+            hash: STANDARD.encode(techpin::derive(password, salt, techpin::ITERATIONS)),
         }
     }
+
+    pub fn new(user: &str, password: &str) -> Self {
+        Self::with_salt(user, password, &random_bytes::<{ techpin::SALT_LEN }>())
+    }
+
+    /// Both the user name and the password are compared in constant time, and the hash is
+    /// computed whether or not the name is right, so the answer does not say which one was wrong.
+    pub fn verify(&self, user: &str, password: &str) -> bool {
+        let salt = STANDARD.decode(&self.salt).unwrap_or_default();
+        let h = STANDARD.encode(techpin::derive(password, &salt, self.iter));
+        let (u, p) = (ct_eq(&self.user, user), ct_eq(&h, &self.hash));
+        u & p
+    }
+
+    fn check(&self) -> Result<()> {
+        if !valid_username(&self.user)
+            || !(1000..=10_000_000).contains(&self.iter)
+            || STANDARD.decode(&self.salt).is_err()
+            || STANDARD.decode(&self.hash).is_err()
+        {
+            bail!("{ADMIN_FILE} is not a valid admin record");
+        }
+        Ok(())
+    }
+}
+
+pub fn save_admin(dir: &Path, acct: &AdminAccount) -> Result<()> {
     std::fs::create_dir_all(dir)?;
-    let p = random_alnum(20);
-    crate::tls::write_private(&path, format!("{p}\n").as_bytes())
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(p)
+    let path = dir.join(ADMIN_FILE);
+    crate::tls::write_private(&path, serde_json::to_string(acct)?.as_bytes())
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// How the account came to be at this start.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AdminInit {
+    /// `admin.json` was there.
+    Existing,
+    /// An old plaintext `admin.secret` was hashed into `admin.json` and deleted.
+    Migrated,
+    /// Neither file existed: a random password was made. This is the only time it exists in
+    /// clear; the caller shows it once.
+    Generated(String),
+}
+
+/// Reads `<data>/admin.json`, or makes it: from an old `admin.secret` (migration), or with a new
+/// random password for the user `admin`.
+pub fn load_or_init_admin(dir: &Path) -> Result<(AdminAccount, AdminInit)> {
+    let old = dir.join(OLD_ADMIN_FILE);
+    if let Ok(text) = std::fs::read_to_string(dir.join(ADMIN_FILE)) {
+        let acct: AdminAccount = serde_json::from_str(&text)
+            .with_context(|| format!("reading {}", dir.join(ADMIN_FILE).display()))?;
+        acct.check()?;
+        // a leftover plaintext copy would defeat the hash
+        let _ = std::fs::remove_file(&old);
+        return Ok((acct, AdminInit::Existing));
+    }
+    std::fs::create_dir_all(dir)?;
+    let old_pw = std::fs::read_to_string(&old)
+        .map(|t| t.trim().to_string())
+        .unwrap_or_default();
+    if !old_pw.is_empty() {
+        let acct = AdminAccount::new(DEFAULT_ADMIN, &old_pw);
+        save_admin(dir, &acct)?;
+        std::fs::remove_file(&old).with_context(|| format!("deleting {}", old.display()))?;
+        return Ok((acct, AdminInit::Migrated));
+    }
+    let pw = random_alnum(20);
+    let acct = AdminAccount::new(DEFAULT_ADMIN, &pw);
+    save_admin(dir, &acct)?;
+    Ok((acct, AdminInit::Generated(pw)))
+}
+
+/// Wrong logins from one address before it must wait, and how long.
+pub const LOGIN_MAX_WRONG: u32 = 5;
+pub const LOGIN_LOCK_MS: i64 = 60_000;
+/// A count of wrong logins is forgotten after this long without another.
+const LOGIN_FORGET_MS: i64 = 600_000;
+
+fn norm_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(a) => a.to_ipv4_mapped().map_or(IpAddr::V6(a), IpAddr::V4),
+        v4 => v4,
+    }
+}
+
+/// Per-address brake on password guessing: 5 wrong logins lock that address for 60 s.
+#[derive(Default)]
+pub struct LoginLimiter {
+    /// address -> (wrong so far, locked until, last wrong), in ms
+    map: HashMap<IpAddr, (u32, i64, i64)>,
+}
+
+impl LoginLimiter {
+    /// Milliseconds this address still has to wait, if it is locked.
+    pub fn wait_ms(&self, ip: IpAddr, now_ms: i64) -> Option<i64> {
+        let (_, until, _) = *self.map.get(&norm_ip(ip))?;
+        (until > now_ms).then_some(until - now_ms)
+    }
+
+    pub fn failed(&mut self, ip: IpAddr, now_ms: i64) {
+        self.map
+            .retain(|_, (_, until, last)| *until > now_ms || now_ms - *last < LOGIN_FORGET_MS);
+        let e = self.map.entry(norm_ip(ip)).or_insert((0, 0, now_ms));
+        e.0 += 1;
+        e.2 = now_ms;
+        if e.0 >= LOGIN_MAX_WRONG {
+            *e = (0, now_ms + LOGIN_LOCK_MS, now_ms);
+        }
+    }
+
+    pub fn succeeded(&mut self, ip: IpAddr) {
+        self.map.remove(&norm_ip(ip));
+    }
 }
 
 // ---------------------------------------------------------------- the whole
@@ -367,7 +530,8 @@ pub fn admin_password(dir: &Path, from_env: Option<String>) -> Result<String> {
 pub struct SecConfig {
     pub identity: Identity,
     pub name: String,
-    pub admin_password: String,
+    /// The Management login (hash only).
+    pub admin: AdminAccount,
     pub mqtt: MqttSecrets,
     pub devices: Devices,
     pub allow_unpaired: bool,
@@ -383,6 +547,7 @@ pub struct Security {
     tech_pin: Mutex<Option<PinRecord>>,
     pub pairing: Mutex<Pairing>,
     sessions: Mutex<Sessions>,
+    limiter: Mutex<LoginLimiter>,
     /// Device ids revoked now, for live `/ingest` links to close on.
     pub revoked: broadcast::Sender<i64>,
 }
@@ -394,6 +559,7 @@ impl Default for Security {
             tech_pin: Mutex::new(None),
             pairing: Mutex::new(Pairing::default()),
             sessions: Mutex::new(Sessions::default()),
+            limiter: Mutex::new(LoginLimiter::default()),
             revoked: broadcast::channel(16).0,
         }
     }
@@ -447,8 +613,23 @@ impl Security {
         self.pairing.lock().unwrap().on_kiosk(now_ms)
     }
 
-    pub fn check_password(&self, given: &str) -> bool {
-        self.cfg().is_some_and(|c| ct_eq(&c.admin_password, given))
+    /// Is this the Management user name and password? (100 000 PBKDF2 rounds: call it off the
+    /// async threads.)
+    pub fn check_login(&self, user: &str, password: &str) -> bool {
+        self.cfg().is_some_and(|c| c.admin.verify(user, password))
+    }
+
+    /// How long this address must wait before its next login attempt, if it is locked.
+    pub fn login_wait_ms(&self, ip: IpAddr, now_ms: i64) -> Option<i64> {
+        self.limiter.lock().unwrap().wait_ms(ip, now_ms)
+    }
+
+    pub fn login_failed(&self, ip: IpAddr, now_ms: i64) {
+        self.limiter.lock().unwrap().failed(ip, now_ms);
+    }
+
+    pub fn login_succeeded(&self, ip: IpAddr) {
+        self.limiter.lock().unwrap().succeeded(ip);
     }
 
     pub fn login(&self, now_ms: i64) -> String {
@@ -603,10 +784,25 @@ mod tests {
     }
 
     #[test]
-    fn management_rule_and_loopback() {
-        assert!(is_admin(true, false));
-        assert!(is_admin(false, true));
-        assert!(!is_admin(false, false));
+    fn access_rules_have_no_loopback_exemption() {
+        use Access::*;
+        // Management: a session, from any address
+        assert!(!allowed(Admin, true, false, false));
+        assert!(!allowed(Admin, true, false, true));
+        assert!(!allowed(Admin, false, false, false));
+        assert!(allowed(Admin, true, true, false));
+        assert!(allowed(Admin, false, true, false));
+        // Display: only from this machine and only while Management shows the pairing there
+        assert!(allowed(PairingDisplay, true, false, true));
+        assert!(!allowed(PairingDisplay, true, false, false));
+        assert!(!allowed(PairingDisplay, false, false, true));
+        assert!(allowed(PairingDisplay, false, true, false));
+        assert!(allowed(Open, false, false, false));
+        // MQTT login by role
+        assert_eq!(broker_role(true, true), Some("admin"));
+        assert_eq!(broker_role(false, true), Some("admin"));
+        assert_eq!(broker_role(true, false), Some("display"));
+        assert_eq!(broker_role(false, false), None);
         assert!(crate::shown::is_loopback("127.0.0.1".parse().unwrap()));
         assert!(crate::shown::is_loopback("::1".parse().unwrap()));
         assert!(crate::shown::is_loopback(
@@ -615,23 +811,126 @@ mod tests {
         assert!(!crate::shown::is_loopback("192.168.88.10".parse().unwrap()));
     }
 
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rppg-adm-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn admin_account_hash_and_verify() {
+        let salt = [7u8; techpin::SALT_LEN];
+        let a = AdminAccount::with_salt("admin", "correct horse", &salt);
+        assert!(a.verify("admin", "correct horse"));
+        assert!(!a.verify("admin", "correct horsE"));
+        assert!(!a.verify("root", "correct horse"));
+        assert!(!a.verify("", ""));
+        let text = serde_json::to_string(&a).unwrap();
+        assert!(!text.contains("correct horse"));
+        assert_eq!(a.iter, 100_000);
+        // fresh salts
+        assert_ne!(
+            AdminAccount::new("a", "pw").salt,
+            AdminAccount::new("a", "pw").salt
+        );
+        assert!(valid_username("admin") && valid_username("Dr.Lee-2@lab"));
+        for bad in ["", "a b", "x:y", &"a".repeat(33), "é"] {
+            assert!(!valid_username(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn first_start_makes_a_hashed_account() {
+        let dir = tmp("first");
+        let (a, init) = load_or_init_admin(&dir).unwrap();
+        let AdminInit::Generated(pw) = init else {
+            panic!("expected a generated password")
+        };
+        assert_eq!(pw.len(), 20);
+        assert_eq!(a.user, "admin");
+        assert!(a.verify("admin", &pw));
+        let file = std::fs::read_to_string(dir.join(ADMIN_FILE)).unwrap();
+        assert!(!file.contains(&pw), "the password is not on disk");
+        assert!(!dir.join(OLD_ADMIN_FILE).exists());
+        // the second start reads it back and makes no new password
+        let (b, init) = load_or_init_admin(&dir).unwrap();
+        assert_eq!(init, AdminInit::Existing);
+        assert_eq!(a, b);
+        // a broken file is an error, not a silent reset
+        std::fs::write(dir.join(ADMIN_FILE), "{").unwrap();
+        assert!(load_or_init_admin(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_plaintext_secret_is_migrated_and_deleted() {
+        let dir = tmp("migrate");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(OLD_ADMIN_FILE), "OldPassw0rd\n").unwrap();
+        let (a, init) = load_or_init_admin(&dir).unwrap();
+        assert_eq!(init, AdminInit::Migrated);
+        assert!(a.verify("admin", "OldPassw0rd"));
+        assert!(!dir.join(OLD_ADMIN_FILE).exists());
+        assert!(dir.join(ADMIN_FILE).exists());
+        assert!(
+            !std::fs::read_to_string(dir.join(ADMIN_FILE))
+                .unwrap()
+                .contains("OldPassw0rd")
+        );
+        // a stale plaintext copy next to an admin.json is removed too
+        std::fs::write(dir.join(OLD_ADMIN_FILE), "x").unwrap();
+        assert_eq!(load_or_init_admin(&dir).unwrap().1, AdminInit::Existing);
+        assert!(!dir.join(OLD_ADMIN_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn five_wrong_logins_lock_an_address_for_a_minute() {
+        let mut l = LoginLimiter::default();
+        let ip: IpAddr = "192.168.88.5".parse().unwrap();
+        let other: IpAddr = "192.168.88.6".parse().unwrap();
+        for i in 0..4 {
+            l.failed(ip, 1000 + i);
+            assert_eq!(l.wait_ms(ip, 1000 + i), None);
+        }
+        l.failed(ip, 1004);
+        assert_eq!(l.wait_ms(ip, 1004), Some(LOGIN_LOCK_MS));
+        assert_eq!(l.wait_ms(ip, 1004 + LOGIN_LOCK_MS - 1), Some(1));
+        assert_eq!(l.wait_ms(ip, 1004 + LOGIN_LOCK_MS), None);
+        assert_eq!(l.wait_ms(other, 1005), None, "another address is not held");
+        // a right login clears the count; an IPv4-mapped address is the same peer
+        l.failed(other, 0);
+        l.succeeded("::ffff:192.168.88.6".parse().unwrap());
+        for i in 0..4 {
+            l.failed(other, 2000 + i);
+        }
+        assert_eq!(l.wait_ms(other, 2004), None);
+        // old wrong logins are forgotten
+        l.failed(other, 2004 + LOGIN_FORGET_MS + 1);
+        assert_eq!(l.wait_ms(other, 2004 + LOGIN_FORGET_MS + 1), None);
+    }
+
     #[test]
     fn secrets_files() {
-        let dir = std::env::temp_dir().join(format!("rppg-sec-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = tmp("secrets");
         let a = MqttSecrets::load_or_create(&dir).unwrap();
         for u in MQTT_USERS {
             assert_eq!(a.password(u).unwrap().len(), 24);
         }
+        assert!(a.password("display").is_some());
         let b = MqttSecrets::load_or_create(&dir).unwrap();
         assert_eq!(a.password("hub"), b.password("hub"));
-        let p = admin_password(&dir, None).unwrap();
-        assert_eq!(p.len(), 20);
-        assert_eq!(admin_password(&dir, None).unwrap(), p);
-        assert_eq!(
-            admin_password(&dir, Some("fromenv".into())).unwrap(),
-            "fromenv"
-        );
+        // an older file without `display` gets one added, the others stay
+        let old: String = a
+            .users
+            .iter()
+            .filter(|(u, _)| u != "display")
+            .map(|(u, p)| format!("{u}:{p}\n"))
+            .collect();
+        std::fs::write(dir.join("mqtt.secrets"), old).unwrap();
+        let c = MqttSecrets::load_or_create(&dir).unwrap();
+        assert_eq!(c.password("phone"), a.password("phone"));
+        assert!(c.password("display").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
