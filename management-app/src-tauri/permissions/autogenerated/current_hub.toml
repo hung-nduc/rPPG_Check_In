@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-current-hub"
+description = "Enables the current_hub command without any pre-configured scope."
+commands.allow = ["current_hub"]
+
+[[permission]]
+identifier = "deny-current-hub"
+description = "Denies the current_hub command without any pre-configured scope."
+commands.deny = ["current_hub"]

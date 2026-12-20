@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-close-me"
+description = "Enables the close_me command without any pre-configured scope."
+commands.allow = ["close_me"]
+
+[[permission]]
+identifier = "deny-close-me"
+description = "Denies the close_me command without any pre-configured scope."
+commands.deny = ["close_me"]

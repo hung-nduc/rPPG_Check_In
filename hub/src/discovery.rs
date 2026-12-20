@@ -20,6 +20,8 @@ pub struct Announce {
     pub http: u16,
     pub mqtt: u16,
     pub mqtts: u16,
+    /// MQTT over WebSocket over TLS (the Management app's pinned connection).
+    pub wss: u16,
 }
 
 /// The TXT records.
@@ -30,6 +32,7 @@ pub fn txt(a: &Announce, pairing: bool) -> Vec<(String, String)> {
         ("http".into(), a.http.to_string()),
         ("mqtt".into(), a.mqtt.to_string()),
         ("mqtts".into(), a.mqtts.to_string()),
+        ("wss".into(), a.wss.to_string()),
         ("pair".into(), if pairing { "1" } else { "0" }.into()),
     ]
 }
@@ -244,6 +247,7 @@ mod tests {
             http: 8080,
             mqtt: 1883,
             mqtts: 8883,
+            wss: 9443,
         }
     }
 
@@ -256,6 +260,7 @@ mod tests {
         assert_eq!(get("http"), "8080");
         assert_eq!(get("mqtt"), "1883");
         assert_eq!(get("mqtts"), "8883");
+        assert_eq!(get("wss"), "9443");
         assert_eq!(get("pair"), "0");
         let t = txt(&sample(), true);
         assert!(t.contains(&("pair".into(), "1".into())));
@@ -343,6 +348,7 @@ mod network_tests {
             http: 8080,
             mqtt: 1883,
             mqtts: 8883,
+            wss: 9443,
         };
         let d = start(app.clone(), a.clone()).unwrap();
         let browser = ServiceDaemon::new().unwrap();

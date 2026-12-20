@@ -155,6 +155,19 @@ Check on the kiosk with the controller (not done yet, nothing was run there):
 - With a keyboard or phone on the same Wi-Fi, `http://<kiosk-ip>:8080/kiosk` redirects to
   `/display-setup` and its data calls are refused.
 
+## Broker ports
+
+| Port | What | Who |
+| --- | --- | --- |
+| 1883 | MQTT | hub, laptop tools |
+| 9001 | MQTT over WebSocket, plain | the kiosk page; Management in a browser (the unencrypted fallback) |
+| 8883 | MQTT over TLS, hub certificate | phones |
+| **9443** | MQTT over WebSocket over TLS, hub certificate | the Management app (it pins the fingerprint); announced as `wss` in the mDNS TXT records and as `wss_port` by `/api/broker` |
+
+9443 is new: it needs `mosquitto.conf` and `rppg-mosquitto.container` from this folder on the
+kiosk (re-run `mosquitto/setup-broker.sh`, which restarts the broker). Until then the Management
+app loads its pages but shows the broker as unreachable. Not deployed yet.
+
 ## Broker topic rules (not installed)
 
 `mosquitto/rppg.acl` limits what each broker login may do: `phone` may publish only

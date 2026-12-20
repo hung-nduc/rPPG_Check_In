@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rPPG Management</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <!-- picker -->
+    <main id="picker" hidden>
+      <h1>Choose the hub</h1>
+      <p class="muted" id="current"></p>
+      <section id="choose">
+        <h2>Hubs on this network</h2>
+        <div class="row">
+          <button id="scan">Scan again</button>
+          <span id="scanning" class="muted"></span>
+        </div>
+        <ul id="found" class="list"></ul>
+        <h2>Or type an address</h2>
+        <form id="manual" class="row">
+          <input id="addr" placeholder="plutoniumhost.local:8443" autocomplete="off" spellcheck="false" />
+          <button type="submit">Connect</button>
+        </form>
+        <p class="error" id="chooseError"></p>
+      </section>
+      <section id="verify" hidden>
+        <h2>Compare the fingerprint</h2>
+        <p>
+          This hub presents the certificate below. Look at the <b>Display setup page on the kiosk
+          screen</b> (or the hub's console log, line "hub id") and check that the numbers are the
+          same.
+        </p>
+        <div id="short" class="big"></div>
+        <div id="groups" class="groups"></div>
+        <p class="muted small">Full fingerprint: <span id="full" class="mono"></span></p>
+        <p class="muted small" id="idNote"></p>
+        <p class="error" id="verifyError"></p>
+        <div class="row">
+          <button id="trust" class="primary">They match: trust this hub</button>
+          <button id="back">Back</button>
+        </div>
+        <p class="muted small">
+          If they differ, press Back. A hub that is not yours could be answering. After you trust a
+          hub, the app talks only to the device with exactly this certificate.
+        </p>
+      </section>
+    </main>
+
+    <!-- about -->
+    <main id="about" hidden>
+      <h1>rPPG Management</h1>
+      <p class="muted">Version <span id="ver"></span></p>
+      <p>
+        The hub's Management pages in a window whose connection to the hub is encrypted and
+        pinned to one certificate.
+      </p>
+      <h2>Hub</h2>
+      <p id="aboutHub"></p>
+      <div id="aboutPin" hidden>
+        <div class="groups" id="aboutGroups"></div>
+        <p class="muted small">Pinned SHA-256 fingerprint of the hub's certificate.</p>
+      </div>
+      <p class="muted small">Local proxy: <span id="aboutProxy" class="mono"></span></p>
+      <div class="row"><button id="aboutClose">Close</button></div>
+    </main>
+
+    <!-- plain -->
+    <main id="plain" hidden>
+      <h1>Open in browser</h1>
+      <div class="warn">
+        <b>Not encrypted.</b> The browser will use the hub's plain HTTP address. The Management
+        password, the pages and the live readings cross the Wi-Fi in clear, and anyone on the
+        network can read them. Use it only if this app cannot connect.
+      </div>
+      <div class="row">
+        <button id="plainGo" class="danger">Open anyway</button>
+        <button id="plainCancel">Cancel</button>
+      </div>
+      <p class="error" id="plainError"></p>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>

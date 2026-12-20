@@ -16,7 +16,7 @@ development plan's table and need an explicit yes or no.
 | Frames | `ws://<hub>:8080/ingest` (USB baseline: `adb reverse tcp:8080 tcp:8080`, then `ws://127.0.0.1:8080/ingest`) | Binary frame messages, phone to hub; text time pings both ways |
 | MQTT | `<hub>:1883` (MQTT 3.1.1), browsers on `ws://<hub>:9001` | Commands, results, health, finger sensor, status, logs |
 | Web | `http://<hub>:8080/` | Kiosk page `/kiosk`, admin page `/admin`, diagnostics pages **(proposed)**: `/signal` (signal quality, SNR, method and window) and `/system` (devices, models, tests, camera, network; today's `/diagnostics`), session downloads |
-| Secure port | `https://<hub>:8443/` and `wss://<hub>:8443/` **(proposed)** | The same routes over TLS with the hub's own certificate, pinned by the phone at pairing (section 15); `/api/pair` only here |
+| Secure port | `https://<hub>:8443/` and `wss://<hub>:8443/` **(proposed)** | The same routes over TLS with the hub's own certificate, pinned by the phone at pairing and by the Management app (section 15); `/api/pair` only here |
 | Discovery | mDNS `_rppg._tcp.local.` **(proposed)** | The hub announces itself; section 15 |
 | Camera picture | `ws://<hub>:8080/picture` **(proposed)** | Hub to web pages only: the kiosk's camera zone and the laptop preview, under the rule of section 11 |
 
@@ -592,6 +592,7 @@ Deleting `<data>/tls/` makes a new identity, after which every phone must pair a
 | 8080 (HTTP, ws) | kiosk page, management pages, `/picture`, `/api/*` except pairing, `/ingest` | `/ingest` from loopback only (fake phone, tests); `/picture` pictures to loopback with a display token or a session, and to others while the preview is on; the rest as in 15.5 |
 | 8443 (HTTPS, wss) | everything on 8080, plus `POST /api/pair` | phones (paired ones for `/ingest`), browsers that accept the certificate |
 | 1883 / 9001 (MQTT, MQTT over ws) | broker | with a broker login (15.4) |
+| 9443 (MQTT over wss) | broker, same certificate as the hub | the Management app, pinned (15.9) |
 | 8883 (MQTT over TLS) | broker, same certificate as the hub | phones |
 
 `--allow-unpaired` (off by default) lets any peer use `/ingest` on either port, for debugging.
@@ -599,7 +600,7 @@ Deleting `<data>/tls/` makes a new identity, after which every phone must pair a
 ### 15.3 mDNS
 
 Service type `_rppg._tcp.local.`, instance name = the hub's name (`--name`, default the host
-name), port 8443, TXT records: `v=1`, `id=<hub id>`, `http=8080`, `mqtt=1883`, `mqtts=8883`,
+name), port 8443, TXT records: `v=1`, `id=<hub id>`, `http=8080`, `mqtt=1883`, `mqtts=8883`, `wss=9443`,
 `pair=1` while pairing is open else `pair=0`. `--no-mdns` turns it off. mDNS is not trusted: it
 only finds candidates; the pinned fingerprint decides.
 
@@ -690,7 +691,8 @@ comment at the top of that file.
 - **Broker logins:** `hub`, `admin`, `phone` (shared by paired phones), `display` (the kiosk page, paired;
   it only subscribes) and `esp32`, with passwords made on the first start in `<data>/mqtt.secrets`
   (mode 600; an older file gets `display` added). `GET /api/broker` returns
-  `{"ws_url":"ws://<host>:9001","user":"admin"|"display","password":...}`. Topic rules per login
+  `{"ws_url":"ws://<host>:9001","wss_port":9443,"user":"admin"|"display","password":...}`
+  (`wss_port`: the broker's MQTT-over-WebSocket-over-TLS port, 15.9). Topic rules per login
   are in `kiosk/mosquitto/rppg.acl` (not installed; section 15.7 and docs/SECURITY.md). The dev
   broker (`dev_broker --lan --data <data>`, rumqttd 0.20) checks logins only; that version has no
   per-topic rules, so until Mosquitto's ACL is installed any login can publish anywhere.
@@ -839,3 +841,28 @@ confirmed it on the screen, requests display pairing there, and the kiosk page i
 and talks to, that hub with a token the local hub keeps in its data folder. None of it exists: the
 list shows other hubs but `POST /api/display/request` for one answers 501, and nothing leaves the
 machine.
+
+### 15.9 Management app (pinned TLS) **(proposed)**
+
+`management-app/` is a Tauri program for the laptop: the Management pages in a window whose
+connection to the hub is only TLS pinned to the hub's certificate (docs/SECURITY.md). The hub
+serves it nothing special; it is an ordinary Management client on the TLS port.
+
+- **Hub side.** The 8443 listener serves the same routes as 8080 (login, `/admin`, `/experiments`,
+  `/signal`, `/system`, the APIs, `/picture`; `tests/security_e2e.rs`, `management_works_over_tls`).
+  The cookie `rppg_session` has no `Secure` flag, so it works on both ports. The broker adds
+  `listener 9443` (protocol websockets, the hub's certificate and key, `kiosk/mosquitto/`), announced
+  as TXT `wss=9443` and as `wss_port` of `GET /api/broker`.
+- **First run.** The app lists hubs from mDNS (or takes `address:port`), connects to the TLS port,
+  reads the leaf certificate and shows its fingerprint; the person compares it with the one on the
+  kiosk's Display setup page (or the hub's console) and confirms. A TXT `id` that is not the start
+  of the certificate's fingerprint is refused. The choice `{name, host, port, fingerprint}` is
+  stored; later connections accept exactly that certificate (SHA-256 of the DER leaf; no name or
+  expiry check, handshake signature checked) and a different one is refused with a warning page.
+- **Local proxy.** The window loads `http://127.0.0.1:<random port>/`. The proxy forwards HTTP to
+  `https://<host>:8443` (Host, Origin and Referer rewritten, the app's own cookie removed,
+  `Set-Cookie` without `Domain` and `Secure`, `Location` to the hub made relative), `/picture`
+  to `wss://<host>:8443/picture`, and `/mqtt` to `wss://<host>:9443`. It rewrites `ws_url` in the
+  `/api/broker` answer to `ws://127.0.0.1:<port>/mqtt`, so the pages are unchanged. Only
+  loopback peers with `Host: 127.0.0.1:<port>` and the cookie `rppg_app=<run secret>` (set by a
+  one-time start URL) are served; `GET /__app` answers `{"app":true,...}`.

@@ -19,15 +19,17 @@ Four services, and who may use what:
 | --- | --- | --- |
 | **Hub** | Processing, saving, managing: receives frames, computes heart rate, stores sessions, pairs phones, serves the pages and the API | The kiosk PC. During development: the laptop |
 | **Display** | The kiosk screen: a browser at `/kiosk` with no keyboard, so no login; it is **paired** once with a code (below) and then proves itself with a token in a cookie | The kiosk PC (shares the machine with the Hub). During development: a browser on the laptop |
-| **Management** | Staff's browser pages (`/admin`, `/experiments`, `/signal`, `/system`): sessions, settings, pairing, devices, the technician PIN | A laptop. Connects to the Hub by IP and port and logs in with a user name and password. During development: the same laptop as the Hub |
+| **Management** | Staff's browser pages (`/admin`, `/experiments`, `/signal`, `/system`): sessions, settings, pairing, devices, the technician PIN | A laptop, in the **Management app** (`management-app/`, pinned TLS; step 8 below) or, as an unencrypted fallback, a browser on `http://<hub>:8080`. Logs in with a user name and password. During development: the same laptop as the Hub |
 | **Phone camera** | Sends frames and its own readings | Pairs by the QR shown by Management (or by Display when Management ticks "Also show on the kiosk screen") |
 
 **The setup procedure** (the design, in this order, each step needs the one before):
 
 1. **Hub first.** Start the Hub. On its first start it makes its certificate and prints the
    Management password once on its console.
-2. **Management links to the Hub.** Open the Hub's address in the laptop's browser and log in
-   with the user name and password.
+2. **Management links to the Hub.** In the Management app, choose the Hub from the list (mDNS) or
+   type its address, compare the fingerprint the app shows with the one on the kiosk screen's
+   Display setup page (or the Hub's console log), confirm, and log in with the user name and
+   password. (Fallback: the Hub's address in the laptop's browser, unencrypted.)
 3. **Management adds the Display.** The screen opens its setup page (a first boot lands there:
    `/kiosk` sends an unpaired screen to `/display-setup`), the person chooses the Hub from the list
    the screen found, and the screen shows a one-time 6-digit code and the Hub's fingerprint. In
@@ -49,6 +51,7 @@ remove) from the System page; neither of them pairs itself.
 | Pairing QR and code | only while pairing is open and Management ticked "Also show on the kiosk screen" | no | always, on the System page | scans it | no |
 | Devices, displays, technician PIN, open and close pairing, settings, studies | no (it can only leave its own pairing) | no | yes | no | no |
 | `/ingest` frames | no | no | no | yes (token) | no |
+| Connection to the Hub | loopback, plain | loopback, plain | **Management app: TLS pinned to the approved certificate, nothing in clear**; browser fallback: plain HTTP and ws | TLS pinned by the QR (8443, 8883) | none |
 
 There is no exemption for the machine the Hub runs on: Management needs the login on the
 laptop and on the kiosk PC alike, and the Display needs its token there too. A process on the
@@ -140,11 +143,34 @@ anything on the internet (the system has no port forwarding and no cloud service
    on another machine is designed (the local Hub acts as the screen's agent over pinned TLS,
    the fingerprint pinned only after the human confirmed it) but not built.
 
+8. **Management app: pinned TLS through a local proxy** (T1 and T2 for the laptop). A browser would
+   show a certificate warning for the Hub's self-signed certificate, so the Management pages used
+   plain HTTP and ws. The app (Tauri, `management-app/`) removes that: it connects to the Hub's TLS
+   port (8443) and accepts only the certificate whose SHA-256 fingerprint the person approved on
+   first run, the same pinning as the phone. The approval is a **numeric comparison**: the app
+   shows the fingerprint it received, the kiosk screen (Display setup page) or the Hub console
+   shows the Hub's own, and the person checks that they are equal (a Hub id announced over mDNS
+   that disagrees with the certificate is refused outright). Later, any other certificate gets a
+   full-screen warning with no "continue anyway". The window does not talk TLS itself: it loads
+   `http://127.0.0.1:<random port>` from a proxy inside the app, which forwards HTTP, `/picture`
+   and the MQTT WebSocket (to a new TLS WebSocket listener on the broker, port 9443, same
+   certificate) over the pinned connection and rewrites cookies and redirects. The only plain
+   hop is inside the laptop. The proxy serves loopback peers only, and only those that carry a
+   random per-run secret in a cookie, set by a one-time start URL that only the app knows, so
+   other programs on the laptop cannot use it; the `Host` and `Origin` checks stop web pages in a
+   browser. **IPC isolation:** the hub's pages are remote content, so they run in a window with no
+   Tauri capability at all (verified: every app command and window API is refused for them), the
+   window may not navigate away from the proxy, and the app's own commands (picking and pinning a
+   hub) are allowed only for the app's own pages. A compromised page can therefore use the
+   Management session it already has, but it cannot reach the file system, the pin or other
+   sites. Switching hubs clears the window's cookies.
+
 ## What it does not protect (limits to state in the report)
 
 | Limit | Why it was accepted | Next step |
 | --- | --- | --- |
-| The management pages and the browser's MQTT connection are plain HTTP and ws on the LAN, so the admin password and page traffic can be read on the Wi-Fi (T1 for the laptop) | A self-signed certificate makes every browser show a warning; the laptop is on the private AP protected by WPA2, and the pages carry no face pictures to other machines (PROTOCOL section 11) | Serve the pages on 8443 and install the hub's certificate on the laptop once, or use a Tailscale tunnel |
+| Only the **browser fallback** to Management is plain HTTP and ws on the LAN, so a password typed there and the page traffic can be read on the Wi-Fi (T1 for the laptop); the Management app does not have this limit. The kiosk page (on the kiosk PC, loopback) still uses plain ws:9001, and the broker's plain listeners 1883 and 9001 stay open on the LAN for the Hub's own tools and the ESP32 | A self-signed certificate makes every browser show a warning; the laptop is on the private AP protected by WPA2, and the pages carry no face pictures to other machines (PROTOCOL section 11). The app warns before it opens the fallback | Use the app; close 9001 to the LAN (bind it to loopback) and move the remaining clients to TLS |
+| The Management app is a prototype installer: unsigned (Windows SmartScreen warns), no auto-update, Windows only. The pin lives in a file in the user's profile (`hub.json`), so anyone who can write that file can pin another hub | A course project with one laptop; the file holds no secret, and the first-run comparison is repeated by Change hub | Signed installer from a code-signing certificate, updates through the hospital's software management, the pin in a protected store or enrolled by IT |
 | Paired phones share one MQTT login (`phone`), so revoking a phone closes its frame link but not its MQTT access | Per-device broker logins need the hub to rewrite Mosquitto's password file and reload it | Per-device MQTT logins, or MQTT through the hub |
 | Code-only pairing (no QR) trusts the first certificate it sees, checked only by comparing 8 characters by eye | It is the fallback for a phone without a working camera | Use the QR code |
 | While pairing is open, anyone who can see the System page's QR (or the kiosk's, if staff turned it on) for two minutes can pair | The QR is on the admin's own screen by default; the kiosk display is opt-in and ends with the window | A PIN entered on the laptop as a second factor |
@@ -156,7 +182,7 @@ anything on the internet (the system has no port forwarding and no cloud service
 | An unpaired screen on the Hub's machine can ask for display pairing and gets a code (not data); 4 requests wait at most, each lasts 5 minutes | The code is not a secret to a person at that screen; approving still needs the Management password | A button on the System page that opens display pairing for two minutes, as for phones |
 | Display pairing to a hub on another machine is not built: the list shows such hubs (from mDNS, which is not authenticated) and choosing one says so | The kiosk page would have to load from, and send its token to, the other hub, and the local Hub would need a pinned TLS client; none of that is needed while the Hub and the Display share a PC | Pinned-TLS client in the Hub, token stored in its data folder, kiosk page served by the chosen hub |
 | Chromium writes its cookie file a few seconds after the cookie is set and on a clean exit, so cutting the power right after pairing may lose it | Rare, and the fix is to pair again | Wait a minute after pairing before cutting power |
-| The Management password is typed on plain HTTP and is not hidden by `--set-admin`, and there is one shared account | A private WPA2 network, a small team, and the first limit above | Per-person accounts; TLS for the pages |
+| The Management password is not hidden as it is typed by `--set-admin`, and there is one shared account (typed on plain HTTP only in the browser fallback) | A private WPA2 network, a small team, and the first limit above | Per-person accounts |
 | Session files and face pictures on the hub's disk are not encrypted | Physical access is out of scope | Disk encryption on the kiosk PC |
 
 ## Decisions
@@ -175,6 +201,10 @@ anything on the internet (the system has no port forwarding and no cloud service
 | 2026-12-20 | The Chromium profile of the kiosk is persistent (no `--incognito`); a game controller drives the setup page | The cookie must survive a reboot; a controller stands in for a touchscreen in the demo, and a controller needs the Gamepad API, so no extra software |
 | 2026-12-20 | Pairing with a hub on another machine is not built | The kiosk page would have to be served by, and speak to, that hub; the list shows such hubs so the design is visible |
 | 2026-12-20 | The hub is set up at its console (SSH or keyboard), not through a web setup page; only the admin password is set there, everything after goes through Management | The console is the root of trust: a web "first setup" page on a fresh hub would let the first person on the network become admin. Cost: installing needs SSH and a terminal, which suits a technician-installed kiosk, not a consumer product |
+| 2026-12-20 | Management gets a dedicated Tauri app that reaches the Hub only over pinned TLS, through a local proxy (supersedes "Plain HTTP for the management pages", which stays only as the browser fallback) | A browser cannot pin a self-signed certificate without a warning or an install on the laptop, and Management is where the password and the heart-rate data move. A webview that talks plain HTTP to a loopback proxy keeps the hub's pages unchanged and puts the whole TLS decision in a few hundred lines of Rust, the same pinning as the phone; the cost is one more program to install |
+| 2026-12-20 | The proxy rewrites the `ws_url` in `/api/broker` instead of the pages knowing about the app | The hub's pages stay identical for browser, kiosk and app; nothing in them has to detect the app, and the broker login still comes from the hub's session check |
+| 2026-12-20 | The hub's pages run in a window with no Tauri capability; the app's own pages (picker, About) are separate windows with the commands | Remote content must not reach the pin, the file system or the shell, so even a script injected into a page can only do what its session allows |
+| 2026-12-20 | First run: numeric comparison of the fingerprint (app against kiosk screen or Hub console), no trust on first use without a person | The same reasoning as Display pairing: a human compares two numbers derived from the Hub's key, which exposes a Hub that is not the one the person means |
 
 ## From prototype to deployment
 
@@ -188,7 +218,7 @@ What this project builds, and what a system deployed in a hospital would use ins
 | Device identity | Hub certificate pinned by QR (phone) or numeric comparison (Display); per-device tokens, revocable | simplified | Certificates from the hospital's own certificate authority; devices enrolled through a management system |
 | Phone lock-down | Settings lock with remote unlock and technician PIN; Android App pinning by hand | simplified | Mobile device management (for example Android Enterprise or Samsung Knox): one-app kiosk mode, settings and USB locked, updates pushed, remote wipe |
 | Network | Private Wi-Fi AP (WPA2 password); broker logins with per-topic rules | simplified | Separate medical-device network (VLAN with firewall rules); devices admitted by certificate (802.1X) instead of a shared password |
-| Management traffic | Plain HTTP and WebSocket on the private AP | simplified | TLS everywhere with certificates the browsers already trust |
+| Management traffic | Management app: pinned TLS (page, API, MQTT WebSocket, camera picture) through a local proxy; the browser fallback is still plain HTTP and ws | built for the app, simplified | TLS everywhere with certificates the browsers already trust (the hospital's own CA), no plain ports, a signed and centrally deployed client |
 | Audit | Events on `rppg/log` and the hub's console log | simplified | Central, tamper-evident audit log of who did what and when, kept for a set period and monitored |
 | Patient data | Recordings in SQLite on the kiosk, no patient names | simplified | Encrypted at rest, retention rules, results sent to the patient record (HL7 or FHIR); consent and data-protection law (for example GDPR, Vietnam's Decree 13/2023) |
 | Updates | Rebuilt and installed over SSH | out of scope | Signed updates with rollback, software bill of materials (SBOM), a process for reported weaknesses |

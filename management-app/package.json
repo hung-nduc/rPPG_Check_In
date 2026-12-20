@@ -1,0 +1,15 @@
+{
+  "name": "rppg-management-app",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Management app of the rPPG check-in system: Tauri shell with a pinned-TLS local proxy",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icons": "uv run --project C:\\Users\\DELL\\envs\\docs python tools/make_icon.py"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

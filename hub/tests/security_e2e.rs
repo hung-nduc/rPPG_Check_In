@@ -711,6 +711,76 @@ async fn login_needs_the_right_user_and_password() {
     );
 }
 
+/// The Management app reaches the hub only on the TLS port: login, the pages, the APIs and the
+/// broker answer must all work there, with the pinned certificate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn management_works_over_tls() {
+    let h = start("mgmt-tls", false).await;
+    let t = |method: &'static str,
+             path: &'static str,
+             headers: Vec<(&'static str, String)>,
+             body: Option<Value>| {
+        let (port, fp) = (h.tls, h.fp.clone());
+        async move {
+            let s = tls_stream(LOOP, port, &fp).await.unwrap();
+            let hs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            http(s, method, path, &hs, body.as_ref()).await
+        }
+    };
+    // without a session: the login page is open, the pages and APIs are not
+    assert_eq!(t("GET", "/login", vec![], None).await.status, 200);
+    let r = t("GET", "/system", vec![], None).await;
+    assert!(matches!(r.status, 303 | 307), "{}", r.status);
+    assert_eq!(t("GET", "/api/devices", vec![], None).await.status, 401);
+    assert_eq!(t("GET", "/api/broker", vec![], None).await.status, 401);
+    // a wrong password is refused, the right one gives the cookie
+    let bad = json!({"user": "admin", "password": "nope"});
+    assert_eq!(t("POST", "/api/login", vec![], Some(bad)).await.status, 401);
+    let ok = json!({"user": "admin", "password": "correct horse"});
+    let r = t("POST", "/api/login", vec![], Some(ok)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let cookie = r.header("set-cookie").unwrap().to_string();
+    assert!(cookie.starts_with("rppg_session=") && cookie.contains("HttpOnly"));
+    let session = cookie.split(';').next().unwrap().to_string();
+    // every Management page and API over TLS
+    for path in [
+        "/admin",
+        "/experiments",
+        "/signal",
+        "/system",
+        "/common.js",
+        "/common.css",
+    ] {
+        let r = t("GET", path, vec![("Cookie", session.clone())], None).await;
+        assert_eq!(r.status, 200, "{path}");
+    }
+    assert_eq!(
+        t(
+            "GET",
+            "/api/devices",
+            vec![("Cookie", session.clone())],
+            None
+        )
+        .await
+        .status,
+        200
+    );
+    let b = t(
+        "GET",
+        "/api/broker",
+        vec![("Cookie", session.clone())],
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(b["user"], "admin");
+    assert_eq!(b["wss_port"], 9443);
+    assert!(b["ws_url"].as_str().unwrap().ends_with(":9001"));
+    // a certificate with another fingerprint is refused by the pinned client
+    let other = "0".repeat(64);
+    assert!(tls_stream(LOOP, h.tls, &other).await.is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn five_wrong_logins_lock_the_address_for_a_minute() {
     let h = start("lockout", false).await;
@@ -987,7 +1057,7 @@ async fn display_role_sees_pairing_only_when_shown_on_the_kiosk() {
 /// An unpaired page on this machine gets the setup page and its APIs, and nothing else.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unpaired_display_gets_only_setup() {
-    let h = start("unpaired", false).await;
+    let h = start("unpaired-display", false).await;
     let p = h.plain;
     open_pairing(&h).await;
     adm(&h, "POST", "/api/pair/kiosk?on=1").await;

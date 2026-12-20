@@ -1,0 +1,979 @@
+//! The local proxy: the webview talks plain HTTP and WebSocket to 127.0.0.1:<random port>, and
+//! this forwards everything to the hub over TLS pinned to the approved certificate. Nothing the
+//! pages send leaves the laptop unencrypted.
+//!
+//! Who may use the proxy: loopback peers only, with `Host: 127.0.0.1:<port>`, and a cookie that
+//! holds this run's random secret. The cookie is set by a one-time start URL that only the app
+//! knows, so another program on the laptop (or a web page in a browser) cannot use it.
+//!
+//! What is forwarded: HTTP (any path) and two WebSockets: `/picture` to the hub's TLS port, and
+//! `/mqtt` to the broker's TLS WebSocket port. `GET /api/broker` is answered by the hub but its
+//! `ws_url` is changed to `ws://127.0.0.1:<port>/mqtt`, so the hub's pages need no change.
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use futures_util::{SinkExt, StreamExt};
+use http_body_util::BodyExt;
+use hyper_util::rt::TokioIo;
+use tokio_tungstenite::tungstenite::Message as TMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame as TCloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+use crate::config::HubConfig;
+use crate::pin::{self, ConnError};
+use crate::rewrite::{self, APP_COOKIE};
+
+struct Inner {
+    port: u16,
+    secret: String,
+    tokens: Mutex<Vec<String>>,
+    hub: RwLock<Option<HubConfig>>,
+    /// The broker's TLS WebSocket port as the hub last announced it (0: use the stored one).
+    wss_port: AtomicU16,
+}
+
+pub struct Proxy {
+    pub port: u16,
+    inner: Arc<Inner>,
+}
+
+pub fn random_hex(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    getrandom::fill(&mut b).expect("system random numbers");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+impl Proxy {
+    /// Binds 127.0.0.1 on a free port and serves until the process ends.
+    pub async fn start(hub: Option<HubConfig>) -> anyhow::Result<Self> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let inner = Arc::new(Inner {
+            port,
+            secret: random_hex(32),
+            tokens: Mutex::default(),
+            hub: RwLock::new(hub),
+            wss_port: AtomicU16::new(0),
+        });
+        let app = Router::new()
+            .fallback(handle)
+            .with_state(inner.clone())
+            .into_make_service_with_connect_info::<SocketAddr>();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Ok(Self { port, inner })
+    }
+
+    pub fn set_hub(&self, hub: Option<HubConfig>) {
+        self.inner.wss_port.store(0, Ordering::Relaxed);
+        *self.inner.hub.write().unwrap() = hub;
+    }
+
+    pub fn hub(&self) -> Option<HubConfig> {
+        self.inner.hub.read().unwrap().clone()
+    }
+
+    pub fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// A one-time URL that sets the app cookie and goes on to `next`.
+    pub fn start_url(&self, next: &str) -> String {
+        let token = random_hex(16);
+        let mut t = self.inner.tokens.lock().unwrap();
+        t.push(token.clone());
+        if t.len() > 16 {
+            t.remove(0);
+        }
+        format!(
+            "{}/__start?t={token}&next={}",
+            self.origin(),
+            pct_encode(rewrite::safe_next(next))
+        )
+    }
+}
+
+fn pct_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len() + 1
+            && let Some(v) = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn query_param(q: Option<&str>, key: &str) -> Option<String> {
+    q?.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        (k == key).then(|| pct_decode(v))
+    })
+}
+
+fn text(status: StatusCode, body: &'static str) -> Response {
+    (
+        status,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn html(status: StatusCode, title: &str, color: &str, body: &str) -> Response {
+    let page = format!(
+        "<!doctype html><meta charset=utf-8><title>{t}</title><style>\
+         html,body{{height:100%;margin:0}}body{{background:{color};color:#fff;font:17px/1.5 system-ui,sans-serif;\
+         display:grid;place-items:center;padding:24px;box-sizing:border-box}}main{{max-width:46rem}}\
+         h1{{font-size:30px;margin:0 0 12px}}code{{background:#0004;padding:2px 6px;border-radius:4px;word-break:break-all}}\
+         </style><main><h1>{t}</h1>{body}</main>",
+        t = esc(title)
+    );
+    (
+        status,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        ],
+        page,
+    )
+        .into_response()
+}
+
+/// The page for a failed connection. A wrong certificate is a full-screen warning with no way on.
+fn failure(hub: &HubConfig, e: &ConnError) -> Response {
+    match e {
+        ConnError::Mismatch(seen) => html(
+            StatusCode::BAD_GATEWAY,
+            "Security warning: this is not your hub",
+            "#8b1a1a",
+            &format!(
+                "<p>The device answering at <code>{host}:{port}</code> presented a certificate that is \
+                 <b>not</b> the one you approved for <b>{name}</b>. Nothing was sent to it, and the app \
+                 will not continue.</p>\
+                 <p>Approved: <code>{want}</code><br>Presented: <code>{got}</code></p>\
+                 <p>Possible causes: another device took the hub's address, or the hub's identity was \
+                 reset (its <code>tls</code> folder was deleted). Ask whoever runs the hub. If the hub was \
+                 reset on purpose, use <b>Hub &gt; Change hub</b> and compare the new fingerprint with \
+                 the one on the kiosk screen.</p>",
+                host = esc(&hub.host),
+                port = hub.port,
+                name = esc(&hub.name),
+                want = pin::groups(&hub.fingerprint),
+                got = pin::groups(seen),
+            ),
+        ),
+        ConnError::Unreachable(m) => html(
+            StatusCode::BAD_GATEWAY,
+            "The hub does not answer",
+            "#1f2a44",
+            &format!(
+                "<p>Could not open a secure connection to <b>{name}</b> at <code>{host}:{port}</code>.</p>\
+                 <p><code>{m}</code></p>\
+                 <p>Check that the hub is running and that this laptop is on the same Wi-Fi, then use \
+                 <b>Hub &gt; Reload</b>.</p>",
+                name = esc(&hub.name),
+                host = esc(&hub.host),
+                port = hub.port,
+                m = esc(m),
+            ),
+        ),
+    }
+}
+
+async fn handle(
+    State(st): State<Arc<Inner>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    if !peer.ip().is_loopback() {
+        return text(StatusCode::FORBIDDEN, "forbidden");
+    }
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+    if !rewrite::host_ok(host, st.port) {
+        return text(StatusCode::FORBIDDEN, "forbidden");
+    }
+    if req.uri().path() == "/__start" {
+        return start(&st, req.uri().query());
+    }
+    let cookies: Vec<&str> = req
+        .headers()
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    if !rewrite::cookie_has_secret(&cookies.join("; "), &st.secret) {
+        return text(StatusCode::FORBIDDEN, "forbidden: not started by the app");
+    }
+    let is_ws = req
+        .headers()
+        .get(header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok());
+    if (is_ws || !matches!(*req.method(), Method::GET | Method::HEAD))
+        && !rewrite::origin_ok(origin, st.port)
+    {
+        return text(StatusCode::FORBIDDEN, "forbidden: foreign origin");
+    }
+    if req.uri().path() == "/__app" {
+        return (
+            [
+                (header::CACHE_CONTROL, "no-store"),
+                (header::CONTENT_TYPE, "application/json"),
+            ],
+            format!(
+                "{{\"app\":true,\"version\":\"{}\"}}",
+                env!("CARGO_PKG_VERSION")
+            ),
+        )
+            .into_response();
+    }
+    let Some(hub) = st.hub.read().unwrap().clone() else {
+        return html(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "No hub chosen",
+            "#1f2a44",
+            "<p>Use <b>Hub &gt; Change hub</b>.</p>",
+        );
+    };
+    if is_ws {
+        ws(&st, &hub, req).await
+    } else {
+        forward(&st, &hub, req).await
+    }
+}
+
+fn start(st: &Inner, query: Option<&str>) -> Response {
+    let token = query_param(query, "t").unwrap_or_default();
+    let ok = {
+        let mut t = st.tokens.lock().unwrap();
+        match t.iter().position(|x| x == &token) {
+            Some(i) if !token.is_empty() => {
+                t.remove(i);
+                true
+            }
+            _ => false,
+        }
+    };
+    if !ok {
+        return text(StatusCode::FORBIDDEN, "forbidden");
+    }
+    let next = query_param(query, "next").unwrap_or_default();
+    let next = rewrite::safe_next(&next);
+    (
+        StatusCode::SEE_OTHER,
+        [
+            (header::LOCATION, next.to_string()),
+            (header::CACHE_CONTROL, "no-store".into()),
+            (
+                header::SET_COOKIE,
+                format!(
+                    "{APP_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
+                    st.secret
+                ),
+            ),
+        ],
+    )
+        .into_response()
+}
+
+fn hub_origin(hub: &HubConfig) -> String {
+    format!("https://{}:{}", hub.host, hub.port)
+}
+
+async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let pq = parts
+        .uri
+        .path_and_query()
+        .map_or("/", |p| p.as_str())
+        .to_string();
+    let is_broker = parts.method == Method::GET && parts.uri.path() == "/api/broker";
+
+    let mut up = hyper::Request::builder()
+        .method(parts.method.clone())
+        .uri(&pq)
+        .version(hyper::Version::HTTP_11);
+    let local = format!("http://127.0.0.1:{}", st.port);
+    let hubo = hub_origin(hub);
+    for (name, value) in &parts.headers {
+        if rewrite::hop_by_hop(name.as_str()) || name == header::HOST || name == header::COOKIE {
+            continue;
+        }
+        if is_broker && name == header::ACCEPT_ENCODING {
+            continue; // the answer is rewritten, so it must not be compressed
+        }
+        if (name == header::ORIGIN || name == header::REFERER)
+            && let Ok(v) = value.to_str()
+            && let Ok(nv) = HeaderValue::from_str(&rewrite::origin_for_hub(v, &local, &hubo))
+        {
+            up = up.header(name, nv);
+            continue;
+        }
+        up = up.header(name, value);
+    }
+    let cookies: Vec<&str> = parts
+        .headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    if let Some(c) = rewrite::cookie_for_hub(&cookies.join("; ")) {
+        up = up.header(header::COOKIE, c);
+    }
+    up = up
+        .header(header::HOST, format!("{}:{}", hub.host, hub.port))
+        .header(header::CONNECTION, "close");
+    let Ok(up) = up.body(body) else {
+        return text(StatusCode::BAD_REQUEST, "bad request");
+    };
+
+    let stream =
+        match pin::connect_pinned(&hub.host, hub.addr.as_deref(), hub.port, &hub.fingerprint).await
+        {
+            Ok(s) => s,
+            Err(e) => return failure(hub, &e),
+        };
+    let sent = async {
+        let (mut sender, conn) =
+            hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+        tokio::spawn(conn);
+        sender.send_request(up).await
+    }
+    .await;
+    let resp = match sent {
+        Ok(r) => r,
+        Err(e) => {
+            return failure(
+                hub,
+                &ConnError::Unreachable(format!("the hub closed the connection: {e}")),
+            );
+        }
+    };
+
+    let (rp, rbody) = resp.into_parts();
+    let hosts: Vec<&str> = std::iter::once(hub.host.as_str())
+        .chain(hub.addr.as_deref())
+        .collect();
+    let mut out = Response::builder().status(rp.status);
+    for (name, value) in &rp.headers {
+        if rewrite::hop_by_hop(name.as_str()) || (is_broker && name == header::CONTENT_LENGTH) {
+            continue;
+        }
+        let v = match (name.as_str(), value.to_str()) {
+            ("set-cookie", Ok(v)) => {
+                HeaderValue::from_str(&rewrite::set_cookie_for_webview(v)).ok()
+            }
+            ("location", Ok(v)) => HeaderValue::from_str(&rewrite::location_for_webview(
+                v,
+                &hosts,
+                hub.port,
+                hub.http_port,
+            ))
+            .ok(),
+            _ => Some(value.clone()),
+        };
+        if let Some(v) = v {
+            out = out.header(name, v);
+        }
+    }
+    if is_broker && rp.status == StatusCode::OK {
+        let bytes = match http_body_util::Limited::new(rbody, 64 * 1024)
+            .collect()
+            .await
+        {
+            Ok(b) => b.to_bytes(),
+            Err(_) => return text(StatusCode::BAD_GATEWAY, "broker answer too large"),
+        };
+        let new = rewrite_broker(&bytes, st);
+        return out
+            .header(header::CONTENT_LENGTH, new.len())
+            .body(Body::from(new))
+            .unwrap_or_else(|_| text(StatusCode::BAD_GATEWAY, "bad answer"));
+    }
+    out.body(Body::new(rbody))
+        .unwrap_or_else(|_| text(StatusCode::BAD_GATEWAY, "bad answer"))
+}
+
+/// The hub's `/api/broker` answer with `ws_url` pointing at this proxy; `wss_port` is remembered.
+fn rewrite_broker(body: &[u8], st: &Inner) -> Vec<u8> {
+    let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return body.to_vec();
+    };
+    if let Some(p) = v
+        .get("wss_port")
+        .and_then(|p| p.as_u64())
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p != 0)
+    {
+        st.wss_port.store(p, Ordering::Relaxed);
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.insert(
+            "ws_url".into(),
+            format!("ws://127.0.0.1:{}/mqtt", st.port).into(),
+        );
+    }
+    serde_json::to_vec(&v).unwrap_or_else(|_| body.to_vec())
+}
+
+type UpstreamWs =
+    tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<tokio::net::TcpStream>>;
+
+async fn ws(st: &Inner, hub: &HubConfig, req: Request) -> Response {
+    let (mut parts, _body) = req.into_parts();
+    let path = parts.uri.path().to_string();
+    let (port, target) = match path.as_str() {
+        "/mqtt" => {
+            let p = st.wss_port.load(Ordering::Relaxed);
+            (if p == 0 { hub.wss_port } else { p }, "/".to_string())
+        }
+        "/picture" => (
+            hub.port,
+            parts
+                .uri
+                .path_and_query()
+                .map_or(path.clone(), |p| p.as_str().to_string()),
+        ),
+        _ => return text(StatusCode::NOT_FOUND, "not a WebSocket of the hub"),
+    };
+    let want_mqtt = parts
+        .headers
+        .get_all(header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|v| v.split(',').any(|p| p.trim() == "mqtt"));
+    let cookies: Vec<&str> = parts
+        .headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    let cookie = if path == "/picture" {
+        rewrite::cookie_for_hub(&cookies.join("; "))
+    } else {
+        None
+    };
+    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+
+    let upstream = match connect_upstream(hub, port, &target, want_mqtt, cookie).await {
+        Ok(u) => u,
+        Err(e) => return failure(hub, &e),
+    };
+    let upgrade = if want_mqtt {
+        upgrade.protocols(["mqtt"])
+    } else {
+        upgrade
+    };
+    upgrade.on_upgrade(move |sock| pump(sock, upstream))
+}
+
+async fn connect_upstream(
+    hub: &HubConfig,
+    port: u16,
+    target: &str,
+    mqtt: bool,
+    cookie: Option<String>,
+) -> Result<UpstreamWs, ConnError> {
+    let stream =
+        pin::connect_pinned(&hub.host, hub.addr.as_deref(), port, &hub.fingerprint).await?;
+    let mut req = format!("ws://{}:{port}{target}", hub.host)
+        .into_client_request()
+        .map_err(|e| ConnError::Unreachable(e.to_string()))?;
+    let h = req.headers_mut();
+    if mqtt {
+        h.insert(
+            HeaderName::from_static("sec-websocket-protocol"),
+            HeaderValue::from_static("mqtt"),
+        );
+    }
+    if let Some(c) = cookie.and_then(|c| HeaderValue::from_str(&c).ok()) {
+        h.insert(header::COOKIE, c);
+    }
+    let (ws, _) = tokio_tungstenite::client_async(req, stream)
+        .await
+        .map_err(|e| ConnError::Unreachable(format!("WebSocket to {}:{port}: {e}", hub.host)))?;
+    Ok(ws)
+}
+
+fn to_up(m: Message) -> Option<TMessage> {
+    Some(match m {
+        Message::Text(t) => TMessage::Text(t.as_str().into()),
+        Message::Binary(b) => TMessage::Binary(b),
+        Message::Close(c) => TMessage::Close(c.map(|f| TCloseFrame {
+            code: CloseCode::from(f.code),
+            reason: f.reason.as_str().into(),
+        })),
+        Message::Ping(_) | Message::Pong(_) => return None, // each leg keeps its own
+    })
+}
+
+fn to_down(m: TMessage) -> Option<Message> {
+    Some(match m {
+        TMessage::Text(t) => Message::Text(t.as_str().into()),
+        TMessage::Binary(b) => Message::Binary(b),
+        TMessage::Close(c) => Message::Close(c.map(|f| CloseFrame {
+            code: f.code.into(),
+            reason: f.reason.as_str().into(),
+        })),
+        _ => return None,
+    })
+}
+
+async fn pump(client: WebSocket, upstream: UpstreamWs) {
+    let (mut ctx, mut crx) = client.split();
+    let (mut utx, mut urx) = upstream.split();
+    let up = async {
+        while let Some(Ok(m)) = crx.next().await {
+            let Some(t) = to_up(m) else { continue };
+            let close = matches!(t, TMessage::Close(_));
+            if utx.send(t).await.is_err() || close {
+                break;
+            }
+        }
+        let _ = utx.close().await;
+    };
+    let down = async {
+        while let Some(Ok(m)) = urx.next().await {
+            let Some(t) = to_down(m) else { continue };
+            let close = matches!(t, Message::Close(_));
+            if ctx.send(t).await.is_err() || close {
+                break;
+            }
+        }
+        let _ = ctx.close().await;
+    };
+    tokio::select! { _ = up => {}, _ = down => {} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pin::tests::{TestCert, make_cert, server_config};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[test]
+    fn percent_coding() {
+        assert_eq!(pct_encode("/admin?a=1&b=é"), "%2Fadmin%3Fa%3D1%26b%3D%C3%A9");
+        assert_eq!(pct_decode("%2Fadmin%3Fa%3D1%26b%3D%C3%A9"), "/admin?a=1&b=é");
+        assert_eq!(pct_decode("100%"), "100%");
+        assert_eq!(pct_decode("%zz%2"), "%zz%2");
+        assert_eq!(
+            query_param(Some("t=abc&next=%2Fsystem"), "next").as_deref(),
+            Some("/system")
+        );
+        assert_eq!(query_param(Some("t=abc"), "next"), None);
+    }
+
+    #[test]
+    fn broker_answer_points_at_the_proxy() {
+        let st = Inner {
+            port: 5555,
+            secret: String::new(),
+            tokens: Mutex::default(),
+            hub: RwLock::new(None),
+            wss_port: AtomicU16::new(0),
+        };
+        let body = br#"{"ws_url":"ws://h:9001","wss_port":9443,"user":"admin","password":"p"}"#;
+        let v: serde_json::Value = serde_json::from_slice(&rewrite_broker(body, &st)).unwrap();
+        assert_eq!(v["ws_url"], "ws://127.0.0.1:5555/mqtt");
+        assert_eq!(
+            (v["user"].as_str(), v["password"].as_str()),
+            (Some("admin"), Some("p"))
+        );
+        assert_eq!(st.wss_port.load(Ordering::Relaxed), 9443);
+        assert_eq!(rewrite_broker(b"not json", &st), b"not json");
+    }
+
+    // ---- end to end: a fake hub (HTTPS and a WebSocket broker over TLS) behind the proxy -------
+
+    /// Plain HTTP/1.1 client on a fresh TCP connection to the proxy: (status, head, body).
+    async fn get(
+        port: u16,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (u16, String, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut req =
+            format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+        for (k, v) in headers {
+            req += &format!("{k}: {v}\r\n");
+        }
+        if !body.is_empty() {
+            req += &format!("Content-Length: {}\r\n", body.len());
+        }
+        req += &format!("\r\n{body}");
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut raw)).await;
+        let text = String::from_utf8_lossy(&raw).to_string();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .split(' ')
+            .nth(1)
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0);
+        (status, head.to_string(), body.to_string())
+    }
+
+    /// A hub that answers HTTPS on one port (echoing the request it saw) and a broker WebSocket
+    /// on another, both with `cert`.
+    async fn fake_hub(cert: &TestCert) -> (u16, u16) {
+        let acc = tokio_rustls::TlsAcceptor::from(server_config(cert));
+        let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let wss = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (hp, wp) = (
+            http.local_addr().unwrap().port(),
+            wss.local_addr().unwrap().port(),
+        );
+        let a1 = acc.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((s, _)) = http.accept().await else {
+                    return;
+                };
+                let a = a1.clone();
+                tokio::spawn(async move {
+                    let Ok(mut t) = a.accept(s).await else { return };
+                    let mut buf = vec![0u8; 8192];
+                    let mut n = 0;
+                    // read the head, and the 4 body bytes of the POST test
+                    while let Ok(Ok(k)) =
+                        tokio::time::timeout(Duration::from_millis(300), t.read(&mut buf[n..]))
+                            .await
+                    {
+                        if k == 0 {
+                            break;
+                        }
+                        n += k;
+                        let s = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                        if s.contains("\r\n\r\n")
+                            && (!s.contains("content-length: 4") || s.ends_with("body"))
+                        {
+                            break;
+                        }
+                    }
+                    let seen = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let first = seen.lines().next().unwrap_or("").to_string();
+                    let (status, extra, body) = if first.contains("/redirect") {
+                        (
+                            "303 See Other",
+                            "Location: https://hub.test:8443/system\r\n".to_string(),
+                            String::new(),
+                        )
+                    } else if first.contains("/api/broker") {
+                        (
+                            "200 OK",
+                            "Content-Type: application/json\r\n".into(),
+                            r#"{"ws_url":"ws://hub:9001","wss_port":0,"user":"admin","password":"pw"}"#
+                                .to_string(),
+                        )
+                    } else {
+                        (
+                            "200 OK",
+                            "Content-Type: text/plain\r\n".into(),
+                            seen.clone(),
+                        )
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\n{extra}Set-Cookie: rppg_session=abc; Domain=hub.test; Path=/; Secure; HttpOnly\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = t.write_all(resp.as_bytes()).await;
+                    let _ = t.shutdown().await;
+                });
+            }
+        });
+        tokio::spawn(async move {
+            loop {
+                let Ok((s, _)) = wss.accept().await else {
+                    return;
+                };
+                let a = acc.clone();
+                tokio::spawn(async move {
+                    let Ok(t) = a.accept(s).await else { return };
+                    let cb = |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                              mut resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                        if req.headers().get("sec-websocket-protocol").is_some() {
+                            resp.headers_mut()
+                                .insert("sec-websocket-protocol", "mqtt".parse().unwrap());
+                        }
+                        Ok(resp)
+                    };
+                    let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(t, cb).await else {
+                        return;
+                    };
+                    while let Some(Ok(m)) = ws.next().await {
+                        if m.is_binary() {
+                            let _ = ws.send(m).await;
+                        }
+                    }
+                });
+            }
+        });
+        (hp, wp)
+    }
+
+    fn cfg(cert: &TestCert, http: u16, wss: u16) -> HubConfig {
+        HubConfig {
+            name: "testhub".into(),
+            host: "127.0.0.1".into(),
+            addr: None,
+            port: http,
+            fingerprint: pin::fingerprint_of(&cert.der),
+            http_port: 8080,
+            wss_port: wss,
+        }
+    }
+
+    /// Runs the start URL and returns the `rppg_app=...` cookie pair.
+    async fn started(p: &Proxy) -> String {
+        let url = p.start_url("/system");
+        let path = url.split_once(&p.origin()).unwrap().1.to_string();
+        let (status, head, _) = get(p.port, "GET", &path, &[], "").await;
+        assert_eq!(status, 303, "{head}");
+        assert!(head.to_ascii_lowercase().contains("location: /system"), "{head}");
+        let c = head
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("set-cookie: rppg_app="))
+            .unwrap();
+        assert!(c.contains("HttpOnly") && c.contains("SameSite=Strict"));
+        c.split_once(": ")
+            .unwrap()
+            .1
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_proxy_guards_forwards_and_rewrites() {
+        let cert = make_cert();
+        let (hp, wp) = fake_hub(&cert).await;
+        let p = Proxy::start(Some(cfg(&cert, hp, wp))).await.unwrap();
+
+        // no cookie, wrong Host, bad start token: all refused
+        assert_eq!(get(p.port, "GET", "/system", &[], "").await.0, 403);
+        let (s, _, _) = get(p.port, "GET", "/__start?t=nope&next=%2Fsystem", &[], "").await;
+        assert_eq!(s, 403);
+        let mut raw = TcpStream::connect(("127.0.0.1", p.port)).await.unwrap();
+        raw.write_all(b"GET /system HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut out = String::new();
+        raw.read_to_string(&mut out).await.unwrap();
+        assert!(out.starts_with("HTTP/1.1 403"), "{out}");
+
+        // the start URL works once, and an off-site `next` becomes /system
+        let url = p.start_url("//evil.example");
+        let path = url.split_once(&p.origin()).unwrap().1.to_string();
+        let (s, head, _) = get(p.port, "GET", &path, &[], "").await;
+        assert_eq!(s, 303);
+        assert!(head.to_ascii_lowercase().contains("location: /system"), "{head}");
+        assert_eq!(
+            get(p.port, "GET", &path, &[], "").await.0,
+            403,
+            "a start token is used once"
+        );
+
+        let app_cookie = started(&p).await;
+        let cookie = format!("{app_cookie}; rppg_session=zzz");
+
+        // a forwarded request: Host and Cookie rewritten, the app cookie not passed on
+        let referer = format!("{}/admin", p.origin());
+        let (s, head, body) = get(
+            p.port,
+            "GET",
+            "/system?x=1",
+            &[("Cookie", &cookie), ("Referer", &referer)],
+            "",
+        )
+        .await;
+        assert_eq!(s, 200, "{head}");
+        assert!(body.starts_with("GET /system?x=1 HTTP/1.1"), "{body}");
+        let lower = body.to_ascii_lowercase();
+        assert!(lower.contains(&format!("host: 127.0.0.1:{hp}")), "{body}");
+        assert!(lower.contains("cookie: rppg_session=zzz"), "{body}");
+        assert!(!body.contains("rppg_app"), "the app's secret never reaches the hub: {body}");
+        assert!(
+            lower.contains(&format!("referer: https://127.0.0.1:{hp}/admin")),
+            "{body}"
+        );
+        // the hub's Set-Cookie loses Domain and Secure
+        let sc = head
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("set-cookie"))
+            .unwrap();
+        assert!(sc.contains("rppg_session=abc") && sc.contains("HttpOnly"), "{sc}");
+        assert!(!sc.contains("Domain") && !sc.contains("Secure"), "{sc}");
+
+        // a POST body passes; a foreign Origin on a POST is refused
+        let origin = p.origin();
+        let (s, _, body) = get(
+            p.port,
+            "POST",
+            "/api/x",
+            &[("Cookie", &cookie), ("Origin", &origin)],
+            "body",
+        )
+        .await;
+        assert_eq!(s, 200);
+        assert!(body.ends_with("body"), "{body}");
+        let (s, _, _) = get(
+            p.port,
+            "POST",
+            "/api/x",
+            &[("Cookie", &cookie), ("Origin", "https://evil.example")],
+            "body",
+        )
+        .await;
+        assert_eq!(s, 403);
+
+        // a redirect to the hub's own address becomes a path (the fake hub says hub.test:8443
+        // while the stored host is 127.0.0.1, so it is left alone; the stored host form is
+        // covered in rewrite.rs)
+        let mut c2 = cfg(&cert, hp, wp);
+        c2.host = "hub.test".into();
+        c2.addr = Some("127.0.0.1".into());
+        c2.port = hp;
+        // the Location names port 8443: only a hub on 8443 matches
+        p.set_hub(Some(HubConfig { http_port: 8080, ..c2 }));
+        let (s, head, _) = get(p.port, "GET", "/redirect", &[("Cookie", &cookie)], "").await;
+        assert_eq!(s, 303);
+        assert!(head.contains("https://hub.test:8443/system"), "{head}");
+        p.set_hub(Some(cfg(&cert, hp, wp)));
+
+        // the broker answer points at the proxy
+        let (s, _, body) = get(p.port, "GET", "/api/broker", &[("Cookie", &cookie)], "").await;
+        assert_eq!(s, 200);
+        let v: serde_json::Value = serde_json::from_str(body.trim()).unwrap();
+        assert_eq!(v["ws_url"], format!("ws://127.0.0.1:{}/mqtt", p.port));
+        assert_eq!(v["password"], "pw");
+
+        // a different certificate on the same address: a full-screen warning and nothing sent
+        let other = make_cert();
+        let (hp2, wp2) = fake_hub(&other).await;
+        p.set_hub(Some(cfg(&cert, hp2, wp2)));
+        let (s, _, body) = get(p.port, "GET", "/system", &[("Cookie", &cookie)], "").await;
+        assert_eq!(s, 502);
+        assert!(body.contains("Security warning") && !body.contains("<button") && !body.contains("<a "), "{body}");
+        assert!(
+            body.contains(&pin::groups(&pin::fingerprint_of(&other.der))),
+            "the presented fingerprint is shown"
+        );
+        // nothing listening: another message
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = l.local_addr().unwrap().port();
+        drop(l);
+        p.set_hub(Some(cfg(&cert, dead, dead)));
+        let (s, _, body) = get(p.port, "GET", "/system", &[("Cookie", &cookie)], "").await;
+        assert_eq!(s, 502);
+        assert!(body.contains("does not answer"), "{body}");
+        // only the two WebSockets are forwarded
+        p.set_hub(Some(cfg(&cert, hp, wp)));
+        let (s, _, _) = get(
+            p.port,
+            "GET",
+            "/ingest",
+            &[
+                ("Cookie", &cookie),
+                ("Upgrade", "websocket"),
+                ("Connection", "Upgrade"),
+                ("Sec-WebSocket-Version", "13"),
+                ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ=="),
+            ],
+            "",
+        )
+        .await;
+        assert_eq!(s, 404);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn mqtt_websocket_goes_over_pinned_tls() {
+        let cert = make_cert();
+        let (hp, wp) = fake_hub(&cert).await;
+        let p = Proxy::start(Some(cfg(&cert, hp, wp))).await.unwrap();
+        let cookie = started(&p).await;
+        let connect = |cookie: Option<&str>| {
+            let mut req = format!("ws://127.0.0.1:{}/mqtt", p.port)
+                .into_client_request()
+                .unwrap();
+            req.headers_mut()
+                .insert("sec-websocket-protocol", "mqtt".parse().unwrap());
+            if let Some(c) = cookie {
+                req.headers_mut().insert("cookie", c.parse().unwrap());
+            }
+            tokio_tungstenite::connect_async(req)
+        };
+        // without the app cookie: refused
+        assert!(connect(None).await.is_err());
+        let (mut ws, resp) = connect(Some(&cookie)).await.unwrap();
+        assert_eq!(resp.headers().get("sec-websocket-protocol").unwrap(), "mqtt");
+        ws.send(TMessage::Binary(vec![0x10, 0x01, 0x02].into()))
+            .await
+            .unwrap();
+        let echoed = ws.next().await.unwrap().unwrap();
+        assert_eq!(echoed.into_data().to_vec(), vec![0x10, 0x01, 0x02]);
+        // the broker's certificate is pinned too: a broker with another certificate fails
+        let other = make_cert();
+        let (_, wp_other) = fake_hub(&other).await;
+        p.set_hub(Some(cfg(&cert, hp, wp_other)));
+        assert!(connect(Some(&cookie)).await.is_err());
+    }
+}

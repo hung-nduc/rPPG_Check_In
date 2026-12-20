@@ -10,6 +10,9 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use sha2::{Digest, Sha256};
 
+/// The broker's MQTT-over-WebSocket-over-TLS port (Mosquitto, same certificate as the hub).
+pub const BROKER_WSS_PORT: u16 = 9443;
+
 /// Key pair and certificate of this hub.
 pub struct Identity {
     pub cert_der: Vec<u8>,

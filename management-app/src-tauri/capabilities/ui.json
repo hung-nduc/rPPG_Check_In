@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "ui",
+  "description": "The app's own pages (hub picker, About, warning). The hub window has no capability: the hub's pages cannot call any command.",
+  "local": true,
+  "windows": ["ui-*"],
+  "permissions": [
+    "allow-current-hub",
+    "allow-discover-hubs",
+    "allow-probe-hub",
+    "allow-confirm-hub",
+    "allow-about-info",
+    "allow-open-plain",
+    "allow-close-me",
+    "allow-parse-address"
+  ]
+}

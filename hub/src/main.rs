@@ -236,6 +236,7 @@ async fn main() -> anyhow::Result<()> {
                 http: plain_port,
                 mqtt: 1883,
                 mqtts: 8883,
+                wss: tls::BROKER_WSS_PORT,
             },
         ) {
             Ok(d) => Some(d),

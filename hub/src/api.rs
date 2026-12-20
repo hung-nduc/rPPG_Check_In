@@ -415,6 +415,7 @@ async fn broker(
         .unwrap_or_else(|| "127.0.0.1".into());
     Json(json!({
         "ws_url": format!("ws://{host}:9001"),
+        "wss_port": crate::tls::BROKER_WSS_PORT,
         "user": role,
         "password": cfg.mqtt.password(role),
     }))
