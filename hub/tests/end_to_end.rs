@@ -247,8 +247,18 @@ async fn session_commands_store_frames_and_finger_data() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn picture_route_sends_text_then_jpeg_to_loopback() {
+async fn picture_route_sends_text_then_jpeg_while_the_preview_is_on() {
+    // An unpaired page gets the picture only during the laptop preview (PROTOCOL 11); with a
+    // display token or a session it is security_e2e.rs that checks it.
     let app = App::new(64);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    app.set_config(
+        serde_json::json!({"preview_until": now_ms + 60_000}),
+        now_ms,
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(rppg_hub::serve(listener, app.clone()));

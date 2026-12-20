@@ -5,7 +5,7 @@ repo installed there (`D:\coding-projects\home-server\kiosk`, read only for this
 
 | Mode | Runs | Screen shows |
 | --- | --- | --- |
-| `heart` (default) | `rppg-hub` (plutonium's user service) | Chromium full screen at `http://127.0.0.1:8080/kiosk` |
+| `heart` (default) | `rppg-hub` (plutonium's user service) | Chromium full screen at `http://127.0.0.1:8080/kiosk`; an unpaired screen is sent to `/display-setup` |
 | `home` | MagicMirror (`magicmirror.service`, plutonium's user unit) as today | the bedside screen, via the existing `kiosk-session` |
 
 MagicMirror and the hub both listen on port 8080, so exactly one of them runs at a time.
@@ -31,6 +31,12 @@ starts the right one, and by `rppg-kiosk-session`, so the screen shows the right
 The hub runs `rppg-hub --listen 0.0.0.0:8080 --mqtt-host/--mqtt-port/--mqtt-user` from the
 env file and `--data ~plutonium/rppg-hub-data`. The password is passed only through the
 environment.
+
+Chromium in heart mode runs **without `--incognito`**, with its own profile folder
+(`~kiosk/.local/state/rppg-kiosk/chromium`, mode 700, made by `rppg-kiosk-session`): the screen's
+pairing token is a cookie, and an incognito window would forget it at every boot and land in
+display setup again. Nothing else is kept there that matters. Deleting that folder un-pairs the
+screen on this side.
 
 Chromium in heart mode gets no camera permission flag: the kiosk page never uses the browser's
 camera. The phone is the camera, and the hub sends its picture to the page over `/picture`.
@@ -110,7 +116,44 @@ Write it down; it is not stored anywhere readable. To set or reset it, stop the 
 
 (it asks for the new password twice, shown as typed), then start the hub again. An old
 `admin.secret` from an earlier hub is hashed into `admin.json` and deleted at the next start.
-The kiosk page needs no login (Display role); every Management page does, also on the kiosk PC.
+Every Management page needs this login, also on the kiosk PC. The kiosk page does not use it: the
+screen is paired once (next section).
+
+## Pairing the display (first boot, and after Remove or Return to setup)
+
+The hub only gives the kiosk page to a screen it has paired (PROTOCOL 15.8, docs/SECURITY.md step
+7). On a fresh install, or whenever the screen has no valid cookie, `/kiosk` sends it to
+`/display-setup`, so the first boot after installing shows **Choose the hub**.
+
+1. Hub first: it must be running (`kiosk-mode heart`), and you need its Management password (see
+   above).
+2. On the screen, with the game controller: **press any button once** (Chromium shows a
+   controller to a page only after that; the line at the bottom says "Controller: ..." when it
+   did). **D-pad or left stick up/down** moves, **A** chooses, **B** goes back. Choose the entry
+   marked **This machine**. (Hubs on other machines are listed but cannot be paired yet; the
+   screen says so.) The keyboard arrows, Enter and Escape and a touch work the same.
+3. The screen shows a 6-digit code and the hub's fingerprint (`3fa2 c1d0`).
+4. On the laptop, in Management: **System, Displays, Add a display**, type the code, **Look up**,
+   check that the fingerprint shown there is the one on the screen, **Approve**.
+5. The screen opens the kiosk within a few seconds. It keeps its pairing across reboots.
+
+To pair it again: in Management, **Return to setup** or **Remove** on the display's row; or on the
+screen hold **B** (or **Start + Back**) for 5 seconds (a bar fills after 1 second; let go to
+cancel). If the code ran out, choose the hub again for a new one. The code works for 5 minutes,
+once; five wrong codes in Management block lookups for a minute.
+
+Check on the kiosk with the controller (not done yet, nothing was run there):
+
+- After install, the first boot lands in **Choose the hub**, not the heart-rate page.
+- The focus ring is visible from a metre away at 1024x768, D-pad and stick both move it, A
+  chooses, B on the code screen goes back to the list, and holding the stick does not skip items.
+- The code and fingerprint are readable, and after Approve the screen goes to the kiosk by itself.
+- Reboot the kiosk PC: it comes back on the kiosk page, not on setup (the cookie survived; if not,
+  check that `rppg-kiosk-session` runs without `--incognito`).
+- Hold B for 5 s on the kiosk page: setup appears. Pair again.
+- Remove the display in Management: within 3 seconds the screen shows setup.
+- With a keyboard or phone on the same Wi-Fi, `http://<kiosk-ip>:8080/kiosk` redirects to
+  `/display-setup` and its data calls are refused.
 
 ## Broker topic rules (not installed)
 

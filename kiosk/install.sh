@@ -78,8 +78,10 @@ udevadm trigger --subsystem-match=input --attr-match=name='PC Speaker' || true
 # --- plutonium's side --------------------------------------------------------------
 unit_dir=$home/.config/systemd/user
 mkdir_owner "$unit_dir/magicmirror.service.d"
+mkdir_owner "$unit_dir/gamepad.service.d"
 install -m 644 -o "$OWNER" -g "$OWNER" rppg-hub.service "$unit_dir/rppg-hub.service"
 install -m 644 -o "$OWNER" -g "$OWNER" magicmirror-rppg.conf "$unit_dir/magicmirror.service.d/rppg.conf"
+install -m 644 -o "$OWNER" -g "$OWNER" gamepad-rppg.conf "$unit_dir/gamepad.service.d/rppg.conf"
 
 mkdir_owner "$home/.config/rppg-hub"
 if [ ! -e "$home/.config/rppg-hub/env" ]; then

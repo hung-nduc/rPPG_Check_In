@@ -147,31 +147,50 @@ pub fn ingest_rule(
 /// the Management pages and admin APIs need a session from every address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
-    /// Anyone who can reach the port (kiosk page and assets, login, `/health`).
+    /// Anyone who can reach the port (static pages, login, `/health`).
     Open,
+    /// A client on this machine, paired or not: what an unpaired Display may use to set itself up
+    /// (the hub list, the pairing request, its status).
+    Loopback,
     /// A valid admin session (Management).
     Admin,
-    /// The pairing QR and code: an admin always; Display (a client on this machine without a
-    /// session) only while pairing is open and Management turned "Also show on the kiosk screen" on.
+    /// The kiosk page's data (MQTT `display` login, the camera picture, leaving): an admin
+    /// always; Display only from this machine with a valid display token (cookie `rppg_display`).
+    Display,
+    /// The pairing QR and code: an admin always; a paired Display only while pairing is open and
+    /// Management ticked "Also show on the kiosk screen".
     PairingDisplay,
 }
 
 /// The one rule behind every `Access` (pure, so tests need no sockets). `on_kiosk` means pairing
-/// is open and the kiosk was asked to show it.
-pub fn allowed(access: Access, loopback: bool, session_valid: bool, on_kiosk: bool) -> bool {
+/// is open and the kiosk was asked to show it; `display_token` means the request carries a valid,
+/// not removed display token.
+pub fn allowed(
+    access: Access,
+    loopback: bool,
+    session_valid: bool,
+    on_kiosk: bool,
+    display_token: bool,
+) -> bool {
     match access {
         Access::Open => true,
+        Access::Loopback => loopback,
         Access::Admin => session_valid,
-        Access::PairingDisplay => session_valid || (loopback && on_kiosk),
+        Access::Display => session_valid || (loopback && display_token),
+        Access::PairingDisplay => session_valid || (loopback && display_token && on_kiosk),
     }
 }
 
-/// Which MQTT login `GET /api/broker` hands out: an admin session gets `admin`; the Display role
-/// (a client on this machine without a session) gets the subscribe-only `display`; others nothing.
-pub fn broker_role(loopback: bool, session_valid: bool) -> Option<&'static str> {
+/// Which MQTT login `GET /api/broker` hands out: an admin session gets `admin`; a paired Display
+/// (a valid display token, from this machine) gets the subscribe-only `display`; others nothing.
+pub fn broker_role(
+    loopback: bool,
+    session_valid: bool,
+    display_token: bool,
+) -> Option<&'static str> {
     if session_valid {
         Some("admin")
-    } else if loopback {
+    } else if loopback && display_token {
         Some("display")
     } else {
         None
@@ -235,7 +254,7 @@ pub fn parse_device_id(s: &str) -> Option<i64> {
 
 /// The `devices` table in the hub's database.
 pub struct Devices {
-    db: Mutex<Connection>,
+    pub(crate) db: Mutex<Connection>,
 }
 
 impl Devices {
@@ -253,6 +272,8 @@ impl Devices {
                 revoked INTEGER NOT NULL DEFAULT 0
             );",
         )?;
+        // the displays (kiosk screens) have a table of their own: a display token is not a phone token
+        db.execute_batch(crate::display::TABLE)?;
         Ok(Self { db: Mutex::new(db) })
     }
 
@@ -546,6 +567,8 @@ pub struct Security {
     cfg: OnceLock<SecConfig>,
     tech_pin: Mutex<Option<PinRecord>>,
     pub pairing: Mutex<Pairing>,
+    /// Displays waiting for Management's approval (docs/PROTOCOL.md 15.8).
+    pub displays: Mutex<crate::display::Requests>,
     sessions: Mutex<Sessions>,
     limiter: Mutex<LoginLimiter>,
     /// Device ids revoked now, for live `/ingest` links to close on.
@@ -558,6 +581,7 @@ impl Default for Security {
             cfg: OnceLock::new(),
             tech_pin: Mutex::new(None),
             pairing: Mutex::new(Pairing::default()),
+            displays: Mutex::new(crate::display::Requests::default()),
             sessions: Mutex::new(Sessions::default()),
             limiter: Mutex::new(LoginLimiter::default()),
             revoked: broadcast::channel(16).0,
@@ -643,6 +667,13 @@ impl Security {
     pub fn session_valid(&self, headers: &HeaderMap, now_ms: i64) -> bool {
         cookie_value(headers, COOKIE)
             .is_some_and(|t| self.sessions.lock().unwrap().valid(t, now_ms))
+    }
+
+    /// The display behind the request's `rppg_display` cookie: (id, name, setup requested).
+    pub fn display_for(&self, headers: &HeaderMap) -> Option<(i64, String, bool)> {
+        let cfg = self.cfg()?;
+        cfg.devices
+            .display_get(cookie_value(headers, crate::display::COOKIE)?)
     }
 
     /// The device behind the request's bearer token.
@@ -787,22 +818,39 @@ mod tests {
     fn access_rules_have_no_loopback_exemption() {
         use Access::*;
         // Management: a session, from any address
-        assert!(!allowed(Admin, true, false, false));
-        assert!(!allowed(Admin, true, false, true));
-        assert!(!allowed(Admin, false, false, false));
-        assert!(allowed(Admin, true, true, false));
-        assert!(allowed(Admin, false, true, false));
-        // Display: only from this machine and only while Management shows the pairing there
-        assert!(allowed(PairingDisplay, true, false, true));
-        assert!(!allowed(PairingDisplay, true, false, false));
-        assert!(!allowed(PairingDisplay, false, false, true));
-        assert!(allowed(PairingDisplay, false, true, false));
-        assert!(allowed(Open, false, false, false));
+        assert!(!allowed(Admin, true, false, false, false));
+        assert!(
+            !allowed(Admin, true, false, true, true),
+            "a display token is not a session"
+        );
+        assert!(!allowed(Admin, false, false, false, false));
+        assert!(allowed(Admin, true, true, false, false));
+        assert!(allowed(Admin, false, true, false, false));
+        // an unpaired loopback client: only what is open or loopback-only
+        assert!(allowed(Open, false, false, false, false));
+        assert!(allowed(Loopback, true, false, false, false));
+        assert!(!allowed(Loopback, false, false, false, false));
+        assert!(!allowed(Display, true, false, false, false));
+        assert!(!allowed(PairingDisplay, true, false, true, false));
+        // a paired Display: its own data, from this machine only
+        assert!(allowed(Display, true, false, false, true));
+        assert!(!allowed(Display, false, false, false, true));
+        // the pairing QR only while Management shows it on the kiosk
+        assert!(allowed(PairingDisplay, true, false, true, true));
+        assert!(!allowed(PairingDisplay, true, false, false, true));
+        assert!(!allowed(PairingDisplay, false, false, true, true));
+        assert!(allowed(PairingDisplay, false, true, false, false));
         // MQTT login by role
-        assert_eq!(broker_role(true, true), Some("admin"));
-        assert_eq!(broker_role(false, true), Some("admin"));
-        assert_eq!(broker_role(true, false), Some("display"));
-        assert_eq!(broker_role(false, false), None);
+        assert_eq!(broker_role(true, true, false), Some("admin"));
+        assert_eq!(broker_role(false, true, false), Some("admin"));
+        assert_eq!(broker_role(true, false, true), Some("display"));
+        assert_eq!(
+            broker_role(true, false, false),
+            None,
+            "no display login without a token"
+        );
+        assert_eq!(broker_role(false, false, true), None);
+        assert_eq!(broker_role(false, false, false), None);
         assert!(crate::shown::is_loopback("127.0.0.1".parse().unwrap()));
         assert!(crate::shown::is_loopback("::1".parse().unwrap()));
         assert!(crate::shown::is_loopback(

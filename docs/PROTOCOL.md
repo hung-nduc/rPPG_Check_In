@@ -463,7 +463,8 @@ copy of the frames).
 **Who gets it.**
 
 - A page whose connection comes from the hub machine itself (loopback, `127.0.0.1` or `::1`)
-  gets the stream. That is the kiosk screen. During development, when the hub runs on the laptop,
+  **and** carries a display token (15.8) or a Management session gets the stream. That is the
+  kiosk screen; an unpaired page on the hub's machine gets only the points. During development, when the hub runs on the laptop,
   the laptop is the kiosk.
 - Any other address gets only the points, at every level, unless the laptop preview is on.
 - The preview is switched on from the diagnostics page with `{"preview_until": <ms since 1970>}`
@@ -588,7 +589,7 @@ Deleting `<data>/tls/` makes a new identity, after which every phone must pair a
 
 | Port | What | Who may use it |
 | --- | --- | --- |
-| 8080 (HTTP, ws) | kiosk page, management pages, `/picture`, `/api/*` except pairing, `/ingest` | `/ingest` and `/picture` from loopback only (fake phone, tests, the kiosk page; `/picture` also for others while the preview is on); the rest as in 15.5 |
+| 8080 (HTTP, ws) | kiosk page, management pages, `/picture`, `/api/*` except pairing, `/ingest` | `/ingest` from loopback only (fake phone, tests); `/picture` pictures to loopback with a display token or a session, and to others while the preview is on; the rest as in 15.5 |
 | 8443 (HTTPS, wss) | everything on 8080, plus `POST /api/pair` | phones (paired ones for `/ingest`), browsers that accept the certificate |
 | 1883 / 9001 (MQTT, MQTT over ws) | broker | with a broker login (15.4) |
 | 8883 (MQTT over TLS) | broker, same certificate as the hub | phones |
@@ -646,28 +647,34 @@ except where the table says loopback.
   exemption:** the laptop that runs the hub, and the kiosk PC itself, log in like any other
   address. A wrong user or password is 401 (the answer does not say which); 5 wrong logins from
   one address lock that address for 60 s (429 with `Retry-After`, `{"error":...,"wait_s":n}`).
-- **Display** = no session, from loopback. It gets the kiosk page and what that page needs, and
-  nothing else (rows below).
+- **Display** = a valid display token (the cookie `rppg_display`, 15.8), from loopback. It gets the
+  kiosk page and what that page needs, and nothing else (rows below). A client on this machine
+  that is **not paired** gets only the setup page and its three APIs (15.8).
 - **Phone** = `Authorization: Bearer <token>` on `/ingest` (8443), or the pairing code on
   `POST /api/pair`.
 - **Anyone** = whoever can reach the port.
 
 | Endpoint | Who may call it |
 | --- | --- |
-| `/kiosk`, `/`, `/common.js`, `/common.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
+| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/common.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
+| `/kiosk` | Display, Management; anyone else is redirected (307) to `/display-setup` |
+| `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | loopback only (an unpaired Display sets itself up); 403 from other addresses |
+| `GET /api/display/status` | loopback, or Management; 401 otherwise |
+| `POST /api/display/leave` | Display (paired); also Management, which has nothing to leave |
+| `GET /api/displays`, `POST /api/displays/lookup`, `POST /api/displays/approve`, `POST /api/displays/<id>/setup`, `DELETE /api/displays/<id>` | Management |
 | `POST /api/login`, `POST /api/logout` | anyone (login is rate limited per address) |
 | `/admin`, `/experiments`, `/signal`, `/system` | Management |
 | `GET /api/devices`, `DELETE /api/devices/<id>` | Management |
 | `GET`, `POST`, `DELETE /api/tech-pin` | Management |
 | `POST /api/pair/open`, `/api/pair/close`, `/api/pair/kiosk` | Management |
-| `GET /api/pair` | anyone: `open`, `kiosk`, `expires_ms`, `short_fp`; plus `code` for Management, and for Display while pairing is open and `kiosk` is true |
-| `GET /api/pair/qr.svg` | Management; Display (loopback, no session) only while pairing is open and `kiosk` is true; otherwise 401 |
-| `GET /api/broker` | Management: the `admin` MQTT login; Display (loopback, no session): the `display` MQTT login; anyone else 401 |
+| `GET /api/pair` | anyone: `open`, `kiosk`, `expires_ms`, `short_fp`; plus `code` for Management, and for a paired Display while pairing is open and `kiosk` is true |
+| `GET /api/pair/qr.svg` | Management; a paired Display (loopback, token) only while pairing is open and `kiosk` is true; otherwise 401 |
+| `GET /api/broker` | Management: the `admin` MQTT login; a paired Display (loopback, token): the `display` MQTT login; anyone else 401 |
 | `POST /api/pair` | the phone with the right code, TLS port only (15.4) |
 | `/ingest` | a paired phone (token); loopback on the plain port; `--allow-unpaired` opens it (debugging) |
-| `/picture` | loopback, or anyone while the laptop preview is on (section 11) |
+| `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (section 11); without those only the points |
 
-In the code this is `security::allowed(Access, loopback, session, on_kiosk)` and
+In the code this is `security::allowed(Access, loopback, session, on_kiosk, display_token)` and
 `security::broker_role`, called from one helper in `api.rs`, and the table is repeated as a
 comment at the top of that file.
 
@@ -680,7 +687,7 @@ comment at the top of that file.
   MQTT). `rppg-hub --data <dir> --set-admin <user>` reads a new password from standard input
   (twice, at least 8 characters, not hidden as typed), writes `admin.json` and exits; restart the
   hub afterwards. `RPPG_ADMIN_PASSWORD` and `--admin-password` no longer exist.
-- **Broker logins:** `hub`, `admin`, `phone` (shared by paired phones), `display` (the kiosk page;
+- **Broker logins:** `hub`, `admin`, `phone` (shared by paired phones), `display` (the kiosk page, paired;
   it only subscribes) and `esp32`, with passwords made on the first start in `<data>/mqtt.secrets`
   (mode 600; an older file gets `display` added). `GET /api/broker` returns
   `{"ws_url":"ws://<host>:9001","user":"admin"|"display","password":...}`. Topic rules per login
@@ -743,3 +750,92 @@ The phone reports `settings_locked` and `unlocked_until` in `rppg/phone/health` 
 The Android OS can additionally pin the app (Settings, Security, Pin app), which stops the
 Home and Recents buttons; the app cannot switch that on itself, so it is a setup step on the
 kiosk phone.
+
+### 15.8 Display pairing **(proposed)**
+
+The Display (the kiosk page on the hub's own machine) has a screen and, for the demo, a game
+controller, but no keyboard. It therefore **shows** a one-time code and Management **types** it.
+Why, and the threat model: docs/SECURITY.md (step 7). Order of setup: Hub, Management logs in,
+Management adds the Display, Management adds the Camera.
+
+**Flow.**
+
+1. The screen opens `/kiosk`. Without a valid `rppg_display` cookie (and without a Management
+   session) the hub answers 307 to `/display-setup`, so a first boot lands in setup.
+2. **Choose the hub.** `/display-setup` (static) calls `GET /api/display/hubs` (loopback only):
+   `[{"hub_id":"3fa2c1d0","name":"plutoniumhost","address":"192.168.88.10","port":8443,"http":8080,
+   "short_fp":"3fa2 c1d0","pairing":false,"this_machine":true}, ...]`. The first entry is this hub
+   (`this_machine`); the others are the hubs this hub's own mDNS browser sees (`_rppg._tcp.local.`,
+   section 15.3, `id` and `pair` from the TXT records; cached, a browser cannot do mDNS itself).
+   `POST /api/display/rescan` clears the cache and browses again. `--no-mdns` turns the browsing
+   off, and the list then holds only this hub.
+3. **Ask.** Choosing a hub: `POST /api/display/request {"hub_id":"3fa2c1d0"}` (loopback only). For
+   this hub the answer is `{"state":"waiting","code":"483920","expires_ms":...,"hub_id":...,
+   "hub_name":...,"short_fp":"3fa2 c1d0"}` and the cookie `rppg_dreq=<random>` (HttpOnly,
+   SameSite=Strict, `Path=/api/display`, 5 minutes), which lets this screen poll its own request.
+   The code is valid for 5 minutes and single use; at most 4 requests wait (the oldest goes); asking
+   again replaces this screen's earlier request. For a hub on another machine: **501** "not built"
+   (see below); an unknown id: 404.
+4. **Show.** The screen shows the code in large type and the short fingerprint, and says: "Enter
+   this code in Management: System, Displays, Add a display, and check the fingerprint matches."
+5. **Management.** The System page's Displays card: "Add a display" opens a field for the code;
+   `POST /api/displays/lookup {"code":"483920"}` (Management) answers
+   `{"name":"Display on plutoniumhost","address":"127.0.0.1 (this machine)","requested_ms":...,
+   "expires_ms":...,"short_fp":"3fa2 c1d0"}` so the person can compare the fingerprint with the
+   screen, then `POST /api/displays/approve {"code":"483920"}` answers
+   `{"ok":true,"id":"k3","name":...}`. A wrong code is 404 `{"error":...,"left":n}`; the fifth
+   wrong code drops all waiting requests and blocks lookups for 60 s (429 with `Retry-After`,
+   `wait_s`); the code must be six digits (400).
+6. **Token.** On approval the hub makes 32 random bytes (43 base64url characters), stores only
+   their SHA-256 in the `displays` table (`id`, `name`, `address`, `token_sha256`, `created_ms`,
+   `last_seen_ms`, `revoked`, `setup_pending`; a table of its own, not `devices`) and keeps the
+   token in memory for 60 s. The screen polls `GET /api/display/status` (loopback, with
+   `rppg_dreq`): `{"state":"waiting","code":...}` until approved, then once
+   `{"state":"paired","id":"k3","hub_name":...,"short_fp":...}` with
+   `Set-Cookie: rppg_display=<token>; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000` (400
+   days) and `rppg_dreq` cleared. The token is never in a body or on the screen; page scripts
+   cannot read it. Anything else is `{"state":"none"}` (expired, taken, unknown). The setup page
+   then goes to `/kiosk`.
+7. **Use.** `rppg_display` is checked only from loopback and only for the Display role (15.5):
+   `/kiosk`, `GET /api/broker` (the `display` MQTT login), `/picture` pictures (rechecked every
+   2 s, so a removed display stops at once), `GET /api/pair` code and `/api/pair/qr.svg` while
+   shown on the kiosk, and `POST /api/display/leave`. It never counts for Management or for
+   `/ingest`. Every `GET /api/display/status` with a valid token also sets `last_seen_ms`.
+   The kiosk page asks `status` every 3 s.
+
+**Leaving.** `POST /api/display/leave` (paired Display) revokes the token and clears the cookie.
+The kiosk page calls it, and goes to `/display-setup`, when
+a) a controller's B button is held 5 s (a bar appears after 1 s; letting go cancels), or Start and
+Back are held together for 5 s;
+b) `status` says `"return_to_setup":true`, which Management sets with
+`POST /api/displays/<id>/setup`; or
+c) `status` says `"state":"none"`, which is what a removed display gets
+(`DELETE /api/displays/<id>`, which revokes the token and also clears `setup_pending`; the answer
+also clears the stale cookie).
+`GET /api/displays` (Management) lists `[{"id":"k3","name":...,"address":...,"created_ms":...,
+"last_seen_ms":...,"revoked":false,"setup_pending":false,"online":true}]` (`online` = heard from in the
+last 15 s). A paired display that opens `/display-setup` is offered "Open the kiosk" and "Pair
+again" (which leaves).
+
+**Controller bindings** (browser Gamepad API, "standard" mapping, polled with
+`requestAnimationFrame`; `hub/web/display-nav.js`, tested with `node --test hub/web/display-nav.test.mjs`):
+
+| Input | Setup page | Kiosk page |
+| --- | --- | --- |
+| D-pad up or down, left stick up or down | move the focus (first repeat after 0.4 s, then every 0.14 s) | |
+| A (button 0) | choose | |
+| B (button 1) | back (from the code screen to the list) | held 5 s: return to setup |
+| Start + Back (buttons 9 + 8) | | held 5 s: return to setup |
+| Arrow keys, Enter or Space, Escape or Backspace | the same as D-pad, A, B | |
+| Touch, mouse | tap an item | |
+
+Chromium reports a controller to a page only after a button was pressed on it, so the first press
+wakes it; the footer of the setup page says whether one was found. The controller stands in for
+the touchscreen of a real kiosk.
+
+**Not built: a hub on another machine.** The design: the local hub acts as the screen's agent,
+connects to the chosen hub's TLS port, pins the fingerprint taken from mDNS only after the person
+confirmed it on the screen, requests display pairing there, and the kiosk page is then served by,
+and talks to, that hub with a token the local hub keeps in its data folder. None of it exists: the
+list shows other hubs but `POST /api/display/request` for one answers 501, and nothing leaves the
+machine.

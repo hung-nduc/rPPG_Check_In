@@ -1,0 +1,27 @@
+# Project MQTT broker for the rppg hub: plutonium's user Quadlet unit.
+# MQTT 1883, WebSocket 9001 and MQTT over TLS 8883 on all interfaces (LAN for the phone and
+# the laptop). Logins and topic rules from ~/rppg/mosquitto (setup-broker.sh makes them).
+# Install: setup-broker.sh (copies this file to ~/.config/containers/systemd/).
+[Unit]
+Description=rppg MQTT broker (Mosquitto)
+Before=rppg-hub.service
+
+[Container]
+ContainerName=rppg-mosquitto
+Image=docker.io/library/eclipse-mosquitto:2
+PublishPort=1883:1883
+PublishPort=9001:9001
+PublishPort=8883:8883
+Volume=%h/rppg/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+Volume=%h/rppg/mosquitto/passwd:/mosquitto/config/passwd:ro
+Volume=%h/rppg/mosquitto/rppg.acl:/mosquitto/config/rppg.acl:ro
+Volume=%h/rppg-hub-data/tls:/mosquitto/tls:ro
+Volume=%h/rppg/mosquitto/data:/mosquitto/data
+PodmanArgs=--memory=64m
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

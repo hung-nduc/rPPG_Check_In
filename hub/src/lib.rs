@@ -4,6 +4,8 @@
 pub mod api;
 pub mod buzzer;
 pub mod discovery;
+pub mod display;
+pub mod display_api;
 pub mod hubcmd;
 pub mod ingest;
 pub mod live;
@@ -113,6 +115,8 @@ pub struct App {
     pub sos: AtomicBool,
     /// Pairing, sessions, paired devices (docs/PROTOCOL.md section 15).
     pub sec: security::Security,
+    /// Hubs the mDNS browser has seen (for the Display's setup page; empty with `--no-mdns`).
+    pub hubs: discovery::SeenHubs,
     log_tx: mpsc::Sender<LogLine>,
     log_rx: Mutex<Option<mpsc::Receiver<LogLine>>>,
 }
@@ -156,6 +160,7 @@ impl App {
             buzzer_status: Mutex::new("none"),
             sos: AtomicBool::new(false),
             sec: security::Security::default(),
+            hubs: discovery::SeenHubs::default(),
             log_tx,
             log_rx: Mutex::new(Some(log_rx)),
         })
@@ -266,7 +271,7 @@ pub fn spawn_stats(app: Arc<App>) {
     });
 }
 
-/// The kiosk, admin and diagnostics pages are compiled into the binary, so a deploy is one file.
+/// The kiosk, display setup, admin and diagnostics pages are compiled into the binary, so a deploy is one file.
 fn page(html: &'static str) -> axum::response::Html<&'static str> {
     axum::response::Html(html)
 }
@@ -320,9 +325,14 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             "/",
             get(|| async { axum::response::Redirect::temporary("/kiosk") }),
         )
+        .route("/kiosk", get(display_api::kiosk_page))
         .route(
-            "/kiosk",
-            get(|| async { page(include_str!("../web/kiosk.html")) }),
+            "/display-setup",
+            get(|| async { page(include_str!("../web/display-setup.html")) }),
+        )
+        .route(
+            "/display-nav.js",
+            get(|| async { asset("text/javascript", include_str!("../web/display-nav.js")) }),
         )
         .merge(pages)
         .route(

@@ -1,9 +1,11 @@
 //! mDNS announcement `_rppg._tcp.local.` (docs/PROTOCOL.md section 15.3). It only helps phones
 //! find candidates; the pinned certificate fingerprint decides who is the hub.
 
-use std::sync::Arc;
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use mdns_sd::{ServiceDaemon, ServiceInfo};
+use mdns_sd::{RecvTimeoutError, ServiceDaemon, ServiceEvent, ServiceInfo};
 
 use crate::{App, Level, now_ns};
 
@@ -58,6 +60,123 @@ fn info(a: &Announce, pairing: bool) -> Result<ServiceInfo, mdns_sd::Error> {
     .enable_addr_auto())
 }
 
+/// A hub found by browsing `_rppg._tcp.local.` (its own announcement included).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SeenHub {
+    #[serde(skip)]
+    pub fullname: String,
+    /// The instance name.
+    pub name: String,
+    /// The 8-character hub id from the TXT record (the start of the certificate fingerprint).
+    pub hub_id: String,
+    pub address: String,
+    /// The TLS port (the announced service port) and the plain HTTP port.
+    pub port: u16,
+    pub http: Option<u16>,
+    /// `pair=1`: pairing is open on that hub.
+    pub pairing: bool,
+}
+
+/// The instance name of a full service name (`plutonium._rppg._tcp.local.`).
+fn instance_of(fullname: &str) -> String {
+    fullname
+        .strip_suffix(SERVICE)
+        .map_or(fullname, |s| s.trim_end_matches('.'))
+        .to_string()
+}
+
+/// What one resolved service says about a hub; None when it has no usable id or address. The
+/// TXT records are not authenticated: this only lists candidates.
+pub fn seen_from(
+    fullname: &str,
+    port: u16,
+    addrs: &[Ipv4Addr],
+    prop: impl Fn(&str) -> Option<String>,
+) -> Option<SeenHub> {
+    let hub_id = prop("id").filter(|i| i.len() == 8 && i.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let address = crate::tls::choose_lan_ipv4(addrs, None).or_else(|| addrs.first().copied())?;
+    Some(SeenHub {
+        fullname: fullname.to_string(),
+        name: instance_of(fullname),
+        hub_id,
+        address: address.to_string(),
+        port,
+        http: prop("http").and_then(|p| p.parse().ok()),
+        pairing: prop("pair").as_deref() == Some("1"),
+    })
+}
+
+/// The hubs the browser has seen, cached for `GET /api/display/hubs`.
+#[derive(Default)]
+pub struct SeenHubs {
+    list: Mutex<Vec<SeenHub>>,
+    rescan: AtomicBool,
+}
+
+impl SeenHubs {
+    pub fn upsert(&self, h: SeenHub) {
+        let mut l = self.list.lock().unwrap();
+        match l.iter_mut().find(|x| x.fullname == h.fullname) {
+            Some(x) => *x = h,
+            None => l.push(h),
+        }
+    }
+
+    pub fn remove(&self, fullname: &str) {
+        self.list.lock().unwrap().retain(|x| x.fullname != fullname);
+    }
+
+    pub fn clear(&self) {
+        self.list.lock().unwrap().clear();
+    }
+
+    pub fn list(&self) -> Vec<SeenHub> {
+        self.list.lock().unwrap().clone()
+    }
+
+    /// Asks the browser thread to forget the cache and ask the network again.
+    pub fn request_rescan(&self) {
+        self.rescan.store(true, Ordering::SeqCst);
+    }
+
+    fn take_rescan(&self) -> bool {
+        self.rescan.swap(false, Ordering::SeqCst)
+    }
+}
+
+/// Browses `_rppg._tcp.local.` on a thread of its own and keeps `app.hubs` current. The daemon
+/// re-queries the network by itself; a rescan clears the cache and starts the browse again.
+fn spawn_browser(app: Arc<App>, daemon: ServiceDaemon) {
+    let Ok(mut rx) = daemon.browse(SERVICE) else {
+        app.log(Level::Warn, "mDNS: could not browse for other hubs");
+        return;
+    };
+    std::thread::spawn(move || {
+        loop {
+            if app.hubs.take_rescan() {
+                let _ = daemon.stop_browse(SERVICE);
+                app.hubs.clear();
+                match daemon.browse(SERVICE) {
+                    Ok(r) => rx = r,
+                    Err(_) => return,
+                }
+            }
+            match rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                Ok(ServiceEvent::ServiceResolved(r)) => {
+                    let addrs: Vec<Ipv4Addr> = r.get_addresses_v4().into_iter().collect();
+                    let prop = |k: &str| r.get_property_val_str(k).map(str::to_string);
+                    if let Some(h) = seen_from(r.get_fullname(), r.get_port(), &addrs, prop) {
+                        app.hubs.upsert(h);
+                    }
+                }
+                Ok(ServiceEvent::ServiceRemoved(_, full)) => app.hubs.remove(&full),
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    });
+}
+
 /// Keeps the announcement running; dropping or `stop` withdraws it.
 pub struct Discovery {
     daemon: ServiceDaemon,
@@ -89,6 +208,7 @@ pub fn start(app: Arc<App>, a: Announce) -> Result<Arc<Discovery>, mdns_sd::Erro
         daemon: daemon.clone(),
         fullname,
     });
+    spawn_browser(app.clone(), daemon.clone());
     tokio::spawn(async move {
         let mut last = false;
         let mut tick = tokio::time::interval(std::time::Duration::from_millis(500));
@@ -139,6 +259,63 @@ mod tests {
         assert_eq!(get("pair"), "0");
         let t = txt(&sample(), true);
         assert!(t.contains(&("pair".into(), "1".into())));
+    }
+
+    #[test]
+    fn a_resolved_service_becomes_a_seen_hub() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let txt = |k: &str| match k {
+            "id" => Some("3fa2c1d0".to_string()),
+            "http" => Some("8080".to_string()),
+            "pair" => Some("1".to_string()),
+            _ => None,
+        };
+        let h = seen_from(
+            "plutoniumhost._rppg._tcp.local.",
+            8443,
+            &[ip("100.101.1.1"), ip("192.168.88.10")],
+            txt,
+        )
+        .unwrap();
+        assert_eq!(h.name, "plutoniumhost");
+        assert_eq!(h.hub_id, "3fa2c1d0");
+        assert_eq!(
+            h.address, "192.168.88.10",
+            "the LAN address, not Tailscale's"
+        );
+        assert_eq!((h.port, h.http, h.pairing), (8443, Some(8080), true));
+        // no id, a bad id or no address: not listed
+        assert!(seen_from("x._rppg._tcp.local.", 1, &[ip("10.0.0.1")], |_| None).is_none());
+        let bad = |k: &str| (k == "id").then(|| "zz".to_string());
+        assert!(seen_from("x._rppg._tcp.local.", 1, &[ip("10.0.0.1")], bad).is_none());
+        assert!(seen_from("x._rppg._tcp.local.", 1, &[], txt).is_none());
+    }
+
+    #[test]
+    fn the_cache_updates_removes_and_clears() {
+        let c = SeenHubs::default();
+        let mk = |n: &str, pairing| SeenHub {
+            fullname: format!("{n}._rppg._tcp.local."),
+            name: n.into(),
+            hub_id: "3fa2c1d0".into(),
+            address: "10.0.0.2".into(),
+            port: 8443,
+            http: None,
+            pairing,
+        };
+        c.upsert(mk("a", false));
+        c.upsert(mk("b", false));
+        c.upsert(mk("a", true));
+        let l = c.list();
+        assert_eq!(l.len(), 2);
+        assert!(l.iter().find(|h| h.name == "a").unwrap().pairing);
+        c.remove("b._rppg._tcp.local.");
+        assert_eq!(c.list().len(), 1);
+        assert!(!c.take_rescan());
+        c.request_rescan();
+        assert!(c.take_rescan() && !c.take_rescan());
+        c.clear();
+        assert!(c.list().is_empty());
     }
 
     #[test]

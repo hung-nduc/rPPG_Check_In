@@ -24,7 +24,8 @@ have_user_manager=0
 if [ "$have_user_manager" -eq 1 ]; then
     uctl disable --now rppg-hub.service 2>/dev/null || true
 fi
-rm -f "$unit_dir/rppg-hub.service" "$unit_dir/magicmirror.service.d/rppg.conf"
+rm -f "$unit_dir/rppg-hub.service" "$unit_dir/magicmirror.service.d/rppg.conf" "$unit_dir/gamepad.service.d/rppg.conf"
+rmdir "$unit_dir/gamepad.service.d" 2>/dev/null || true
 rmdir "$unit_dir/magicmirror.service.d" 2>/dev/null || true
 rm -f /etc/systemd/system/kiosk.service.d/rppg.conf
 rm -f /etc/udev/rules.d/99-rppg-pcspkr.rules
@@ -39,6 +40,9 @@ systemctl daemon-reload
 if [ "$have_user_manager" -eq 1 ]; then
     uctl daemon-reload
     uctl start magicmirror.service || true
+    uctl start gamepad.service || true
+    # heart mode removed the Tailscale forward of 8080 to MagicMirror: put it back.
+    command -v tailscale >/dev/null 2>&1 && tailscale serve --bg --https=8080 http://127.0.0.1:8080 >/dev/null 2>&1 || true
 else
     echo "warning: no user manager for $OWNER; start MagicMirror yourself" >&2
 fi

@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Set up this display</title>
+    <link rel="stylesheet" href="/common.css" />
+    <style>
+      /* Sized for a 1024x768 panel, read from a metre away, driven by a controller or a finger. */
+      body {
+        min-height: 100vh;
+        font-size: 24px;
+        overflow-x: hidden;
+      }
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 18px 32px 80px;
+      }
+      h1 {
+        font-size: 32px;
+        margin: 0 0 4px;
+        display: block;
+      }
+      #lead {
+        color: var(--ink-2);
+        margin: 0 0 10px;
+      }
+      #note {
+        min-height: 1.4em;
+        margin: 0 0 14px;
+        color: var(--fair);
+      }
+      #note.bad {
+        color: var(--weak);
+      }
+      #menu {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 12px;
+      }
+      #menu button {
+        width: 100%;
+        min-height: 76px;
+        text-align: left;
+        font: inherit;
+        font-size: 28px;
+        color: var(--ink);
+        background: var(--surface);
+        border: 2px solid var(--axis);
+        border-radius: 12px;
+        padding: 12px 22px;
+        cursor: pointer;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 16px;
+      }
+      #menu button small {
+        display: block;
+        color: var(--ink-2);
+        font-size: 20px;
+        margin-top: 2px;
+      }
+      #menu .tag {
+        font-size: 18px;
+        font-weight: 600;
+        border-radius: 999px;
+        padding: 4px 14px;
+        background: var(--s3);
+        color: #fff;
+        white-space: nowrap;
+      }
+      #menu .tag.open {
+        background: var(--fair);
+        color: #000;
+      }
+      /* the focus ring: thick, bright, and offset so it is seen on the dark page */
+      #menu button:focus,
+      #menu button.sel {
+        outline: 6px solid var(--s1);
+        outline-offset: 3px;
+        background: #22303f;
+        border-color: var(--s1);
+      }
+      #info {
+        background: var(--surface);
+        border-radius: 12px;
+        padding: 12px 24px;
+        margin: 0 0 12px;
+      }
+      #info[hidden] {
+        display: none;
+      }
+      #code {
+        font-size: 96px;
+        line-height: 1.05;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        font-variant-numeric: tabular-nums;
+        margin: 6px 0;
+      }
+      #fp {
+        font-size: 52px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        font-variant-numeric: tabular-nums;
+        color: var(--s1);
+      }
+      #info p {
+        margin: 6px 0 0;
+      }
+      #info .small {
+        color: var(--ink-2);
+        font-size: 20px;
+      }
+      #pad {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding: 12px 32px;
+        background: #000;
+        color: var(--ink-2);
+        font-size: 18px;
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      #pad b {
+        color: var(--ink);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1 id="title">Set up this display</h1>
+      <p id="lead"></p>
+      <p id="note" role="status"></p>
+      <div id="info" hidden>
+        <div class="small" id="codeLabel">Code</div>
+        <div id="code">------</div>
+        <div class="small">Hub fingerprint</div>
+        <div id="fp">---- ----</div>
+        <p>
+          Enter this code in Management: <b>System, Displays, Add a display</b>. Check that the
+          fingerprint there matches the one above.
+        </p>
+        <p class="small" id="left"></p>
+      </div>
+      <ul id="menu" role="listbox" aria-label="Choices"></ul>
+    </div>
+    <div id="pad">
+      <span id="padState">No controller found: press a button on it.</span>
+      <span><b>Up/Down</b> move &nbsp; <b>A</b> choose &nbsp; <b>B</b> back</span>
+    </div>
+
+    <script type="module">
+      import { initial, keyEvent, merge, moveIndex, snapshot, step } from "./display-nav.js";
+
+      const $ = (id) => document.getElementById(id);
+      const json = async (method, url, body) => {
+        try {
+          const r = await fetch(url, {
+            method,
+            cache: "no-store",
+            headers: body ? { "Content-Type": "application/json" } : {},
+            body: body ? JSON.stringify(body) : undefined,
+          });
+          const data = await r.json().catch(() => null);
+          return { ok: r.ok, status: r.status, data };
+        } catch {
+          return { ok: false, status: 0, data: null };
+        }
+      };
+      const note = (text, bad = false) => {
+        $("note").textContent = text || "";
+        $("note").className = bad ? "bad" : "";
+      };
+
+      // ------------------------------------------------------------ the menu
+      let items = []; // {label, sub, tag, open, run}
+      let index = 0;
+      let onBack = null;
+      function render() {
+        const m = $("menu");
+        m.textContent = "";
+        items.forEach((it, i) => {
+          const li = document.createElement("li");
+          const b = document.createElement("button");
+          b.type = "button";
+          b.setAttribute("role", "option");
+          const text = document.createElement("span");
+          text.textContent = it.label;
+          if (it.sub) {
+            const s = document.createElement("small");
+            s.textContent = it.sub;
+            text.append(s);
+          }
+          b.append(text);
+          if (it.tag) {
+            const t = document.createElement("span");
+            t.className = "tag" + (it.open ? " open" : "");
+            t.textContent = it.tag;
+            b.append(t);
+          }
+          b.onclick = () => {
+            index = i;
+            it.run();
+          };
+          b.onmouseenter = () => {
+            index = i;
+            focus(false);
+          };
+          li.append(b);
+          m.append(li);
+        });
+        index = Math.min(index, Math.max(0, items.length - 1));
+        focus();
+      }
+      function focus(scroll = true) {
+        const buttons = [...$("menu").querySelectorAll("button")];
+        buttons.forEach((b, i) => b.classList.toggle("sel", i === index));
+        const b = buttons[index];
+        if (b) {
+          b.focus({ preventScroll: !scroll });
+          if (scroll) b.scrollIntoView({ block: "nearest" });
+        }
+      }
+      function act(ev) {
+        if (ev === "up" || ev === "down") {
+          index = moveIndex(index, ev, items.length);
+          focus();
+        } else if (ev === "select") items[index]?.run();
+        else if (ev === "back") onBack?.();
+      }
+      addEventListener("keydown", (e) => {
+        const ev = keyEvent(e.key);
+        if (!ev) return;
+        e.preventDefault();
+        act(ev);
+      });
+
+      // ------------------------------------------------------------ the controller
+      let padState = initial();
+      function frame(now) {
+        const pads = [...(navigator.getGamepads?.() ?? [])].filter(Boolean);
+        const r = step(padState, merge(pads.map(snapshot)), now);
+        padState = r.state;
+        for (const ev of r.events) act(ev);
+        requestAnimationFrame(frame);
+      }
+      function padText() {
+        const pads = [...(navigator.getGamepads?.() ?? [])].filter(Boolean);
+        $("padState").textContent = pads.length
+          ? `Controller: ${pads[0].id.slice(0, 40)}`
+          : "No controller found: press a button on it.";
+      }
+      addEventListener("gamepadconnected", padText);
+      addEventListener("gamepaddisconnected", padText);
+      padText();
+      requestAnimationFrame(frame);
+
+      // ------------------------------------------------------------ screens
+      let timers = [];
+      const every = (fn, ms) => timers.push(setInterval(fn, ms));
+      const stop = () => {
+        timers.forEach(clearInterval);
+        timers = [];
+      };
+
+      /** Screen 1: the hubs found on the network, this machine first. */
+      async function showHubs(message = "") {
+        stop();
+        $("info").hidden = true;
+        $("title").textContent = "Choose the hub";
+        $("lead").textContent =
+          "Which hub should this display show? It must be the one Management logs in to.";
+        note(message, !!message);
+        onBack = null;
+        const load = async () => {
+          const r = await json("GET", "/api/display/hubs");
+          if (!r.ok || !Array.isArray(r.data)) {
+            note("Cannot reach the hub on this machine.", true);
+            return;
+          }
+          const keep = items[index]?.id;
+          items = r.data.map((h) => ({
+            id: h.hub_id,
+            label: h.name,
+            sub: `${h.address}:${h.port}  ·  fingerprint ${h.short_fp}`,
+            tag: h.this_machine ? "This machine" : h.pairing ? "Pairing open" : "",
+            open: !h.this_machine,
+            run: () => choose(h),
+          }));
+          items.push({
+            id: "rescan",
+            label: "Look again",
+            sub: "Search the network for hubs",
+            run: rescan,
+          });
+          const i = items.findIndex((x) => x.id === keep);
+          if (i >= 0) index = i;
+          render();
+        };
+        index = 0;
+        await load();
+        every(load, 5000);
+      }
+      async function rescan() {
+        note("Looking…");
+        await json("POST", "/api/display/rescan");
+        await new Promise((r) => setTimeout(r, 2500));
+        showHubs("");
+      }
+      async function choose(h) {
+        note("Asking the hub…");
+        const r = await json("POST", "/api/display/request", { hub_id: h.hub_id });
+        if (!r.ok) {
+          note(r.data?.error ?? `The hub refused (${r.status}).`, true);
+          return;
+        }
+        showCode(r.data);
+      }
+
+      /** Screen 2: the one-time code and the fingerprint, until Management approves. */
+      function showCode(st) {
+        stop();
+        note("");
+        $("title").textContent = "Pair this display";
+        $("lead").textContent = `Hub: ${st.hub_name}`;
+        $("info").hidden = false;
+        let until = 0;
+        const set = (s) => {
+          $("code").textContent = `${s.code.slice(0, 3)} ${s.code.slice(3)}`;
+          $("fp").textContent = s.short_fp;
+          until = s.expires_ms;
+        };
+        set(st);
+        items = [{ label: "Cancel", sub: "Back to the list of hubs", run: () => showHubs() }];
+        onBack = () => showHubs();
+        index = 0;
+        render();
+        const tick = () => {
+          const s = Math.max(0, Math.round((until - Date.now()) / 1000));
+          $("left").textContent = `The code works for ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} more.`;
+        };
+        tick();
+        every(tick, 500);
+        every(async () => {
+          const r = await json("GET", "/api/display/status");
+          if (!r.ok) return;
+          if (r.data.state === "paired") {
+            stop();
+            location.href = "/kiosk";
+          } else if (r.data.state === "waiting") set(r.data);
+          else showHubs("The code ran out. Choose the hub again for a new one.");
+        }, 1500);
+      }
+
+      /** Screen 3: opened on a display that is already paired. */
+      function showPaired(st) {
+        stop();
+        $("info").hidden = true;
+        $("title").textContent = "This display is paired";
+        $("lead").textContent = `Hub: ${st.hub_name}   Fingerprint: ${st.short_fp}`;
+        note("");
+        onBack = null;
+        items = [
+          { label: "Open the kiosk", run: () => (location.href = "/kiosk") },
+          {
+            label: "Pair again",
+            sub: "Forget this pairing and choose a hub",
+            run: async () => {
+              await json("POST", "/api/display/leave");
+              showHubs();
+            },
+          },
+        ];
+        index = 0;
+        render();
+      }
+
+      const st = await json("GET", "/api/display/status");
+      if (st.ok && st.data.state === "paired") showPaired(st.data);
+      else if (st.ok && st.data.state === "waiting") showCode(st.data);
+      else
+        showHubs(
+          st.status === 403 || st.status === 401 ? "Open this page on the display itself." : "",
+        );
+    </script>
+  </body>
+</html>

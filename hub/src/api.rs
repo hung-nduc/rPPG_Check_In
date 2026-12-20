@@ -5,14 +5,19 @@
 //!
 //! | Endpoint | Access |
 //! | --- | --- |
-//! | `/kiosk`, `/`, `/login`, `/common.*`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
+//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/common.*`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
+//! | `/kiosk` | `Display`; without it a redirect to `/display-setup` |
 //! | `GET /api/pair` (open, kiosk, expires, short_fp) | `Open`; the `code` field only with `PairingDisplay` |
-//! | `GET /api/pair/qr.svg` | `PairingDisplay`: admin, or Display (loopback) while pairing is shown on the kiosk |
-//! | `GET /api/broker` | admin session: `admin` MQTT login; loopback without a session: `display` login; else 401 |
+//! | `GET /api/pair/qr.svg` | `PairingDisplay`: admin, or a paired Display while pairing is shown on the kiosk |
+//! | `GET /api/broker` | admin session: `admin` MQTT login; paired Display (loopback, token): `display` login; else 401 |
+//! | `GET /api/display/hubs`, `POST /api/display/request`, `/rescan` | `Loopback`: an unpaired Display sets itself up |
+//! | `GET /api/display/status` | loopback or an admin session |
+//! | `POST /api/display/leave` | `Display` |
+//! | `GET /api/displays`, `POST /api/displays/lookup`, `/approve`, `/{id}/setup`, `DELETE /api/displays/{id}` | `Admin` |
 //! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/admin`, `/experiments`, `/signal`, `/system` | `Admin` |
 //! | `POST /api/pair` | the phone, with the pairing code, on the TLS port only |
 //! | `/ingest` | paired phone token; loopback on the plain port (fake phone, tests) |
-//! | `/picture` | loopback, or anyone while the laptop preview is on (PROTOCOL 11) |
+//! | `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (PROTOCOL 11) |
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -42,14 +47,18 @@ fn err(status: StatusCode, msg: &str) -> Response {
 }
 
 /// May this caller use an endpoint of this access class?
-fn may(app: &App, addr: SocketAddr, headers: &HeaderMap, access: Access) -> bool {
+pub(crate) fn may(app: &App, addr: SocketAddr, headers: &HeaderMap, access: Access) -> bool {
     let now = now_ms();
     let on_kiosk = access == Access::PairingDisplay && app.sec.pairing_on_kiosk(now);
+    // the display token is looked up only where it can count
+    let display_token = matches!(access, Access::Display | Access::PairingDisplay)
+        && app.sec.display_for(headers).is_some();
     security::allowed(
         access,
         is_loopback(addr.ip()),
         app.sec.session_valid(headers, now),
         on_kiosk,
+        display_token,
     )
 }
 
@@ -70,6 +79,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/broker", get(broker))
         .route("/api/devices", get(devices))
         .route("/api/devices/{id}", delete(revoke_device))
+        .merge(crate::display_api::routes())
         .route(
             "/api/tech-pin",
             get(tech_pin_state)
@@ -376,15 +386,20 @@ async fn broker(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Response {
+    let display = app.sec.display_for(&headers);
     let Some(role) = security::broker_role(
         is_loopback(addr.ip()),
         app.sec.session_valid(&headers, now_ms()),
+        display.is_some(),
     ) else {
         return err(StatusCode::UNAUTHORIZED, "login required");
     };
     let Some(cfg) = app.sec.cfg() else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
     };
+    if let Some((id, _, _)) = display {
+        cfg.devices.display_touch(id, now_ms());
+    }
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())

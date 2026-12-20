@@ -212,9 +212,10 @@ pub fn is_loopback(ip: std::net::IpAddr) -> bool {
     }
 }
 
-/// Section 11: the hub machine itself always, anyone else only while the preview is on.
-pub fn may_see_picture(peer: std::net::IpAddr, preview_active: bool) -> bool {
-    is_loopback(peer) || preview_active
+/// Section 11: this machine's own pages only when they are signed in (a paired Display or a
+/// Management session), anyone else only while the preview is on.
+pub fn may_see_picture(peer: std::net::IpAddr, signed_in: bool, preview_active: bool) -> bool {
+    (is_loopback(peer) && signed_in) || preview_active
 }
 
 #[cfg(test)]
@@ -359,11 +360,23 @@ mod tests {
     fn picture_access_rule() {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
         for lo in ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1"] {
-            assert!(may_see_picture(ip(lo), false), "{lo}");
+            assert!(may_see_picture(ip(lo), true, false), "{lo}");
+            assert!(!may_see_picture(ip(lo), false, false), "{lo} unpaired");
+            assert!(
+                may_see_picture(ip(lo), false, true),
+                "{lo} unpaired, preview"
+            );
         }
         for other in ["192.168.1.20", "10.0.0.2", "::ffff:192.168.1.20", "fe80::1"] {
-            assert!(!may_see_picture(ip(other), false), "{other}");
-            assert!(may_see_picture(ip(other), true), "{other} with preview");
+            assert!(!may_see_picture(ip(other), false, false), "{other}");
+            assert!(
+                !may_see_picture(ip(other), true, false),
+                "{other} signed in"
+            );
+            assert!(
+                may_see_picture(ip(other), false, true),
+                "{other} with preview"
+            );
         }
     }
 }

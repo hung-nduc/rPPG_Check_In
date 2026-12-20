@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, State};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -22,8 +23,9 @@ pub async fn route(
     ws: WebSocketUpgrade,
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle(socket, app, addr))
+    ws.on_upgrade(move |socket| handle(socket, app, addr, headers))
 }
 
 /// The text message of section 11 for one frame, and whether a JPEG binary message follows.
@@ -49,7 +51,17 @@ pub fn picture_message(r: &Received, allowed: bool) -> (Value, bool) {
     (v, picture)
 }
 
-async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
+/// Is the page that opened this link signed in: a paired Display (not removed since) or a
+/// Management session?
+fn signed_in(app: &App, headers: &HeaderMap) -> bool {
+    let now = now_ns() / 1_000_000;
+    app.sec.session_valid(headers, now) || app.sec.display_for(headers).is_some()
+}
+
+async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr, headers: HeaderMap) {
+    // Rechecked every 2 s, so a removed display stops getting pictures at once.
+    let mut signed = signed_in(&app, &headers);
+    let mut checked = std::time::Instant::now();
     let mut frames = app.frames.subscribe();
     let mut tick = tokio::time::interval(MIN_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -65,7 +77,15 @@ async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
             _ = tick.tick() => {
                 let Some(r) = latest.take() else { continue };
                 // Checked for every frame, so a preview that ends stops the pictures at once.
-                let allowed = may_see_picture(addr.ip(), app.preview_active(now_ns() / 1_000_000));
+                if checked.elapsed() > Duration::from_secs(2) {
+                    signed = signed_in(&app, &headers);
+                    checked = std::time::Instant::now();
+                }
+                let allowed = may_see_picture(
+                    addr.ip(),
+                    signed,
+                    app.preview_active(now_ns() / 1_000_000),
+                );
                 let (text, picture) = picture_message(&r, allowed);
                 if socket.send(Message::Text(text.to_string().into())).await.is_err() {
                     return;

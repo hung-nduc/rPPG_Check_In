@@ -32,6 +32,33 @@
         color: var(--ink);
         font-family: Inter, system-ui, "Segoe UI", Roboto, sans-serif;
       }
+      /* Leaving the kiosk (docs/PROTOCOL.md 15.8): shown only while B is held. */
+      #leave {
+        position: absolute;
+        left: 50%;
+        bottom: 36px;
+        transform: translateX(-50%);
+        z-index: 30;
+        background: #000;
+        border: 2px solid var(--axis);
+        border-radius: 12px;
+        padding: 14px 24px;
+        font-size: 22px;
+        text-align: center;
+      }
+      #leave .bar {
+        height: 8px;
+        margin-top: 10px;
+        border-radius: 4px;
+        background: #303030;
+        overflow: hidden;
+      }
+      #leave .bar i {
+        display: block;
+        height: 100%;
+        width: 0;
+        background: var(--s1);
+      }
       /* Pairing overlay (docs/PROTOCOL.md 15.4): over everything while pairing is open. */
       #pair {
         position: absolute;
@@ -580,6 +607,11 @@
         <span id="fRight">Check-in reading, not a medical measurement</span>
       </footer>
 
+      <div id="leave" hidden>
+        Keep holding to return to setup
+        <div class="bar"><i id="leaveBar"></i></div>
+      </div>
+
       <div id="pair" hidden>
         <img id="pairQr" alt="Pairing QR code" />
         <div>
@@ -595,6 +627,7 @@
     <script type="module">
       import { Mqtt, brokerSettings } from "./mqtt-lite.js";
       import { $, Picture, clock, studySteps, hubBroker } from "./common.js";
+      import { HOLD_MS, holdStep, initialHold, leaveHeld, merge, snapshot } from "./display-nav.js";
 
       // ---------------------------------------------------------------- stage scale
       let scale = 1;
@@ -1025,6 +1058,40 @@
       setInterval(() => {
         if (pairOpen && pairUntil) $("pairLeft").textContent = clock((pairUntil - Date.now()) / 1000);
       }, 500);
+
+      // ---------------------------------------------------------------- pairing of this display
+      // (docs/PROTOCOL.md 15.8) Asked every 3 s: a display that Management removed, or asked to
+      // return to setup, goes back to /display-setup. B held for 5 s (or Start + Back) does the same
+      // from the controller; in a real kiosk the touchscreen has no such gesture.
+      async function toSetup(leave) {
+        try {
+          if (leave) await fetch("/api/display/leave", { method: "POST" });
+        } catch {}
+        location.href = "/display-setup";
+      }
+      async function checkPairing() {
+        try {
+          const r = await fetch("/api/display/status", { cache: "no-store" });
+          if (r.status === 401 || r.status === 403) return toSetup(false);
+          if (!r.ok) return;
+          const st = await r.json();
+          if (st.state === "paired" && st.return_to_setup) toSetup(true);
+          else if (st.state !== "paired" && !st.admin) toSetup(false);
+        } catch {}
+      }
+      setInterval(checkPairing, 3000);
+      let hold = initialHold();
+      function padLoop(now) {
+        const pads = [...(navigator.getGamepads?.() ?? [])].filter(Boolean);
+        const r = holdStep(hold, leaveHeld(merge(pads.map(snapshot))), now, HOLD_MS);
+        hold = r.state;
+        // the bar only appears after a second, so a bump of B shows nothing
+        $("leave").hidden = r.progress * HOLD_MS < 1000;
+        $("leaveBar").style.width = `${Math.round(r.progress * 100)}%`;
+        if (r.done) toSetup(true);
+        requestAnimationFrame(padLoop);
+      }
+      requestAnimationFrame(padLoop);
 
       fit();
       pic.open();

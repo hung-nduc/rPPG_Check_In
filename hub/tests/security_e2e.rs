@@ -154,6 +154,13 @@ impl Reply {
     fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap_or(Value::Null)
     }
+    fn all(&self, name: &str) -> Vec<&str> {
+        self.headers
+            .iter()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+            .collect()
+    }
 }
 
 async fn http<S: AsyncRead + AsyncWrite + Unpin>(
@@ -550,9 +557,9 @@ async fn qr_and_stats_while_open() {
     );
 }
 
-/// (`/api/broker` is not here: without a session it hands the subscribe-only Display login to this
-/// machine and refuses everyone else.)
-const ADMIN_APIS: [(&str, &str); 8] = [
+/// (`/api/broker` is not here: it also answers a paired Display. The two POSTs with a body,
+/// `/api/displays/lookup` and `/approve`, are checked in `display_pairing_needs_management`.)
+const ADMIN_APIS: [(&str, &str); 11] = [
     ("GET", "/api/devices"),
     ("POST", "/api/pair/open"),
     ("POST", "/api/pair/close"),
@@ -561,6 +568,9 @@ const ADMIN_APIS: [(&str, &str); 8] = [
     ("DELETE", "/api/devices/d1"),
     ("GET", "/api/tech-pin"),
     ("DELETE", "/api/tech-pin"),
+    ("GET", "/api/displays"),
+    ("DELETE", "/api/displays/k1"),
+    ("POST", "/api/displays/k1/setup"),
 ];
 
 /// There is no loopback exemption: the machine itself needs a session for every Management page
@@ -614,7 +624,8 @@ async fn loopback_without_a_session_is_refused() {
     );
     // public: the kiosk page, its assets, the login page, health
     for path in [
-        "/kiosk",
+        "/display-setup",
+        "/display-nav.js",
         "/common.js",
         "/mqtt-lite.js",
         "/common.css",
@@ -626,6 +637,17 @@ async fn loopback_without_a_session_is_refused() {
             "{path}"
         );
     }
+    // the kiosk page needs a paired display or a session: a first boot lands in setup
+    let k = plain(LOOP, p, "GET", "/kiosk", &[], None).await;
+    assert!(matches!(k.status, 303 | 307), "/kiosk: {}", k.status);
+    assert_eq!(k.header("location"), Some("/display-setup"));
+    assert_eq!(
+        plain(LOOP, p, "GET", "/kiosk", &[("Cookie", &h.cookie)], None)
+            .await
+            .status,
+        200,
+        "Management may open it"
+    );
     let login = plain(LOOP, p, "GET", "/login", &[], None).await;
     assert_eq!(login.status, 200);
     assert!(login.body.contains("/api/login") && login.body.contains("autocomplete=\"username\""));
@@ -769,15 +791,127 @@ async fn adm(h: &Hub, method: &str, path: &str) -> Reply {
     plain(LOOP, h.plain, method, path, &[("Cookie", &h.cookie)], None).await
 }
 
-/// Display (the kiosk page on this machine, no session) sees the pairing QR and code only while
-/// pairing is open and Management turned "Also show on the kiosk screen" on, and gets the
-/// subscribe-only MQTT login.
+/// A display pairs: asks its hub, Management approves, the screen collects its token as a cookie.
+/// Returns the `rppg_display=...` cookie pair. Nothing but the cookie ever carries the token.
+async fn pair_display(h: &Hub) -> String {
+    let (dreq, code) = ask_display(h).await;
+    let r = plain(
+        LOOP,
+        h.plain,
+        "POST",
+        "/api/displays/approve",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"code": code})),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let st = plain(
+        LOOP,
+        h.plain,
+        "GET",
+        "/api/display/status",
+        &[("Cookie", &dreq)],
+        None,
+    )
+    .await;
+    assert_eq!(st.status, 200);
+    assert_eq!(st.json()["state"], "paired");
+    let cookies = st.all("set-cookie");
+    let tok = cookies
+        .iter()
+        .find(|c| c.starts_with("rppg_display="))
+        .expect("the token comes as a cookie");
+    assert!(tok.contains("HttpOnly") && tok.contains("SameSite=Strict"));
+    let pair = tok.split(';').next().unwrap().to_string();
+    assert!(
+        !st.body.contains(pair.trim_start_matches("rppg_display=")),
+        "the token is not in the body"
+    );
+    pair
+}
+
+/// The display asks for pairing: its poll cookie and the code on its screen.
+async fn ask_display(h: &Hub) -> (String, String) {
+    let hub_id = h.fp[..8].to_string();
+    let r = plain(
+        LOOP,
+        h.plain,
+        "POST",
+        "/api/display/request",
+        &[],
+        Some(&json!({"hub_id": hub_id})),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v = r.json();
+    let code = v["code"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 6);
+    assert_eq!(v["short_fp"].as_str().unwrap().len(), 9);
+    let dreq = r
+        .header("set-cookie")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(dreq.starts_with("rppg_dreq="));
+    (dreq, code)
+}
+
+/// Does `/picture` send the JPEG to a page with this cookie? (one frame through loopback /ingest)
+async fn picture_sent(h: &Hub, cookie: Option<&str>) -> bool {
+    let mut req = format!("ws://127.0.0.1:{}/picture", h.plain)
+        .into_client_request()
+        .unwrap();
+    if let Some(c) = cookie {
+        req.headers_mut().insert("Cookie", c.parse().unwrap());
+    }
+    let (mut pic, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{}/ingest", h.plain))
+            .await
+            .unwrap();
+    let base = proto::parse(
+        &std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-vectors/l1.bin"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    for seq in 0..6u32 {
+        let mut f = base.clone();
+        f.seq = seq;
+        ws.send(Message::Binary(proto::pack(&f).into()))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+    let got = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(Ok(Message::Text(t))) = pic.next().await {
+                return serde_json::from_str::<Value>(t.as_str()).unwrap()["picture"] == true;
+            }
+        }
+    })
+    .await;
+    got.expect("a picture message")
+}
+
+/// Display (the kiosk page on this machine) sees the pairing QR and code only when it is paired,
+/// while pairing is open and Management turned "Also show on the kiosk screen" on, and gets the
+/// subscribe-only MQTT login only when paired.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn display_role_sees_pairing_only_when_shown_on_the_kiosk() {
     let h = start("display", false).await;
     let p = h.plain;
-    let qr = || plain(LOOP, p, "GET", "/api/pair/qr.svg", &[], None);
-    let status = || async { plain(LOOP, p, "GET", "/api/pair", &[], None).await.json() };
+    let dc = pair_display(&h).await;
+    let qr = || async { plain(LOOP, p, "GET", "/api/pair/qr.svg", &[("Cookie", &dc)], None).await };
+    let status = || async {
+        plain(LOOP, p, "GET", "/api/pair", &[("Cookie", &dc)], None)
+            .await
+            .json()
+    };
     // closed: nothing
     assert_eq!(qr().await.status, 401);
     assert_eq!(status().await["open"], false);
@@ -796,7 +930,7 @@ async fn display_role_sees_pairing_only_when_shown_on_the_kiosk() {
         adm(&h, "GET", "/api/pair").await.json()["code"],
         code.as_str()
     );
-    // kiosk on: Display sees them
+    // kiosk on: a paired Display sees them, an unpaired one does not
     assert_eq!(
         adm(&h, "POST", "/api/pair/kiosk?on=1").await.json()["kiosk"],
         true
@@ -805,6 +939,15 @@ async fn display_role_sees_pairing_only_when_shown_on_the_kiosk() {
     assert_eq!(svg.status, 200);
     assert!(svg.body.contains("<svg"));
     assert_eq!(status().await["code"], code.as_str());
+    assert_eq!(
+        plain(LOOP, p, "GET", "/api/pair/qr.svg", &[], None)
+            .await
+            .status,
+        401,
+        "an unpaired display sees no QR"
+    );
+    let anon = plain(LOOP, p, "GET", "/api/pair", &[], None).await.json();
+    assert!(anon.get("code").is_none());
     // kiosk off again, and closed
     adm(&h, "POST", "/api/pair/kiosk?on=0").await;
     assert_eq!(qr().await.status, 401);
@@ -812,25 +955,462 @@ async fn display_role_sees_pairing_only_when_shown_on_the_kiosk() {
     adm(&h, "POST", "/api/pair/close").await;
     assert_eq!(qr().await.status, 401);
     assert!(status().await.get("code").is_none());
-    // Display never gets an admin API
+    // a paired Display never gets an admin API
     for (m, path) in ADMIN_APIS {
         if path != "/api/pair/qr.svg" {
             assert_eq!(
-                plain(LOOP, p, m, path, &[], None).await.status,
+                plain(LOOP, p, m, path, &[("Cookie", &dc)], None)
+                    .await
+                    .status,
                 401,
                 "{m} {path}"
             );
         }
     }
-    // MQTT: Display gets its own login, Management the admin one
+    // MQTT: a paired Display gets its own login, Management the admin one, an unpaired one none
     let secrets = MqttSecrets::load_or_create(&h.dir).unwrap();
-    let b = plain(LOOP, p, "GET", "/api/broker", &[], None).await.json();
+    assert_eq!(
+        plain(LOOP, p, "GET", "/api/broker", &[], None).await.status,
+        401
+    );
+    let b = plain(LOOP, p, "GET", "/api/broker", &[("Cookie", &dc)], None)
+        .await
+        .json();
     assert_eq!(b["user"], "display");
     assert_eq!(b["password"], secrets.password("display").unwrap());
     assert_ne!(secrets.password("display"), secrets.password("admin"));
     let b = adm(&h, "GET", "/api/broker").await.json();
     assert_eq!(b["user"], "admin");
     assert_eq!(b["password"], secrets.password("admin").unwrap());
+}
+
+/// An unpaired page on this machine gets the setup page and its APIs, and nothing else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unpaired_display_gets_only_setup() {
+    let h = start("unpaired", false).await;
+    let p = h.plain;
+    open_pairing(&h).await;
+    adm(&h, "POST", "/api/pair/kiosk?on=1").await;
+    let get = |path: &'static str| async move { plain(LOOP, p, "GET", path, &[], None).await };
+    for path in ["/display-setup", "/display-nav.js", "/display-setup?x=1"] {
+        assert_eq!(get(path).await.status, 200, "{path}");
+    }
+    let k = get("/kiosk").await;
+    assert!(matches!(k.status, 303 | 307));
+    assert_eq!(k.header("location"), Some("/display-setup"));
+    let r = get("/").await;
+    assert_eq!(r.header("location"), Some("/kiosk"));
+    // no data: no MQTT login, no QR even while Management shows it on the kiosk, no code
+    assert_eq!(get("/api/broker").await.status, 401);
+    assert_eq!(get("/api/pair/qr.svg").await.status, 401);
+    assert!(get("/api/pair").await.json().get("code").is_none());
+    // a made-up display token is no better
+    let fake = "rppg_display=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    for path in ["/api/broker", "/api/pair/qr.svg", "/kiosk"] {
+        let r = plain(LOOP, p, "GET", path, &[("Cookie", fake)], None).await;
+        assert!(matches!(r.status, 401 | 303 | 307), "{path}: {}", r.status);
+    }
+    // the face picture only with a token, a session or the laptop preview
+    assert!(
+        !picture_sent(&h, None).await,
+        "no picture for an unpaired page"
+    );
+    assert!(
+        !picture_sent(&h, Some(fake)).await,
+        "nor for a made-up token"
+    );
+    // its own APIs work: the hub list (this machine first), status
+    let hubs = get("/api/display/hubs").await;
+    assert_eq!(hubs.status, 200);
+    let list = hubs.json();
+    assert_eq!(list[0]["this_machine"], true);
+    assert_eq!(list[0]["hub_id"], &h.fp[..8]);
+    assert_eq!(list[0]["short_fp"].as_str().unwrap().len(), 9);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let st = get("/api/display/status").await.json();
+    assert_eq!(st["state"], "none");
+    // it cannot leave a pairing it does not have
+    assert_eq!(
+        plain(LOOP, p, "POST", "/api/display/leave", &[], None)
+            .await
+            .status,
+        401
+    );
+    // other peers cannot set a display up
+    if let Some(lan) = h.lan {
+        for path in ["/api/display/hubs", "/api/display/status"] {
+            let r = plain(lan, p, "GET", path, &[], None).await;
+            assert!(matches!(r.status, 401 | 403), "{path}: {}", r.status);
+        }
+        let r = plain(
+            lan,
+            p,
+            "POST",
+            "/api/display/request",
+            &[],
+            Some(&json!({"hub_id": &h.fp[..8]})),
+        )
+        .await;
+        assert_eq!(r.status, 403, "a peer cannot ask for display pairing");
+        assert_eq!(
+            plain(lan, p, "GET", "/kiosk", &[], None)
+                .await
+                .header("location"),
+            Some("/display-setup")
+        );
+    }
+}
+
+/// The whole path: request, code, Management approves, the screen gets its token, the kiosk APIs
+/// open, "return to setup", and Remove closes it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn display_pairing_flow() {
+    let h = start("dispflow", false).await;
+    let p = h.plain;
+    let (dreq, code) = ask_display(&h).await;
+    // the screen polls: waiting, with the same code
+    let w = plain(
+        LOOP,
+        p,
+        "GET",
+        "/api/display/status",
+        &[("Cookie", &dreq)],
+        None,
+    )
+    .await
+    .json();
+    assert_eq!((&w["state"], &w["code"]), (&json!("waiting"), &json!(code)));
+    // a wrong code: 404 with the tries left, and the hub lists nothing yet
+    let bad = plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/displays/lookup",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"code": if code == "000000" { "111111" } else { "000000" }})),
+    )
+    .await;
+    assert_eq!(bad.status, 404);
+    assert_eq!(bad.json()["left"], 4);
+    assert_eq!(adm(&h, "GET", "/api/displays").await.json(), json!([]));
+    // the right code says which display it is
+    let found = plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/displays/lookup",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"code": code})),
+    )
+    .await;
+    assert_eq!(found.status, 200, "{}", found.body);
+    let f = found.json();
+    assert_eq!(f["short_fp"].as_str().unwrap().len(), 9);
+    assert!(f["name"].as_str().unwrap().starts_with("Display on "));
+    // approve; the screen's next poll gets the cookie, once
+    let ok = plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/displays/approve",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"code": code})),
+    )
+    .await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    let id = ok.json()["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        plain(
+            LOOP,
+            p,
+            "POST",
+            "/api/displays/approve",
+            &[("Cookie", &h.cookie)],
+            Some(&json!({"code": code}))
+        )
+        .await
+        .status,
+        404,
+        "the code is single use"
+    );
+    let st = plain(
+        LOOP,
+        p,
+        "GET",
+        "/api/display/status",
+        &[("Cookie", &dreq)],
+        None,
+    )
+    .await;
+    assert_eq!(st.json()["state"], "paired");
+    let token = st
+        .all("set-cookie")
+        .iter()
+        .find(|c| c.starts_with("rppg_display="))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .trim_start_matches("rppg_display=")
+        .to_string();
+    assert_eq!(token.len(), 43);
+    let dc = format!("rppg_display={token}");
+    assert_eq!(
+        plain(
+            LOOP,
+            p,
+            "GET",
+            "/api/display/status",
+            &[("Cookie", &dreq)],
+            None
+        )
+        .await
+        .json()["state"],
+        "none",
+        "the token is handed over once"
+    );
+    // the hub keeps only a hash of the token
+    let raw: String = rusqlite::Connection::open(h.dir.join("rppg.sqlite"))
+        .unwrap()
+        .query_row("SELECT token_sha256 FROM displays", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(raw, rppg_hub::security::token_hash(&token));
+    // with the cookie the kiosk page and its APIs open
+    let hdr = [("Cookie", dc.as_str())];
+    assert_eq!(
+        plain(LOOP, p, "GET", "/kiosk", &hdr, None).await.status,
+        200
+    );
+    let b = plain(LOOP, p, "GET", "/api/broker", &hdr, None)
+        .await
+        .json();
+    assert_eq!(b["user"], "display");
+    assert!(
+        picture_sent(&h, Some(&dc)).await,
+        "a paired display sees the picture"
+    );
+    let st = plain(LOOP, p, "GET", "/api/display/status", &hdr, None)
+        .await
+        .json();
+    assert_eq!((&st["state"], &st["id"]), (&json!("paired"), &json!(id)));
+    assert_eq!(st["return_to_setup"], false);
+    // only on this machine: the same cookie from another address gets nothing
+    if let Some(lan) = h.lan {
+        for path in ["/api/broker"] {
+            assert_eq!(
+                plain(lan, p, "GET", path, &hdr, None).await.status,
+                401,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            plain(lan, p, "GET", "/kiosk", &hdr, None)
+                .await
+                .header("location"),
+            Some("/display-setup")
+        );
+    }
+    // a display token is not a phone token
+    assert_eq!(
+        plain(LOOP, p, "GET", "/api/devices", &hdr, None)
+            .await
+            .status,
+        401
+    );
+    // Management lists it
+    let l = adm(&h, "GET", "/api/displays").await.json();
+    assert_eq!(l[0]["id"], id.as_str());
+    assert_eq!(
+        (&l[0]["online"], &l[0]["revoked"]),
+        (&json!(true), &json!(false))
+    );
+    // "return to setup": the page sees it, leaves, and the token stops working
+    assert_eq!(
+        adm(&h, "POST", &format!("/api/displays/{id}/setup"))
+            .await
+            .status,
+        200
+    );
+    let st = plain(LOOP, p, "GET", "/api/display/status", &hdr, None)
+        .await
+        .json();
+    assert_eq!(st["return_to_setup"], true);
+    let left = plain(LOOP, p, "POST", "/api/display/leave", &hdr, None).await;
+    assert_eq!(left.status, 200);
+    assert!(left.header("set-cookie").unwrap().contains("Max-Age=0"));
+    assert_eq!(
+        plain(LOOP, p, "GET", "/api/broker", &hdr, None)
+            .await
+            .status,
+        401
+    );
+    // pair again and remove from Management: the screen falls back to setup
+    let dc2 = pair_display(&h).await;
+    let hdr2 = [("Cookie", dc2.as_str())];
+    assert_eq!(
+        plain(LOOP, p, "GET", "/kiosk", &hdr2, None).await.status,
+        200
+    );
+    let id2 = adm(&h, "GET", "/api/displays").await.json()[1]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        adm(&h, "DELETE", &format!("/api/displays/{id2}"))
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        plain(LOOP, p, "GET", "/api/broker", &hdr2, None)
+            .await
+            .status,
+        401
+    );
+    let k = plain(LOOP, p, "GET", "/kiosk", &hdr2, None).await;
+    assert_eq!(k.header("location"), Some("/display-setup"));
+    assert!(
+        !picture_sent(&h, Some(dc2.as_str())).await,
+        "a removed display sees no picture"
+    );
+    let st = plain(LOOP, p, "GET", "/api/display/status", &hdr2, None).await;
+    assert_eq!(st.json()["state"], "none");
+    assert!(
+        st.all("set-cookie")
+            .iter()
+            .any(|c| c.starts_with("rppg_display=;")),
+        "the stale cookie is cleared"
+    );
+    assert_eq!(
+        adm(&h, "DELETE", "/api/displays/k99").await.status,
+        404,
+        "unknown id"
+    );
+    let l = adm(&h, "GET", "/api/displays").await.json();
+    assert_eq!(l[1]["revoked"], true);
+}
+
+/// Only Management approves: not an anonymous caller, not a paired display, not a peer. Five wrong
+/// codes block lookups.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn display_pairing_needs_management() {
+    let h = start("dispadmin", false).await;
+    let p = h.plain;
+    let dc = pair_display(&h).await;
+    let (dreq, code) = ask_display(&h).await;
+    let body = json!({"code": code});
+    for path in ["/api/displays/lookup", "/api/displays/approve"] {
+        for cookie in [None, Some(dc.as_str()), Some(dreq.as_str())] {
+            let hdr: Vec<(&str, &str)> = cookie.map(|c| ("Cookie", c)).into_iter().collect();
+            assert_eq!(
+                plain(LOOP, p, "POST", path, &hdr, Some(&body)).await.status,
+                401,
+                "{path} with {cookie:?}"
+            );
+        }
+        if let Some(lan) = h.lan {
+            assert_eq!(
+                plain(lan, p, "POST", path, &[], Some(&body)).await.status,
+                401
+            );
+        }
+    }
+    // it is still waiting: nothing above approved it
+    assert_eq!(
+        plain(
+            LOOP,
+            p,
+            "GET",
+            "/api/display/status",
+            &[("Cookie", &dreq)],
+            None
+        )
+        .await
+        .json()["state"],
+        "waiting"
+    );
+    // a code is six digits
+    let r = plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/displays/lookup",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"code": "12ab"})),
+    )
+    .await;
+    assert_eq!(r.status, 400);
+    // five wrong codes: blocked for a minute, the waiting display must ask again
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let mut last = 0;
+    for _ in 0..5 {
+        last = plain(
+            LOOP,
+            p,
+            "POST",
+            "/api/displays/lookup",
+            &[("Cookie", &h.cookie)],
+            Some(&json!({"code": wrong})),
+        )
+        .await
+        .status;
+    }
+    assert_eq!(last, 404);
+    let r = plain(
+        LOOP,
+        p,
+        "POST",
+        "/api/displays/lookup",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"code": code})),
+    )
+    .await;
+    assert_eq!(r.status, 429, "even the right code waits");
+    assert!(r.header("retry-after").is_some());
+    assert_eq!(
+        plain(
+            LOOP,
+            p,
+            "GET",
+            "/api/display/status",
+            &[("Cookie", &dreq)],
+            None
+        )
+        .await
+        .json()["state"],
+        "none"
+    );
+}
+
+/// A hub on another machine is listed but pairing with it is not built: a clear answer, not a code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_hub_is_listed_but_not_paired_with() {
+    let h = start("otherhub", false).await;
+    let p = h.plain;
+    h.app.hubs.upsert(rppg_hub::discovery::SeenHub {
+        fullname: "other._rppg._tcp.local.".into(),
+        name: "other".into(),
+        hub_id: "deadbeef".into(),
+        address: "192.168.88.20".into(),
+        port: 8443,
+        http: Some(8080),
+        pairing: true,
+    });
+    let list = plain(LOOP, p, "GET", "/api/display/hubs", &[], None)
+        .await
+        .json();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list[1]["name"], "other");
+    assert_eq!(list[1]["this_machine"], false);
+    assert_eq!(list[1]["short_fp"], "dead beef");
+    let ask = |id: &'static str| {
+        let body = json!({"hub_id": id});
+        async move { plain(LOOP, p, "POST", "/api/display/request", &[], Some(&body)).await }
+    };
+    let r = ask("deadbeef").await;
+    assert_eq!(r.status, 501, "{}", r.body);
+    assert!(r.header("set-cookie").is_none());
+    assert_eq!(ask("00000000").await.status, 404);
 }
 
 /// An older hub kept the password in `<data>/admin.secret`; the new one hashes it, deletes the

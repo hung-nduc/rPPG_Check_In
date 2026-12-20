@@ -1,7 +1,8 @@
 #!/bin/sh
 # What cage runs (see kiosk.service.d/rppg.conf), instead of /usr/local/bin/kiosk-session
 # directly. Installed as /usr/local/bin/rppg-kiosk-session.
-#   heart mode: Chromium full screen on the hub's kiosk page. The old heart-station
+#   heart mode: Chromium full screen on the hub's kiosk page (/kiosk sends an unpaired screen
+#               to /display-setup). The old heart-station
 #               watcher in kiosk-session is NOT started (it is part of the home screen).
 #   home mode : exec the existing kiosk-session unchanged (watcher + MagicMirror).
 # "rppg-kiosk-session wait" is the ExecStartPre: wait up to 2 minutes for whatever the
@@ -28,9 +29,18 @@ if [ "$mode" = home ]; then
     exec /usr/local/bin/kiosk-session
 fi
 
-# Same Chromium flags as kiosk-session. The page never uses the browser's camera (the phone is
-# the camera; pictures come from the hub over /picture), so no media permission flag is set.
-exec /usr/bin/chromium --kiosk --incognito --noerrdialogs \
+# Same Chromium flags as kiosk-session, except --incognito: the Display keeps its pairing token
+# in a cookie (docs/PROTOCOL.md 15.8), and an incognito window forgets cookies, so it would land
+# in Display setup after every boot. A profile folder of its own keeps the cookie and nothing
+# else matters (the page has no sign-in, no history worth keeping). The folder is in the
+# kiosk user's home, so deleting it un-pairs the screen locally (Management then shows the
+# display as offline; remove it there too).
+# The page never uses the browser's camera (the phone is the camera; pictures come from the
+# hub over /picture), so no media permission flag is set.
+profile="${XDG_STATE_HOME:-$HOME/.local/state}/rppg-kiosk/chromium"
+mkdir -p "$profile"
+chmod 700 "$profile"
+exec /usr/bin/chromium --kiosk --user-data-dir="$profile" --noerrdialogs \
     --disable-infobars --no-first-run --disable-session-crashed-bubble \
     --disable-features=Translate,TranslateUI --password-store=basic \
     --check-for-update-interval=31536000 --ozone-platform=wayland \

@@ -405,6 +405,42 @@
         </div>
         <p id="pinMsg" class="muted" style="margin: 6px 0 0" hidden></p>
       </section>
+
+      <section class="w12" id="dispCard">
+        <h2>Displays</h2>
+        <p class="muted" style="margin: 0 0 8px; max-width: 70ch">
+          A kiosk screen shows the page only after it is paired here. The screen shows a 6-digit
+          code and the hub fingerprint (<b id="dispFp">----</b>). It has no keyboard, so you type
+          the code here and check that the fingerprint on the screen is the same.
+        </p>
+        <div class="row" id="dispIdle" style="margin-bottom: 8px">
+          <button class="primary" id="dispAdd">Add a display</button>
+        </div>
+        <div id="dispAsk" hidden style="margin-bottom: 8px">
+          <div class="row" style="gap: 8px; align-items: center">
+            <label>Code on the display
+              <input id="dispCode" inputmode="numeric" autocomplete="off" maxlength="6" size="8" placeholder="000000" />
+            </label>
+            <button id="dispLook">Look up</button>
+            <button id="dispCancel">Cancel</button>
+          </div>
+          <div id="dispFound" hidden style="margin-top: 8px">
+            <p style="margin: 0 0 6px" id="dispWho"></p>
+            <p style="margin: 0 0 8px">
+              The display must show the fingerprint <b id="dispFp2">----</b>.
+            </p>
+            <button class="primary" id="dispApprove">Approve</button>
+          </div>
+        </div>
+        <p id="dispErr" style="margin: 6px 0; color: var(--weak)" hidden></p>
+        <table id="dispTable" hidden>
+          <thead>
+            <tr><th>Name</th><th>Address</th><th>Paired</th><th>Last seen</th><th>Status</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="muted" id="dispEmpty" style="margin: 4px 0 0">No paired displays.</p>
+      </section>
     </main>
 
     <script type="module">
@@ -536,6 +572,129 @@
       };
       loadDevices();
       pairPoll();
+      // ---------------------------------------------------------------- displays (PROTOCOL 15.8)
+      const dispErr = (msg) => {
+        $("dispErr").textContent = msg || "";
+        $("dispErr").hidden = !msg;
+      };
+      async function post(url, body) {
+        const r = await fetch(url, {
+          method: "POST",
+          cache: "no-store",
+          headers: body ? { "Content-Type": "application/json" } : {},
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        if (r.status === 401 && !url.includes("/displays/")) goLogin();
+        const data = await r.json().catch(() => null);
+        if (!r.ok) throw Object.assign(new Error(data?.error ?? `status ${r.status}`), { status: r.status, data });
+        return data;
+      }
+      async function loadDisplays() {
+        let list;
+        try {
+          list = await api("GET", "/api/displays");
+        } catch (e) {
+          dispErr(`Could not load the display list (${e.message}).`);
+          return;
+        }
+        const body = $("dispTable").tBodies[0];
+        body.textContent = "";
+        for (const d of list ?? []) {
+          const tr = body.insertRow();
+          const status = d.revoked
+            ? "removed"
+            : d.setup_pending
+              ? "going back to setup"
+              : d.online
+                ? "online"
+                : "offline";
+          for (const v of [d.name, d.address, when(d.created_ms), ago(d.last_seen_ms), status])
+            tr.insertCell().textContent = v ?? "–";
+          const td = tr.insertCell();
+          if (!d.revoked) {
+            const setup = document.createElement("button");
+            setup.textContent = "Return to setup";
+            setup.onclick = async () => {
+              try {
+                await post(`/api/displays/${encodeURIComponent(d.id)}/setup`);
+                dispErr("");
+              } catch (e) {
+                dispErr(`Could not ask the display (${e.message}).`);
+              }
+              loadDisplays();
+            };
+            const rm = document.createElement("button");
+            rm.textContent = "Remove";
+            rm.onclick = async () => {
+              if (!confirm(`Remove ${d.name}? Its screen goes back to the setup page.`)) return;
+              try {
+                await api("DELETE", `/api/displays/${encodeURIComponent(d.id)}`);
+                dispErr("");
+              } catch (e) {
+                dispErr(`Could not remove the display (${e.message}).`);
+              }
+              loadDisplays();
+            };
+            td.append(setup, " ", rm);
+          }
+        }
+        $("dispTable").hidden = !list?.length;
+        $("dispEmpty").hidden = !!list?.length;
+      }
+      const dispReset = () => {
+        $("dispAsk").hidden = true;
+        $("dispIdle").hidden = false;
+        $("dispFound").hidden = true;
+        $("dispCode").value = "";
+      };
+      $("dispAdd").onclick = async () => {
+        dispErr("");
+        $("dispIdle").hidden = true;
+        $("dispAsk").hidden = false;
+        $("dispCode").focus();
+        try {
+          $("dispFp").textContent = $("dispFp2").textContent = (await api("GET", "/api/pair"))?.short_fp ?? "----";
+        } catch {}
+      };
+      $("dispCancel").onclick = () => {
+        dispErr("");
+        dispReset();
+      };
+      $("dispLook").onclick = async () => {
+        dispErr("");
+        $("dispFound").hidden = true;
+        const code = $("dispCode").value.trim();
+        if (!/^\d{6}$/.test(code)) return dispErr("The code is 6 digits.");
+        try {
+          const w = await post("/api/displays/lookup", { code });
+          $("dispWho").textContent = `${w.name} at ${w.address}, asked ${ago(w.requested_ms)}.`;
+          $("dispFp2").textContent = w.short_fp;
+          $("dispFound").hidden = false;
+        } catch (e) {
+          dispErr(e.data?.left != null ? `${e.message} (${e.data.left} tries left).` : e.message);
+        }
+      };
+      $("dispApprove").onclick = async () => {
+        try {
+          const r = await post("/api/displays/approve", { code: $("dispCode").value.trim() });
+          dispErr("");
+          dispReset();
+          dispOk(`Paired ${r.name}. Its screen opens the kiosk in a moment.`);
+        } catch (e) {
+          dispErr(`Could not approve (${e.message}).`);
+        }
+        loadDisplays();
+      };
+      const dispOk = (msg) => {
+        $("dispErr").style.color = "var(--good)";
+        dispErr(msg);
+        setTimeout(() => {
+          $("dispErr").style.color = "var(--weak)";
+          dispErr("");
+        }, 6000);
+      };
+      loadDisplays();
+      setInterval(loadDisplays, 5000);
       // ---------------------------------------------------------------- settings lock (PROTOCOL 15.7)
       const pinMsg = (msg, bad = false) => {
         $("pinMsg").textContent = msg || "";

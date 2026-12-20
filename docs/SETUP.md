@@ -66,7 +66,11 @@ adb reverse tcp:8080 tcp:8080; adb reverse tcp:1883 tcp:1883
 Management pages ask for a login, also on this machine. The first start prints the password
 once on the console (user `admin`); to set or reset it stop the hub and run
 `cargo run --release -- --set-admin admin` (it reads the new password from standard input,
-twice). The kiosk page needs no login.
+twice). The kiosk page needs no login but a paired display: the first time you open
+<http://127.0.0.1:8080/kiosk> in a browser on this machine you land on `/display-setup`; choose
+"This machine" (arrow keys and Enter, or a game controller, or a click), then type the code it
+shows into Management, System, Displays, Add a display, and approve (PROTOCOL 15.8). Your
+Management session also opens `/kiosk` directly.
 
 Pages: <http://127.0.0.1:8080/kiosk> and <http://127.0.0.1:8080/admin> (sessions, settings,
 live charts), <http://127.0.0.1:8080/signal> and <http://127.0.0.1:8080/system>
@@ -91,8 +95,9 @@ Nothing here changes the kiosk or the hEX.
    adb over Wi-Fi still works for installs and logs.
 5. Check from the phone's browser: `http://<laptop>:8080/health` answers `ok`; the Session page
    on the laptop shows the phone's health within a few seconds.
-6. Expected: `/kiosk` opened on the laptop shows the camera picture (it counts as the kiosk while
-   the hub runs there). The same page opened from any other device shows only the face points,
+6. Expected: `/kiosk` opened on the laptop, once the laptop's browser is paired as a display (or
+   while you are logged in to Management), shows the camera picture (it counts as the kiosk
+   while the hub runs there). The same page opened from any other device shows only the face points,
    unless the preview on the System page is on (PROTOCOL section 11).
 
 The clocks need nothing extra: the time pings measure the phone-to-laptop offset over Wi-Fi as
