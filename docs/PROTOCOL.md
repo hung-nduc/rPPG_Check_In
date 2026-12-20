@@ -16,6 +16,8 @@ development plan's table and need an explicit yes or no.
 | Frames | `ws://<hub>:8080/ingest` (USB baseline: `adb reverse tcp:8080 tcp:8080`, then `ws://127.0.0.1:8080/ingest`) | Binary frame messages, phone to hub; text time pings both ways |
 | MQTT | `<hub>:1883` (MQTT 3.1.1), browsers on `ws://<hub>:9001` | Commands, results, health, finger sensor, status, logs |
 | Web | `http://<hub>:8080/` | Kiosk page `/kiosk`, admin page `/admin`, diagnostics pages **(proposed)**: `/signal` (signal quality, SNR, method and window) and `/system` (devices, models, tests, camera, network; today's `/diagnostics`), session downloads |
+| Secure port | `https://<hub>:8443/` and `wss://<hub>:8443/` **(proposed)** | The same routes over TLS with the hub's own certificate, pinned by the phone at pairing (section 15); `/api/pair` only here |
+| Discovery | mDNS `_rppg._tcp.local.` **(proposed)** | The hub announces itself; section 15 |
 | Camera picture | `ws://<hub>:8080/picture` **(proposed)** | Hub to web pages only: the kiosk's camera zone and the laptop preview, under the rule of section 11 |
 
 One phone connects to `/ingest` at a time. A second connection replaces the first and the hub
@@ -441,6 +443,7 @@ produce the same bytes.
     `standalone` command and health field (section 12).
 13. **(proposed)** Study runner and kiosk buzzer (sections 13 and 14), `rppg/ctrl/hub` commands
     (`beep`, `replay`) and `rppg/hub/replay`, the `exercise` condition.
+14. **(proposed)** Discovery, pairing and TLS (section 15) and docs/SECURITY.md.
 
 ## 11. Camera picture on screens **(proposed)**
 
@@ -562,4 +565,86 @@ Nothing sounds while `on` is false, during `quiet` hours (hub local time; an emp
 none) or before `mute_until` (ms since 1970), except a `beep` test command. The hub reports
 `"buzzer":"ok"`, `"none"` (no device) or `"denied"` in `rppg/hub/stats`, and `"sos": true` there
 while the SOS alarm is active (sounding or muted).
+
+## 15. Discovery, pairing and TLS **(proposed)**
+
+Why and the threat model: docs/SECURITY.md. In short: mDNS finds the hub, the kiosk screen's QR
+code carries the hub's certificate fingerprint and a one-time code, and from then on the phone
+talks TLS only to the hub whose certificate matches.
+
+### 15.1 Hub identity
+
+On its first start the hub makes an ECDSA P-256 key and a self-signed certificate in
+`<data>/tls/` (`hub.key`, mode 600; `hub.crt`), valid 10 years, with the host name, `<host>.local`,
+`localhost`, 127.0.0.1 and the machine's IPv4 addresses at that time as names. **Fingerprint** =
+SHA-256 of the certificate's DER bytes, 64 lowercase hex characters. **Hub id** = its first 8.
+Deleting `<data>/tls/` makes a new identity, after which every phone must pair again.
+
+### 15.2 Ports
+
+| Port | What | Who may use it |
+| --- | --- | --- |
+| 8080 (HTTP, ws) | kiosk page, management pages, `/picture`, `/api/*` except pairing, `/ingest` | `/ingest` only from loopback (fake phone, tests); the rest as in 15.5 |
+| 8443 (HTTPS, wss) | everything on 8080, plus `POST /api/pair` | phones (paired ones for `/ingest`), browsers that accept the certificate |
+| 1883 / 9001 (MQTT, MQTT over ws) | broker | with a broker login (15.4) |
+| 8883 (MQTT over TLS) | broker, same certificate as the hub | phones |
+
+`--allow-unpaired` (off by default) lets any peer use `/ingest` on either port, for debugging.
+
+### 15.3 mDNS
+
+Service type `_rppg._tcp.local.`, instance name = the hub's name (`--name`, default the host
+name), port 8443, TXT records: `v=1`, `id=<hub id>`, `http=8080`, `mqtt=1883`, `mqtts=8883`,
+`pair=1` while pairing is open else `pair=0`. `--no-mdns` turns it off. mDNS is not trusted: it
+only finds candidates; the pinned fingerprint decides.
+
+### 15.4 Pairing
+
+1. **Open.** `POST /api/pair/open` (admin, 15.5) opens pairing for 120 s and returns
+   `{"code":"483920","expires_ms":...,"hub_id":"3fa2c1d0","short_fp":"3fa2 c1d0","qr":"rppg://pair?..."}`;
+   `POST /api/pair/close` closes it. `GET /api/pair` returns `{"open":bool,"expires_ms":...,"short_fp":...}`
+   (and `code` to loopback or admin only). `rppg/hub/stats` carries `"pairing": true` while open.
+2. **Show.** While open, the kiosk page shows the QR from `GET /api/pair/qr.svg` (loopback or
+   admin only; 404 when closed), the 6-digit code and `short_fp` under it.
+3. **QR text:** `rppg://pair?v=1&h=<hub IPv4 on the LAN>&p=8443&id=<hub id>&fp=<fingerprint>&c=<code>&n=<name, URL-encoded>`.
+4. **Pair.** The phone connects to `https://<h>:<p>/api/pair`, accepting only a certificate whose
+   fingerprint is `fp` (any other ends the attempt), and posts
+   `{"code":"483920","device":{"name":"S23 kiosk","model":"SM-S911U","android":34}}`.
+   The answer:
+
+```json
+{"device_id":"d7","token":"<43 base64url chars>","hub_id":"3fa2c1d0","hub_name":"plutoniumhost","fp":"<fingerprint>",
+ "mqtt":{"port":8883,"tls":true,"user":"phone","password":"<secret>"}}
+```
+
+   The code is single use: a right code closes pairing; 5 wrong codes close it too (401 each,
+   429 after that). The phone stores `fp`, `token`, the MQTT login and the hub address, and uses
+   them for every later connection.
+5. **Code only** (no camera, or the QR cannot be read): the phone finds the hub by mDNS, the
+   user types the 6 digits, and the phone shows the first 8 characters of the certificate's
+   fingerprint it sees (`3fa2 c1d0`) for the user to compare with the kiosk screen before it
+   sends the code (trust on first use, checked by eye).
+
+### 15.5 Who may do what
+
+- **Phone:** `/ingest` needs `Authorization: Bearer <token>` (on 8443; the hub answers 401 to a
+  missing, unknown or revoked token). The hub keeps only SHA-256 of each token, in the
+  `devices` table (`id, name, model, token_sha256, created_ms, last_seen_ms, revoked`).
+- **Management pages** (`/admin`, `/experiments`, `/signal`, `/system`) and the admin APIs
+  (`/api/pair/*`, `/api/devices`, `/api/broker`) need a login: `POST /api/login {"password":...}`
+  sets the cookie `rppg_session` (random, HttpOnly, SameSite=Strict, 12 h); `POST /api/logout`
+  ends it; a page without it redirects to `/login`. Loopback is exempt (the kiosk PC itself, or
+  the laptop when the hub runs there). The admin password comes from `RPPG_ADMIN_PASSWORD`,
+  else from `<data>/admin.secret`, made on the first start (mode 600; the log says where, never
+  the password).
+- **Kiosk page** `/kiosk`: no login; it runs on the hub's own screen.
+- **Broker:** `GET /api/broker` (admin or loopback) returns
+  `{"ws_url":"ws://<host>:9001","user":"admin","password":...}` so the pages log in to MQTT
+  with the one hub login. Logins: `hub`, `admin`, `phone` (shared by paired phones) and
+  `esp32`, with passwords made on the first start in `<data>/mqtt.secrets` (mode 600). The dev
+  broker reads that file and the hub's certificate (`dev_broker --lan --data <data>`); the
+  kiosk's Mosquitto gets them through `kiosk/` (not installed without the owner's OK).
+- **Devices:** `GET /api/devices` lists paired phones; `DELETE /api/devices/<id>` revokes one and
+  closes its `/ingest` link. The shared `phone` MQTT login is not revoked by this (a known limit,
+  docs/SECURITY.md).
 

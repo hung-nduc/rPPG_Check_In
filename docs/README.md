@@ -22,5 +22,6 @@ Written here:
 | [SETUP.md](SETUP.md) | Confirmed facts, hub and router steps waiting for approval, how to run things on the laptop |
 | [regions.json](regions.json) | The three face regions as MediaPipe point numbers |
 | [session-checklist.md](session-checklist.md) | What to do before, during and after each volunteer, and the session log |
+| [SECURITY.md](SECURITY.md) | Discovery, pairing and TLS: threats, design, limits and decisions, for the report's security section |
 | [consent-form.md](consent-form.md) | One-page consent form; blanks for names and the deletion date |
 

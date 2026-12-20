@@ -1,0 +1,81 @@
+# Security: discovery, pairing and TLS
+
+Design note for the report's security section. The exact messages, ports and routes are in
+PROTOCOL.md section 15; this page says what the design protects, what it does not, and why it
+was chosen. Status: **proposed**, being built on 2026-12-20.
+
+## The system and what is worth protecting
+
+Three pieces share one Wi-Fi access point behind a MikroTik hEX: the **phone** (camera, sends
+face frames), the **hub** (kiosk PC: heart rate, storage, MQTT broker, kiosk screen) and the
+**management laptop** (browser pages that start sessions and change settings).
+
+| Asset | Why it matters |
+| --- | --- |
+| Face frames (L1 and L2 send pictures) | Personal data of volunteers; must not be readable by others on the network |
+| Heart rate readings and session files | Health data |
+| Control (settings, sessions, phone commands) | Someone else could change settings mid-study or feed fake frames into a recording |
+
+## Threats considered
+
+| # | Threat | Example |
+| --- | --- | --- |
+| T1 | Eavesdropping on the Wi-Fi | Another device on the AP reads frames or passwords |
+| T2 | Fake hub | A laptop announces itself as the hub over mDNS and receives the phone's frames |
+| T3 | Fake phone | A script connects to `/ingest` and injects frames into a recording |
+| T4 | Unauthorised control | Someone opens the management pages or publishes MQTT commands |
+| T5 | Lost or replaced phone | A phone that was paired should stop being trusted |
+
+Out of scope: attackers with physical access to the kiosk PC, the router's own security, and
+anything on the internet (the system has no port forwarding and no cloud service).
+
+## The design
+
+1. **Discovery with mDNS.** The hub announces `_rppg._tcp.local.`; the phone lists the hubs it
+   finds. Nobody types IP addresses, and moving the hub from the laptop to the kiosk needs no
+   change on the phone. mDNS has no authentication, so it is only a way to *find* candidates
+   (T2 is handled by step 3).
+2. **Pairing on the kiosk screen.** Staff open pairing for two minutes from the System page. The
+   kiosk screen shows a QR code with the hub's address, a one-time 6-digit code and the
+   **fingerprint of the hub's certificate**. Seeing the kiosk screen proves the person is in the
+   room: this is the trusted channel, the same idea as WhatsApp Web, Wi-Fi Easy Connect (DPP)
+   and Matter setup codes.
+3. **TLS with a pinned certificate.** The hub makes its own key pair and self-signed certificate
+   on first start. The phone accepts a TLS connection only if the certificate's SHA-256 matches
+   the fingerprint from the QR code. The QR code replaces a certificate authority: standard TLS,
+   no home-made cryptography. This stops eavesdropping on frames and commands (T1) and a fake
+   hub (T2), since a fake hub cannot present a certificate with the right fingerprint.
+4. **A token per phone.** Pairing gives the phone a random 256-bit token; `/ingest` refuses any
+   connection without a valid one (T3). The hub stores only a hash of each token, lists paired
+   phones on the System page and can revoke one (T5).
+5. **An admin login for the management pages** (T4), and passwords on every MQTT login. One login
+   to the hub also gives the pages their MQTT login, so staff remember one password.
+
+## What it does not protect (limits to state in the report)
+
+| Limit | Why it was accepted | Next step |
+| --- | --- | --- |
+| The management pages and the browser's MQTT connection are plain HTTP and ws on the LAN, so the admin password and page traffic can be read on the Wi-Fi (T1 for the laptop) | A self-signed certificate makes every browser show a warning; the laptop is on the private AP protected by WPA2, and the pages carry no face pictures to other machines (PROTOCOL section 11) | Serve the pages on 8443 and install the hub's certificate on the laptop once, or use a Tailscale tunnel |
+| Paired phones share one MQTT login (`phone`), so revoking a phone closes its frame link but not its MQTT access | Per-device broker logins need the hub to rewrite Mosquitto's password file and reload it | Per-device MQTT logins, or MQTT through the hub |
+| Code-only pairing (no QR) trusts the first certificate it sees, checked only by comparing 8 characters by eye | It is the fallback for a phone without a working camera | Use the QR code |
+| Pairing is open to anyone who can see the kiosk screen for two minutes | The kiosk is in a staffed room, and pairing is opened by staff | A PIN entered on the laptop as a second factor |
+| The ESP32 finger sensor uses a password over plain MQTT | Its TLS stack is small and it is on hold | MQTT over TLS on the ESP32 |
+| Session files and face pictures on the hub's disk are not encrypted | Physical access is out of scope | Disk encryption on the kiosk PC |
+
+## Decisions
+
+| Date | Decision | Reason |
+| --- | --- | --- |
+| 2026-12-20 | mDNS for discovery, not fixed IPs or the router's DNS | The hub moves between the laptop (development) and the kiosk; no router change needed |
+| 2026-12-20 | QR code on the kiosk screen with the certificate fingerprint | The kiosk screen is the one trusted, physically present display; the phone already has a camera |
+| 2026-12-20 | TLS with a pinned self-signed certificate instead of a certificate authority | No internet, no domain; pinning is standard and simpler than running a CA |
+| 2026-12-20 | Do not build custom encryption on top of the WebSocket | Rolling one's own cryptography is where real systems break; TLS does the job |
+| 2026-12-20 | Plain HTTP for the management pages, behind a login | Browser warnings for self-signed certificates; accepted as a stated limit |
+
+## How it will be checked
+
+- A fresh app install finds the laptop hub by mDNS and pairs by scanning the kiosk page's QR code; frames then flow over `wss://…:8443`.
+- A connection to `/ingest` without a token, with a wrong one or with a revoked one is refused (automated tests).
+- A hub with a different certificate at the same address is refused by a paired phone (test: delete `<data>/tls/`, restart, the phone must ask to pair again).
+- The management pages ask for the password from another machine; the kiosk page does not.
+- One measured run with TLS against the earlier plain run: frame delay and the hub's CPU, for the report.
