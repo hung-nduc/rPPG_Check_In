@@ -4,12 +4,15 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, State};
-use axum::response::Response;
+use axum::extract::{ConnectInfo, Extension, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use tokio::time::{Duration, timeout};
 
 use crate::proto;
+use crate::security::{IngestDecision, Via, ingest_rule};
+use crate::shown::is_loopback;
 use crate::{App, Level, Received, now_ns};
 
 /// Frames arriving more than this long after capture count as late.
@@ -20,12 +23,46 @@ pub async fn route(
     ws: WebSocketUpgrade,
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
+    headers: HeaderMap,
 ) -> Response {
+    // Who may connect: docs/PROTOCOL.md 15.2 and 15.5.
+    let loopback = is_loopback(addr.ip());
+    let device = if loopback {
+        None
+    } else {
+        app.sec.device_for(&headers)
+    };
+    match ingest_rule(loopback, via, app.sec.allow_unpaired(), device.is_some()) {
+        IngestDecision::Allow => {}
+        IngestDecision::Unauthorized => {
+            app.log(
+                Level::Warn,
+                format!("/ingest from {addr} refused: no valid token"),
+            );
+            return (
+                StatusCode::UNAUTHORIZED,
+                "a paired device's token is needed",
+            )
+                .into_response();
+        }
+        IngestDecision::Forbidden => {
+            app.log(
+                Level::Warn,
+                format!("/ingest from {addr} refused: not on the plain port"),
+            );
+            return (StatusCode::FORBIDDEN, "use wss on the secure port").into_response();
+        }
+    }
+    if let (Some(id), Some(cfg)) = (device, app.sec.cfg()) {
+        cfg.devices.touch(id, now_ns() / 1_000_000);
+    }
     ws.max_message_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| handle(socket, app, addr))
+        .on_upgrade(move |socket| handle(socket, app, addr, device))
 }
 
-async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
+async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr, device: Option<i64>) {
+    let mut revoked = app.sec.revoked.subscribe();
     // One phone at a time: a new connection takes over and the older one closes.
     let generation = app
         .next_connection
@@ -38,6 +75,13 @@ async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
 
     loop {
         tokio::select! {
+            Ok(id) = revoked.recv() => {
+                if Some(id) == device {
+                    app.log(Level::Warn, format!("phone {addr}: device revoked, closing"));
+                    let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+                    break;
+                }
+            }
             changed = current.changed() => {
                 if changed.is_err() || *current.borrow() != generation {
                     app.log(Level::Warn, format!("phone connection from {addr} replaced by a newer one"));
