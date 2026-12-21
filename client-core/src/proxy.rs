@@ -69,6 +69,11 @@ pub struct Options {
     pub lookup: Option<Lookup>,
     /// Time between background lookups (default one minute).
     pub refresh_every: Option<std::time::Duration>,
+    /// Where a page load without this run's key cookie is sent (a same-origin path the app's
+    /// window intercepts to mint a fresh key, e.g. the Display's `/display-setup`). None: a plain
+    /// 403. The key can go missing if the webview loses its in-memory cookies; this lets the
+    /// window heal itself instead of showing "forbidden".
+    pub lost_key_path: Option<String>,
 }
 
 type Dialed = (
@@ -95,6 +100,34 @@ struct Inner {
 pub struct Proxy {
     pub port: u16,
     inner: Arc<Inner>,
+}
+
+/// A top-level page load (not a script's fetch or a WebSocket).
+fn is_page_load(h: &axum::http::HeaderMap) -> bool {
+    let mode = h.get("sec-fetch-mode").and_then(|v| v.to_str().ok());
+    let accept = h
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    mode == Some("navigate") || (mode.is_none() && accept.contains("text/html"))
+}
+
+/// A page that only moves the window to `path` (no data, no hub content).
+fn lost_key_page(path: &str) -> Response {
+    let p = serde_json::to_string(path).unwrap_or_else(|_| "\"/\"".into());
+    let body = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>Reconnecting</title>\
+         <body style=\"background:#000\"><script>location.replace({p});</script></body>"
+    );
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 pub fn random_hex(bytes: usize) -> String {
@@ -526,6 +559,11 @@ async fn handle(
         .filter_map(|v| v.to_str().ok())
         .collect();
     if !rewrite::cookie_has_secret(&cookies.join("; "), &st.secret) {
+        if let Some(path) = &st.opts.lost_key_path
+            && is_page_load(req.headers())
+        {
+            return lost_key_page(path);
+        }
         return text(StatusCode::FORBIDDEN, "forbidden: not started by the app");
     }
     let is_ws = req
@@ -1208,6 +1246,7 @@ mod tests {
             on_update: None,
             lookup: None,
             refresh_every: None,
+            lost_key_path: None,
             failure: Some(FailurePage {
                 mismatch_hint: "PRESS-A-TO-LEAVE".into(),
                 unreachable_hint: "TRYING-AGAIN".into(),
@@ -1567,5 +1606,56 @@ mod tests {
         assert_eq!(s, 502);
         assert!(body.contains("Security warning"), "{body}");
         assert_eq!(n.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_page_load_without_the_key_is_sent_to_the_lost_key_path() {
+        let opts = Options {
+            lost_key_path: Some("/display-setup".into()),
+            ..Options::default()
+        };
+        let p = Proxy::start_with(None, opts).await.unwrap();
+        let client = |accept: &'static str| {
+            let port = p.port;
+            async move {
+                let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                let req = format!(
+                    "GET /kiosk HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: {accept}\r\nConnection: close\r\n\r\n"
+                );
+                tokio::io::AsyncWriteExt::write_all(&mut s, req.as_bytes())
+                    .await
+                    .unwrap();
+                let mut out = String::new();
+                tokio::io::AsyncReadExt::read_to_string(&mut s, &mut out)
+                    .await
+                    .unwrap();
+                out
+            }
+        };
+        let page = client("text/html").await;
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        assert!(page.contains("location.replace(\"/display-setup\")"));
+        let api = client("application/json").await;
+        assert!(
+            api.starts_with("HTTP/1.1 403"),
+            "a fetch still gets 403: {api}"
+        );
+        let plain = Proxy::start(None).await.unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", plain.port)).await.unwrap();
+        let req = format!(
+            "GET /kiosk HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAccept: text/html\r\nConnection: close\r\n\r\n",
+            plain.port
+        );
+        tokio::io::AsyncWriteExt::write_all(&mut s, req.as_bytes())
+            .await
+            .unwrap();
+        let mut out = String::new();
+        tokio::io::AsyncReadExt::read_to_string(&mut s, &mut out)
+            .await
+            .unwrap();
+        assert!(
+            out.starts_with("HTTP/1.1 403"),
+            "without the option: 403 as before"
+        );
     }
 }

@@ -321,6 +321,9 @@ pub fn run() {
                     file: dir.join(TOKEN_FILE),
                 }),
                 failure: Some(failure_page()),
+                // a page load that lost the key goes to setup, which mints a fresh one and
+                // returns to the kiosk when this screen is paired (instead of "forbidden")
+                lost_key_path: Some("/display-setup".into()),
                 on_update: Some(OnUpdate::new({
                     let dir = dir.clone();
                     move |c| {
