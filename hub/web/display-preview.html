@@ -6,6 +6,32 @@
     <title>rPPG display preview</title>
     <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/management.css" />
+    <style>
+      /* ?detached=1: the kiosk screen alone, for a projector (Management app: View, Display
+         window). 4:3 fitted to the window, centred on black, no shell. */
+      body.detached {
+        background: #000;
+        overflow: hidden;
+      }
+      body.detached #shell,
+      body.detached .page-title,
+      body.detached #previewNote {
+        display: none;
+      }
+      body.detached main.page {
+        padding: 0;
+        margin: 0;
+        max-width: none;
+        height: 100vh;
+        display: grid;
+        place-items: center;
+      }
+      body.detached .preview-box {
+        border: 0;
+        border-radius: 0;
+        margin: 0;
+      }
+    </style>
   </head>
   <body>
     <header class="shell" id="shell"></header>
@@ -27,14 +53,27 @@
     </main>
     <script type="module">
       import { $, shellHeader } from "./common.js";
-      shellHeader();
+      const detached = new URLSearchParams(location.search).get("detached") === "1";
+      if (detached) {
+        document.body.classList.add("detached");
+        document.title = "rPPG Display";
+      } else {
+        shellHeader();
+      }
       // The frame is always 1024 x 768 inside; the box only scales it, so the aspect never changes.
+      // Detached, the box itself is the largest 4:3 rectangle that fits the window.
       const box = $("box");
       const frame = $("frame");
       const fit = () => {
+        if (detached) {
+          const s = Math.min(innerWidth / 1024, innerHeight / 768);
+          box.style.width = `${Math.floor(1024 * s)}px`;
+          box.style.height = `${Math.floor(768 * s)}px`;
+        }
         frame.style.transform = `scale(${box.clientWidth / 1024})`;
       };
       new ResizeObserver(fit).observe(box);
+      addEventListener("resize", fit);
       fit();
     </script>
   </body>

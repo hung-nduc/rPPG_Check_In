@@ -19,6 +19,8 @@ use config::{DEFAULT_HTTP_PORT, DEFAULT_WSS_PORT, HubConfig, valid_host};
 use proxy::Proxy;
 
 const HUB_WINDOW: &str = "hub";
+/// The detached kiosk screen (View, Display window).
+const DISPLAY_WINDOW: &str = "display";
 
 struct AppState {
     proxy: Proxy,
@@ -224,8 +226,52 @@ fn hub_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .item(&PredefinedMenuItem::separator(app)?)
         .item(&PredefinedMenuItem::quit(app, Some("Quit"))?)
         .build()?;
+    let display = MenuItemBuilder::with_id("display", "Display window")
+        .accelerator("CmdOrCtrl+Shift+D")
+        .build(app)?;
+    let view = SubmenuBuilder::new(app, "View").item(&display).build()?;
     let help = SubmenuBuilder::new(app, "Help").item(&about).build()?;
-    Menu::with_items(app, &[&hub, &help])
+    Menu::with_items(app, &[&hub, &view, &help])
+}
+
+/// The menu of the detached Display window: full screen for a projector, and close.
+fn display_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let full = MenuItemBuilder::with_id("display-full", "Full screen")
+        .accelerator("F11")
+        .build(app)?;
+    let close = MenuItemBuilder::with_id("display-close", "Close")
+        .accelerator("CmdOrCtrl+W")
+        .build(app)?;
+    let view = SubmenuBuilder::new(app, "Display").item(&full).item(&close).build()?;
+    Menu::with_items(app, &[&view])
+}
+
+/// The kiosk screen alone in its own window (the hub's `/display-preview?detached=1`), to drag
+/// onto a projector. View only, through the same pinned proxy, with no IPC like the hub window.
+fn open_display(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(w) = app.get_webview_window(DISPLAY_WINDOW) {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let state = app.state::<AppState>();
+    let url = state.proxy.start_url("/display-preview?detached=1");
+    let title = state.proxy.hub().map_or_else(
+        || "rPPG Display".to_string(),
+        |h| format!("rPPG Display \u{2014} {}", h.name),
+    );
+    let allowed = format!("{}/", state.proxy.origin());
+    WebviewWindowBuilder::new(
+        app,
+        DISPLAY_WINDOW,
+        WebviewUrl::External(url.parse().expect("local URL")),
+    )
+    .title(title)
+    .inner_size(1024.0, 768.0)
+    .min_inner_size(512.0, 384.0)
+    .menu(display_menu(app)?)
+    .on_navigation(move |u| u.as_str().starts_with(&allowed))
+    .build()?;
+    Ok(())
 }
 
 /// Opens the hub window on `next` (a path), or sends the existing one there.
@@ -278,6 +324,14 @@ fn on_menu(app: &AppHandle, id: &str) {
         "change" => open_ui(app, "picker", "Choose the hub", 760.0, 720.0),
         "about" => open_ui(app, "about", "About rPPG Management", 560.0, 520.0),
         "plain" => open_ui(app, "plain", "Open in browser", 560.0, 420.0),
+        "display" => open_display(app),
+        "display-full" => app.get_webview_window(DISPLAY_WINDOW).map_or(Ok(()), |w| {
+            let on = w.is_fullscreen().unwrap_or(false);
+            w.set_fullscreen(!on)
+        }),
+        "display-close" => app
+            .get_webview_window(DISPLAY_WINDOW)
+            .map_or(Ok(()), |w| w.close()),
         "reload" => {
             // a fresh start URL, so Reload also works after the app cookie was lost
             let next = app
