@@ -240,13 +240,19 @@ async fn tcp(host: &str, addr: Option<&str>, port: u16) -> Result<TcpStream, Str
             Err(_) => Err(format!("{h}:{port}: timed out")),
         }
     };
-    match try_one(host.to_string()).await {
+    // The address mDNS gave (IPv4) first, the name only as a fallback. The name can also resolve
+    // to the hub's IPv6 address, where a port may accept TCP and then drop TLS (rootless Podman's
+    // forwarding of the broker's 9443 did), and on Windows a `.local` name costs ~250 ms a
+    // connection while the address costs ~17 ms.
+    let (first, second) = match addr {
+        Some(a) if a != host => (a.to_string(), Some(host.to_string())),
+        _ => (host.to_string(), None),
+    };
+    match try_one(first).await {
         Ok(s) => Ok(s),
-        Err(e) => match addr {
-            Some(a) if a != host => try_one(a.to_string())
-                .await
-                .map_err(|e2| format!("{e}; {e2}")),
-            _ => Err(e),
+        Err(e) => match second {
+            Some(h) => try_one(h).await.map_err(|e2| format!("{e}; {e2}")),
+            None => Err(e),
         },
     }
 }
