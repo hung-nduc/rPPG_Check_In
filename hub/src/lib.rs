@@ -279,12 +279,17 @@ fn page(html: &'static str) -> axum::response::Html<&'static str> {
 fn asset(
     content_type: &'static str,
     body: &'static str,
-) -> ([(axum::http::HeaderName, String); 1], &'static str) {
+) -> ([(axum::http::HeaderName, String); 2], &'static str) {
     (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            format!("{content_type}; charset=utf-8"),
-        )],
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                format!("{content_type}; charset=utf-8"),
+            ),
+            // Kept for a minute, so switching Management tabs does not fetch them again; a
+            // new hub version is picked up within a minute (or at once with Reload).
+            (axum::http::header::CACHE_CONTROL, "max-age=60".to_string()),
+        ],
         body,
     )
 }

@@ -19,6 +19,22 @@ body {
 }
 
 /* header: hub name, navigation, link state, log out */
+/* Tab switches are page loads; Chromium (the Management app's WebView2, Edge, Chrome) cross-fades
+   them and keeps the header still, so a tab change reads as a content change, not a reload.
+   Browsers without view transitions just load the page as before. */
+@view-transition {
+  navigation: auto;
+}
+html {
+  background: var(--page); /* no white flash between pages */
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 120ms;
+}
+.shell {
+  view-transition-name: shell;
+}
 .shell {
   position: sticky;
   top: 0;
