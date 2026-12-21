@@ -610,7 +610,8 @@ only finds candidates; the pinned fingerprint decides.
 
 1. **Open.** `POST /api/pair/open` (admin, 15.5) opens pairing for 120 s and returns
    `{"code":"483920","expires_ms":...,"hub_id":"3fa2c1d0","short_fp":"3fa2 c1d0","qr":"rppg://pair?..."}`;
-   `POST /api/pair/close` closes it. `GET /api/pair` returns `{"open":bool,"kiosk":bool,"expires_ms":...,"short_fp":...}`
+   `POST /api/pair/close` closes it. **A technician PIN must exist first (15.7):** with none stored
+   it answers 409 `{"error":"set a technician PIN first"}` and opens nothing. `GET /api/pair` returns `{"open":bool,"kiosk":bool,"expires_ms":...,"short_fp":...}`
    (and `code` only to an admin, or to Display, 15.5, while `kiosk` is true). `rppg/hub/stats` carries `"pairing": true` while open
    and `"pairing_kiosk": true` while the kiosk is asked to show the QR.
 2. **Show.** While open, the System page shows the QR from `GET /api/pair/qr.svg` (admin, or
@@ -626,8 +627,14 @@ only finds candidates; the pinned fingerprint decides.
 
 ```json
 {"device_id":"d7","token":"<43 base64url chars>","hub_id":"3fa2c1d0","hub_name":"plutoniumhost","fp":"<fingerprint>",
+ "pin":{"salt":"<b64>","iter":100000,"hash":"<b64>"},
  "mqtt":{"port":8883,"tls":true,"user":"phone","password":"<secret>"}}
 ```
+
+   `pin` is the technician PIN record, the same object as in `rppg/ctrl/phone_pin` (15.7), so the
+   phone can check the PIN offline from the moment it is paired; it travels only over the pinned
+   TLS connection. The phone stores it as it stores the retained record. (`POST /api/pair` also
+   answers 409 if the PIN was cleared after pairing was opened.)
 
    The code is single use: a right code closes pairing; 5 wrong codes close it too (401 each,
    429 after that). The phone stores `fp`, `token`, the MQTT login and the hub address, and uses
@@ -729,6 +736,18 @@ paired first. A fresh pairing therefore starts locked; unlock it from the System
   (4 to 8 digits) opens; the right PIN unlocks for 5 minutes. The check is on the phone, so it
   works with the hub down. With no PIN stored the pad says "No technician PIN set. Unlock from
   the System page."
+- *A PIN always exists (normal path):* pairing cannot be opened without a technician PIN (15.4:
+  409), the pairing answer carries the hash, and `DELETE /api/tech-pin` answers 409 while any
+  phone is paired (not removed); changing the PIN stays allowed and reaches the phones on the
+  retained topic. So a paired phone normally has a PIN and can always be unlocked on the spot.
+  The System page asks for the PIN (twice) when "Pair a phone" is pressed and none is set.
+- *Recovery when the hub is lost (fallback, for a phone without a PIN: paired before this rule,
+  or the PIN never arrived):* with no PIN stored and the hub unreachable (neither the frame
+  nor the control link connected, counted from the app start if it never connected) for 2 minutes
+  or more, the 15 s hold opens "Forget this hub?" (default "Keep") instead of the PIN message;
+  "Forget this hub" unpairs the phone (as the Setup Unpair does), which unlocks it, so it can be
+  paired again from Management. Under 2 minutes the message adds that holding again will offer
+  it. With a PIN stored nothing changes.
 - *Wrong PINs:* five wrong PINs block the pad for 5 minutes; every further wrong PIN after the
   block doubles it (10, 20, 40 minutes, at most 24 hours). The counters and the end of the block
   are saved on the phone, so restarting the app does not reset them; a right PIN clears them.

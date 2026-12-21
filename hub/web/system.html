@@ -339,6 +339,18 @@
         <div class="row" id="pairIdle" style="margin-bottom: 8px">
           <button class="primary" id="pairStart">Pair a phone</button>
         </div>
+        <div id="pairPinForm" hidden style="margin-bottom: 8px">
+          <p class="muted" style="margin: 0 0 6px; max-width: 60ch">
+            A phone can only be paired once a technician PIN exists: it is the way to unlock the phone
+            with the hub down. Choose 4 to 8 digits and type them twice.
+          </p>
+          <div class="row" style="gap: 8px; align-items: center; flex-wrap: wrap">
+            <input id="pairPin1" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="New PIN" size="10" />
+            <input id="pairPin2" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="Again" size="10" />
+            <button class="primary" id="pairPinSave">Set PIN and pair</button>
+            <button id="pairPinCancel">Cancel</button>
+          </div>
+        </div>
         <p id="pairErr" style="margin: 6px 0; color: var(--weak)" hidden></p>
         <table id="devTable" hidden>
           <thead>
@@ -360,7 +372,8 @@
         </div>
         <h3 style="margin: 14px 0 4px">Technician PIN</h3>
         <p class="muted" style="margin: 0 0 8px; max-width: 60ch">
-          With a PIN a technician can unlock a phone on the spot: press and hold the lock icon on
+          A PIN is required to pair a phone, and cannot be cleared while phones are paired (it can be
+          changed). It lets a technician unlock a phone on the spot: press and hold the lock icon on
           the phone's Camera screen for 15 s, then type the PIN (unlocks for 5 min). The hub keeps
           only a hash of it. 4 to 8 digits; longer is harder to guess.
         </p>
@@ -512,14 +525,49 @@
           if (!/404/.test(e.message)) pairErr(`Could not read the pairing state (${e.message}).`);
         }
       }
-      $("pairStart").onclick = async () => {
-        pairErr("");
+      async function openPairing() {
         try {
           const p = await api("POST", "/api/pair/open");
+          $("pairPinForm").hidden = true;
           showPair({ open: true, ...p });
         } catch (e) {
           pairErr(`Could not open pairing (${e.message}).`);
         }
+      }
+      $("pairStart").onclick = async () => {
+        pairErr("");
+        let set = true;
+        try {
+          set = (await api("GET", "/api/tech-pin"))?.set !== false;
+        } catch (e) {
+          /* an older hub without the PIN: try to open anyway */
+        }
+        if (!set) {
+          $("pairPinForm").hidden = false; // the PIN first, then pairing
+          $("pairPin1").focus();
+          return;
+        }
+        openPairing();
+      };
+      $("pairPinCancel").onclick = () => {
+        $("pairPinForm").hidden = true;
+        $("pairPin1").value = $("pairPin2").value = "";
+        pairErr("");
+      };
+      $("pairPinSave").onclick = async () => {
+        pairErr("");
+        const a = $("pairPin1").value;
+        if (!/^\d{4,8}$/.test(a)) return pairErr("The PIN must be 4 to 8 digits.");
+        if (a !== $("pairPin2").value) return pairErr("The two entries differ.");
+        try {
+          await sendPin("POST", { pin: a });
+        } catch (e) {
+          return pairErr(`Could not save the PIN (${e.message}).`);
+        }
+        $("pairPin1").value = $("pairPin2").value = "";
+        pinMsg("PIN saved.");
+        loadPin();
+        openPairing();
       };
       $("pairKiosk").onchange = async () => {
         try {
@@ -674,6 +722,7 @@
           const r = await api("GET", "/api/tech-pin");
           $("pinState").textContent = r?.set ? "PIN: set" : "PIN: not set";
           $("pinClear").disabled = !r?.set;
+          $("pinClear").title = "Not possible while phones are paired; remove them first";
         } catch (e) {
           if (!/404/.test(e.message)) pinMsg(`Could not read the PIN state (${e.message}).`, true);
         }

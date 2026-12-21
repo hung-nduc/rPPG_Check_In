@@ -48,6 +48,62 @@ class SettingsLock {
     }
 }
 
+/**
+ * How long the hub has been unreachable without a break: neither the frame link nor the control
+ * link connected. Counted from `startMs` (the app start) when it never connected. Times are wall
+ * or monotonic ms, as long as the caller always uses the same clock.
+ */
+class HubLostTracker(startMs: Long) {
+    private var lostSince: Long? = startMs
+
+    /** Call often (once a second is enough) with the two link states. */
+    fun update(nowMs: Long, frameConnected: Boolean, controlConnected: Boolean) {
+        if (frameConnected || controlConnected) lostSince = null
+        else if (lostSince == null) lostSince = nowMs
+    }
+
+    /** `hubLostSinceMs`: null while a link is connected. */
+    fun lostSinceMs(): Long? = lostSince
+
+    /** ms the hub has been unreachable; 0 while a link is connected. */
+    fun lostForMs(nowMs: Long): Long = lostSince?.let { (nowMs - it).coerceAtLeast(0) } ?: 0L
+
+    /** Forget the history (after unpairing): the count starts again from `nowMs`. */
+    fun reset(nowMs: Long) {
+        lostSince = nowMs
+    }
+}
+
+/** What the 15 s hold on the lock icon leads to. */
+enum class HoldOutcome {
+    /** A PIN is stored: the PIN pad (works offline). */
+    PIN_PAD,
+
+    /** No PIN and the hub has been gone long enough: offer to forget the hub. */
+    OFFER_FORGET,
+
+    /** No PIN, a link is up or the hub has not been gone long enough: the "no PIN" message. */
+    NO_PIN_MESSAGE,
+}
+
+object HubRecovery {
+    /** The hub must have been unreachable this long before it can be forgotten from the lock. */
+    const val MIN_LOST_MS = 120_000L
+
+    /** `lostForMs` is [HubLostTracker.lostForMs]: 0 while the hub is connected. */
+    fun onHoldComplete(pinSet: Boolean, lostForMs: Long): HoldOutcome = when {
+        pinSet -> HoldOutcome.PIN_PAD
+        lostForMs >= MIN_LOST_MS -> HoldOutcome.OFFER_FORGET
+        else -> HoldOutcome.NO_PIN_MESSAGE
+    }
+
+    /** True when the "no PIN" message should add the hint that holding again will offer to forget the hub. */
+    fun showWaitHint(lostForMs: Long): Boolean = lostForMs in 1 until MIN_LOST_MS
+
+    /** Whole minutes for the dialog text, at least 1. */
+    fun minutes(lostForMs: Long): Long = (lostForMs / 60_000).coerceAtLeast(1)
+}
+
 /** The press-and-hold on the lock icon: when the ring shows and when it is done. */
 object HoldProgress {
     /** 0..1 of the ring, or null while it is not shown yet (the first [SettingsLock.RING_AFTER_MS]). */
@@ -118,6 +174,9 @@ class TechPin(val salt: ByteArray, val iterations: Int, val hash: ByteArray) {
             val iter = o.getInt("iter")
             if (salt.isEmpty() || hash.size < 16 || iter !in MIN_ITER..MAX_ITER) null else TechPin(salt, iter, hash)
         }.getOrNull()
+
+        /** The `pin` object of the pairing answer (`POST /api/pair`), or null: missing, null or malformed. */
+        fun fromPairAnswer(json: String): TechPin? = runCatching { fromJson(JSONObject(json).optJSONObject("pin")) }.getOrNull()
 
         /** A saved or received record from its JSON text. */
         fun parse(text: String?): TechPin? = runCatching { fromJson(JSONObject(text ?: return null)) }.getOrNull()

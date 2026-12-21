@@ -131,6 +131,9 @@ class MainActivity : ComponentActivity() {
     private var pinLockout = PinLockout()
     private var pinDialog: Dialog? = null
 
+    /** How long neither link has been connected (hub lost); counted from the app start. Updated in refreshUi. */
+    private val hubLost = HubLostTracker(System.nanoTime() / 1_000_000)
+
     /** Hubs found by mDNS, newest list from [HubDiscovery]. */
     @Volatile private var foundHubs: List<FoundHub> = emptyList()
     private lateinit var discovery: HubDiscovery
@@ -208,7 +211,7 @@ class MainActivity : ComponentActivity() {
         scanScreen = ScanScreen(this, scanActions)
         heartScreen = HeartScreen(this) { frame.positionStage() }
         setupScreen = SetupScreen(this, setupActions)
-        cameraScreen.lockButton.onHoldComplete = { showPinPad() }
+        cameraScreen.lockButton.onHoldComplete = { onLockHoldComplete() }
         val nav = NavBar(this) { showScreen(it) }
         frame = AppFrame(this, stage, cameraScreen, heartScreen, setupScreen, nav, scanScreen)
         // Edge to edge on new Android: keep the content clear of the system bars and the camera cut-out.
@@ -437,6 +440,7 @@ class MainActivity : ComponentActivity() {
     /** Main thread: brings every screen up to date. Cheap enough to call on any change and once a second. */
     private fun refreshUi() {
         if (!::camera.isInitialized || !::setupScreen.isInitialized) return
+        hubLost.update(monoMs(), frameLink?.connected == true, control?.connected == true)
         applyLock()
         setupScreen.showLock(pairing != null && !lockedNow, settingsLock.unlockedUntil(System.currentTimeMillis())?.let { it - System.currentTimeMillis() })
         val p = pairing
@@ -765,6 +769,7 @@ class MainActivity : ComponentActivity() {
         techPin = null
         pinLockout = PinLockout()
         settingsLock.lockNow()
+        hubLost.reset(monoMs())
         frameLink?.close()
         control?.close()
         frameLink = null
@@ -773,6 +778,12 @@ class MainActivity : ComponentActivity() {
         mqttState = "not connected"
         pairNote = "Unpaired. The hub still lists this phone until you remove it on the admin page"
         updatePairButton()
+    }
+
+    /** Keeps a PIN hash (from the pairing answer or the retained topic) in memory and in the preferences. */
+    private fun storePin(pin: TechPin) {
+        techPin = pin
+        prefs.edit().putString(PREF_PIN, pin.toJson().toString()).apply()
     }
 
     /** rppg/ctrl/phone_pin on the MQTT thread: `{"pin":{salt,iter,hash}}` stores the hash, `{"pin":null}` removes it. */
@@ -790,8 +801,7 @@ class MainActivity : ComponentActivity() {
                 control?.log("warn", "technician PIN message is malformed")
                 return
             }
-            techPin = next
-            prefs.edit().putString(PREF_PIN, next.toJson().toString()).apply()
+            storePin(next)
             control?.log("info", "technician PIN received")
         }
     }
@@ -799,7 +809,7 @@ class MainActivity : ComponentActivity() {
     /** What the PIN pad needs: its state and one try. Main thread. */
     private val pinHost = object : PinHost {
         override fun state(): PinPadState {
-            if (techPin == null) return PinPadState.NoPin
+            if (techPin == null) return PinPadState.NoPin(HubRecovery.showWaitHint(hubLost.lostForMs(monoMs())))
             val wait = pinLockout.blockedForMs(System.currentTimeMillis())
             return if (wait > 0) PinPadState.Blocked(wait) else PinPadState.Ready(pinLockout.triesLeft())
         }
@@ -827,6 +837,41 @@ class MainActivity : ComponentActivity() {
     /** `commit`, not `apply`: the counters must survive the app being killed right after a wrong PIN. */
     private fun savePinLockout() {
         prefs.edit().putInt(PREF_PIN_FAILURES, pinLockout.failures).putLong(PREF_PIN_BLOCKED_UNTIL, pinLockout.blockedUntilMs).commit()
+    }
+
+    /**
+     * The 15 s hold on the lock icon is done: the PIN pad, or, with no PIN stored and the hub gone
+     * for 2 minutes, the offer to forget the hub (the way out of a soft lock).
+     */
+    private fun onLockHoldComplete() {
+        if (!lockedNow || pinDialog?.isShowing == true) return
+        val lost = hubLost.lostForMs(monoMs())
+        when (HubRecovery.onHoldComplete(techPin != null, lost)) {
+            HoldOutcome.OFFER_FORGET -> showForgetHubDialog(lost)
+            HoldOutcome.PIN_PAD, HoldOutcome.NO_PIN_MESSAGE -> showPinPad()
+        }
+    }
+
+    private fun showForgetHubDialog(lostMs: Long) {
+        val min = HubRecovery.minutes(lostMs)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Forget this hub?")
+            .setMessage(
+                "Hub not reachable for $min min and no technician PIN is set. Forget this hub? " +
+                    "The phone will stop sending and must be paired again from Management.",
+            )
+            .setNegativeButton("Keep", null)
+            .setPositiveButton("Forget this hub") { _, _ ->
+                val lostNow = HubRecovery.minutes(hubLost.lostForMs(monoMs()))
+                Log.w(TAG, "hub forgotten from the lock: unreachable for $lostNow min, no technician PIN")
+                control?.log("warn", "hub forgotten from the lock: unreachable for $lostNow min, no technician PIN")
+                unpair()
+            }
+            .create()
+        dialog.setOnDismissListener { if (pinDialog === dialog) pinDialog = null }
+        pinDialog = dialog
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus() // "Keep" is the default
     }
 
     /** The 15 s hold on the lock icon is done: the PIN pad. */
@@ -944,6 +989,8 @@ class MainActivity : ComponentActivity() {
                 when (result) {
                     is PairResult.Ok -> {
                         pairing = result.pairing
+                        // The technician PIN hash comes with the answer: the lock can be opened offline from now on.
+                        result.pin?.let { storePin(it) }
                         prefs.edit().putString(HubPairing.PREF_KEY, result.pairing.toJson()).putLong("paired_at", System.currentTimeMillis()).apply()
                         updatePairButton()
                         connectLinks()

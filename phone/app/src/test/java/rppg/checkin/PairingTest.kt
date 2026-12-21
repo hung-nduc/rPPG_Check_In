@@ -11,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.util.Base64
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -175,6 +176,29 @@ pSNLENZDZB7NicSsl9tb/7lSbVqS//7+E/1R
         assertEquals(HubPairing("192.168.88.10", 8443, fpA.take(8), "plutoniumhost", fpA, "tok", "d7", 8883, "phone", "s3cret"), p)
         assertEquals(p, HubPairing.fromJson(p.toJson()))
         assertEquals("ae6d 9c75", p.shortFingerprint)
+    }
+
+    @Test
+    fun pairAnswerCarriesTheTechnicianPin() {
+        val hash = Base64.getEncoder().encodeToString(TechPin.derive("482915", ByteArray(16) { 3 }, 1_000, 32))
+        val salt = Base64.getEncoder().encodeToString(ByteArray(16) { 3 })
+        val withPin = answer.replace("\"mqtt\"", "\"pin\":{\"salt\":\"$salt\",\"iter\":1000,\"hash\":\"$hash\"},\"mqtt\"")
+        val pin = TechPin.fromPairAnswer(withPin)!!
+        assertTrue(pin.verify("482915"))
+        assertFalse(pin.verify("482916"))
+        // stored the way the retained topic's record is, and read back the same way
+        val stored = TechPin.parse(pin.toJson().toString())!!
+        assertTrue(stored.verify("482915"))
+        // the pairing itself is unchanged by the extra field
+        assertEquals(HubPairing.fromAnswer(answer, "1.2.3.4", 8443, fpA), HubPairing.fromAnswer(withPin, "1.2.3.4", 8443, fpA))
+    }
+
+    @Test
+    fun pairAnswerWithoutOrWithBadPinGivesNoPin() {
+        assertNull(TechPin.fromPairAnswer(answer))
+        assertNull(TechPin.fromPairAnswer(answer.replace("\"mqtt\"", "\"pin\":null,\"mqtt\"")))
+        assertNull(TechPin.fromPairAnswer(answer.replace("\"mqtt\"", "\"pin\":{\"salt\":\"AA==\",\"iter\":5,\"hash\":\"AA==\"},\"mqtt\"")))
+        assertNull(TechPin.fromPairAnswer("not json"))
     }
 
     @Test

@@ -12,7 +12,7 @@ import rppg.checkin.TechPin
 /** What the pad can do right now. */
 sealed class PinPadState {
     /** The hub has not sent a PIN hash (none set, or the phone has not been connected since). */
-    object NoPin : PinPadState()
+    data class NoPin(val waitHint: Boolean = false) : PinPadState()
 
     /** Too many wrong PINs; this many ms to wait. */
     data class Blocked(val ms: Long) : PinPadState()
@@ -121,7 +121,8 @@ class PinPad(context: Context, private val host: PinHost, private val close: () 
         ok.isEnabled = usable && entered.length >= TechPin.MIN_DIGITS
         message.setTextColor(if (usable && note.isEmpty()) Palette.MUTED else Palette.SOFT_RED)
         message.text = when (st) {
-            PinPadState.NoPin -> "No technician PIN set. Unlock from the System page."
+            is PinPadState.NoPin -> "No technician PIN set. Unlock from the System page." +
+                if (st.waitHint) " If the hub stays unreachable for 2 minutes, holding again lets you forget it." else ""
             is PinPadState.Blocked -> "Too many wrong PINs. Try again in ${PinText.wait(st.ms)}."
             is PinPadState.Ready -> when {
                 note.isNotEmpty() && st.triesLeft > 0 -> "$note ${st.triesLeft} ${if (st.triesLeft == 1) "try" else "tries"} left."

@@ -37,7 +37,7 @@ Four services, and who may use what:
    screen then shows a one-time 6-digit code and the Hub's fingerprint. In Management, System,
    Displays, Add a display: type the code, check that the fingerprint on the screen is the one
    Management shows, approve.
-4. **Management adds the Camera.** System, Paired phones, Pair a phone: the phone scans the QR.
+4. **Management adds the Camera.** System, Paired phones, Pair a phone (the first time it asks for a technician PIN, entered twice): the phone scans the QR.
 
 Management manages the Display (list, return to setup, remove) and the Camera (list, unlock,
 remove) from the System page; neither of them pairs itself.
@@ -122,6 +122,15 @@ anything on the internet (the system has no port forwarding and no cloud service
    down. Five wrong PINs block the pad for 5 minutes and every further one doubles the wait,
    kept across restarts. The lock stops casual use; to also stop Home and Recents, pin the app
    in Android (Settings, Security, Pin app), which the app cannot do itself. See PROTOCOL 15.7.
+   A technician PIN is required for pairing: the hub refuses to open pairing without one (409),
+   sends the hash in the pairing answer over the pinned TLS connection, and refuses to clear it
+   while a phone is paired (changing it is allowed). Reason: a lock with no offline unlock can
+   strand the phone when the hub is gone. Fallback for a phone that has no PIN anyway (paired
+   before this rule, or the PIN never arrived): with no PIN set and the hub unreachable for 2 minutes, the same
+   15 s hold offers to forget the hub, so the phone is not stuck. This is safe because forgetting
+   grants nothing (the phone sends nothing and pairing again needs Management's QR code); the
+   worst case is a stranger taking the phone out of service during a hub outage when no PIN was
+   set, and setting a technician PIN prevents even that.
 
 7. **Display pairing: the Display shows the code, Management types it** (T4). Before, the kiosk
    page counted as "any client on the Hub's own machine without a session", so every local

@@ -610,6 +610,18 @@ impl Security {
         PinRecord::payload(self.tech_pin.lock().unwrap().as_ref())
     }
 
+    /// The PIN record as `{"salt","iter","hash"}`, or null: what the pairing answer carries.
+    pub fn tech_pin_object(&self) -> serde_json::Value {
+        self.tech_pin_payload()["pin"].clone()
+    }
+
+    /// How many phones are paired (not revoked).
+    pub fn paired_phones(&self) -> usize {
+        self.cfg().map_or(0, |c| {
+            c.devices.list().iter().filter(|d| !d.revoked).count()
+        })
+    }
+
     /// Stores a new PIN (hash only). Errors: not set up, bad PIN, file not writable.
     pub fn set_tech_pin(&self, pin: &str) -> Result<()> {
         let cfg = self.cfg().context("security is not set up")?;

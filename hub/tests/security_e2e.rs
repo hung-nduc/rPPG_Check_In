@@ -251,7 +251,24 @@ async fn login_cookie(ip: IpAddr, port: u16, user: &str, password: &str) -> Stri
         .to_string()
 }
 
+/// Pairing needs a technician PIN: set one (the tests' PIN is 482915).
+async fn ensure_pin(h: &Hub) {
+    let r = plain(
+        LOOP,
+        h.plain,
+        "POST",
+        "/api/tech-pin",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"pin": "482915"})),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
 async fn open_pairing(h: &Hub) -> String {
+    if !h.app.sec.tech_pin_set() {
+        ensure_pin(h).await;
+    }
     let r = plain(
         LOOP,
         h.plain,
@@ -349,6 +366,11 @@ async fn pair_then_stream_over_wss() {
     assert_eq!(v["mqtt"]["user"], "phone");
     assert_eq!(v["mqtt"]["port"], 8883);
     assert!(v["mqtt"]["password"].as_str().unwrap().len() >= 20);
+    // the PIN hash comes with the answer, in the same format as rppg/ctrl/phone_pin
+    assert_eq!(v["pin"], h.app.sec.tech_pin_object());
+    assert_eq!(v["pin"]["iter"], 100_000);
+    assert!(v["pin"]["salt"].is_string() && v["pin"]["hash"].is_string());
+    assert!(!r.body.contains("482915"), "the PIN itself is never sent");
     // single use: the code is dead and pairing closed
     assert_eq!(pair(&h, lan, &code).await.status, 403);
 
@@ -1824,6 +1846,38 @@ async fn old_admin_secret_is_migrated() {
         200
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A phone cannot be paired without a technician PIN, and the PIN cannot be removed while a phone
+/// is paired (PROTOCOL 15.4, 15.7).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pairing_requires_a_technician_pin() {
+    let h = start("pairpin", false).await;
+    let open = || adm(&h, "POST", "/api/pair/open");
+    let r = open().await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(r.json(), json!({"error": "set a technician PIN first"}));
+    ensure_pin(&h).await;
+    assert_eq!(open().await.status, 200);
+    // a phone is paired: the PIN may change but not go
+    h.app
+        .sec
+        .cfg()
+        .unwrap()
+        .devices
+        .add("S23", "SM-S911U", "tok", 1)
+        .unwrap();
+    let del = || adm(&h, "DELETE", "/api/tech-pin");
+    let r = del().await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(h.app.sec.tech_pin_set());
+    ensure_pin(&h).await; // changing is allowed
+    assert!(h.app.sec.tech_pin_set());
+    // revoked phones do not count
+    assert!(h.app.sec.revoke(1));
+    assert_eq!(del().await.status, 200);
+    assert!(!h.app.sec.tech_pin_set());
+    assert_eq!(open().await.status, 409);
 }
 
 /// The technician PIN endpoints (PROTOCOL 15.7): admin only, 4 to 8 digits, only the hash on disk,

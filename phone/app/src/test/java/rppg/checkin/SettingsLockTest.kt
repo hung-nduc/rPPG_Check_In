@@ -34,6 +34,60 @@ class SettingsLockTest {
     }
 
     @Test
+    fun holdWithPinAlwaysOpensThePad() {
+        for (lost in listOf(0L, 119_999L, 120_000L, 3_600_000L)) {
+            assertEquals(HoldOutcome.PIN_PAD, HubRecovery.onHoldComplete(true, lost))
+        }
+    }
+
+    @Test
+    fun holdWithoutPinOffersForgetOnlyAfterTwoMinutesLost() {
+        assertEquals(HoldOutcome.NO_PIN_MESSAGE, HubRecovery.onHoldComplete(false, 0)) // hub connected
+        assertEquals(HoldOutcome.NO_PIN_MESSAGE, HubRecovery.onHoldComplete(false, 119_999))
+        assertEquals(HoldOutcome.OFFER_FORGET, HubRecovery.onHoldComplete(false, 120_000))
+        assertEquals(HoldOutcome.OFFER_FORGET, HubRecovery.onHoldComplete(false, 7_200_000))
+    }
+
+    @Test
+    fun waitHintOnlyWhileLostButNotYetTwoMinutes() {
+        assertFalse(HubRecovery.showWaitHint(0))
+        assertTrue(HubRecovery.showWaitHint(1))
+        assertTrue(HubRecovery.showWaitHint(119_999))
+        assertFalse(HubRecovery.showWaitHint(120_000))
+        assertEquals(2L, HubRecovery.minutes(120_000))
+        assertEquals(1L, HubRecovery.minutes(10_000))
+        assertEquals(5L, HubRecovery.minutes(330_000))
+    }
+
+    @Test
+    fun neverConnectedCountsFromAppStart() {
+        val t = HubLostTracker(1_000)
+        assertEquals(1_000L, t.lostSinceMs())
+        t.update(61_000, false, false)
+        assertEquals(1_000L, t.lostSinceMs())
+        assertEquals(60_000L, t.lostForMs(61_000))
+        assertEquals(HoldOutcome.OFFER_FORGET, HubRecovery.onHoldComplete(false, t.lostForMs(121_000)))
+    }
+
+    @Test
+    fun eitherLinkConnectedResetsAndLossRestartsFromThen() {
+        val t = HubLostTracker(0)
+        t.update(100_000, true, false) // frame link up
+        assertNull(t.lostSinceMs())
+        assertEquals(0L, t.lostForMs(500_000))
+        t.update(200_000, false, true) // control link alone is enough
+        assertNull(t.lostSinceMs())
+        t.update(300_000, false, false) // both down: counting starts here
+        assertEquals(300_000L, t.lostSinceMs())
+        t.update(400_000, false, false) // stays continuous, not restarted
+        assertEquals(100_000L, t.lostForMs(400_000))
+        t.update(410_000, false, true)
+        assertEquals(0L, t.lostForMs(420_000))
+        t.reset(500_000)
+        assertEquals(500_000L, t.lostSinceMs())
+    }
+
+    @Test
     fun unlockIsCappedAtAnHourAndZeroLocksNow() {
         val l = SettingsLock().apply { paired = true }
         l.unlockFor(0, 99_999)

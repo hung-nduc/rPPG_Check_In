@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 
 /** The result of POST /api/pair. */
 sealed class PairResult {
-    data class Ok(val pairing: HubPairing) : PairResult()
+    data class Ok(val pairing: HubPairing, val pin: TechPin? = null) : PairResult()
 
     data class Failed(val message: String) : PairResult()
 }
@@ -31,7 +31,7 @@ object PairClient {
                 if (!r.isSuccessful) return PairResult.Failed(PairWire.errorFor(r.code))
                 val pairing = HubPairing.fromAnswer(text, host, port, fingerprint)
                     ?: return PairResult.Failed("The hub's answer was not understood, or named another certificate")
-                PairResult.Ok(pairing)
+                PairResult.Ok(pairing, TechPin.fromPairAnswer(text))
             }
         } catch (e: Exception) {
             if (isPinMismatch(e)) PairResult.Failed(PIN_MISMATCH_TEXT) else PairResult.Failed("Cannot reach the hub: ${e.message ?: e.javaClass.simpleName}")

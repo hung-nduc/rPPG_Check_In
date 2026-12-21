@@ -188,6 +188,10 @@ async fn pair_open(
     let Some(cfg) = app.sec.cfg() else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
     };
+    // No phone settings lock without an offline unlock: the PIN comes first (PROTOCOL 15.4, 15.7).
+    if !app.sec.tech_pin_set() {
+        return err(StatusCode::CONFLICT, "set a technician PIN first");
+    }
     let st = app
         .sec
         .pairing
@@ -332,6 +336,10 @@ async fn pair(
     let Some(cfg) = app.sec.cfg() else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
     };
+    // The PIN was removed after pairing was opened: do not pair a phone that could not be unlocked.
+    if app.sec.pairing_open(now_ms()) && !app.sec.tech_pin_set() {
+        return err(StatusCode::CONFLICT, "set a technician PIN first");
+    }
     let outcome =
         app.sec
             .pairing
@@ -384,6 +392,7 @@ async fn pair(
                 "hub_id": hub_id(fp),
                 "hub_name": cfg.name,
                 "fp": fp,
+                "pin": app.sec.tech_pin_object(),
                 "mqtt": {"port": 8883, "tls": true, "user": "phone",
                          "password": cfg.mqtt.password("phone")},
             }))
@@ -521,6 +530,14 @@ async fn tech_pin_clear(
 ) -> Response {
     if !admin(&app, addr, &headers) {
         return err(StatusCode::UNAUTHORIZED, "login required");
+    }
+    // A paired phone needs the PIN to be unlocked with the hub down.
+    let phones = app.sec.paired_phones();
+    if phones > 0 {
+        return err(
+            StatusCode::CONFLICT,
+            "a technician PIN is required while phones are paired; revoke them first (changing it is allowed)",
+        );
     }
     match app.sec.clear_tech_pin() {
         Ok(()) => {
