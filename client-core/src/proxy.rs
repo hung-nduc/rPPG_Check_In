@@ -35,6 +35,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use crate::config::HubConfig;
 use crate::pin::{self, ConnError};
+use crate::refresh::{self, Debounce, Lookup, OnUpdate};
 use crate::rewrite::{self, APP_COOKIE};
 
 /// A cookie the proxy keeps for the app: it takes the hub's `Set-Cookie` of this name, stores the
@@ -62,7 +63,19 @@ pub struct FailurePage {
 pub struct Options {
     pub keep_cookie: Option<KeepCookie>,
     pub failure: Option<FailurePage>,
+    /// Called with the hub choice when a lookup found a new address or port, to persist it.
+    pub on_update: Option<OnUpdate>,
+    /// Where hubs are looked up (default: mDNS). Tests set a fake.
+    pub lookup: Option<Lookup>,
+    /// Time between background lookups (default one minute).
+    pub refresh_every: Option<std::time::Duration>,
 }
+
+type Dialed = (
+    tokio_rustls::client::TlsStream<tokio::net::TcpStream>,
+    HubConfig,
+    u16,
+);
 
 struct Inner {
     opts: Options,
@@ -73,6 +86,10 @@ struct Inner {
     hub: RwLock<Option<HubConfig>>,
     /// The broker's TLS WebSocket port as the hub last announced it (0: use the stored one).
     wss_port: AtomicU16,
+    lookup: Lookup,
+    /// Held during a lookup, so concurrent failures wait for it and share the answer.
+    gate: tokio::sync::Mutex<Debounce>,
+    task: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 pub struct Proxy {
@@ -99,6 +116,7 @@ impl Proxy {
             .and_then(|k| std::fs::read_to_string(&k.file).ok())
             .map(|t| t.trim().to_string())
             .filter(|t| valid_cookie_value(t));
+        let lookup = opts.lookup.clone().unwrap_or_else(Lookup::mdns);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let inner = Arc::new(Inner {
@@ -109,7 +127,11 @@ impl Proxy {
             tokens: Mutex::default(),
             hub: RwLock::new(hub),
             wss_port: AtomicU16::new(0),
+            lookup,
+            gate: tokio::sync::Mutex::new(Debounce::new(refresh::MIN_GAP)),
+            task: Mutex::default(),
         });
+        inner.restart_refresh();
         let app = Router::new()
             .fallback(handle)
             .with_state(inner.clone())
@@ -125,6 +147,7 @@ impl Proxy {
         // what the kept cookie holds belongs to the previous hub
         self.inner.keep(None);
         *self.inner.hub.write().unwrap() = hub;
+        self.inner.restart_refresh();
     }
 
     /// Is there a kept cookie (the Display holds a token)?
@@ -170,6 +193,107 @@ fn valid_cookie_value(v: &str) -> bool {
 }
 
 impl Inner {
+    /// (Re)starts the background lookup for the current hub: one browse every minute, so the
+    /// stored address follows the hub when its DHCP lease changes. Connections never wait for it.
+    fn restart_refresh(self: &Arc<Self>) {
+        let mut t = self.task.lock().unwrap();
+        if let Some(h) = t.take() {
+            h.abort();
+        }
+        if self.hub.read().unwrap().is_none() {
+            return;
+        }
+        let me = Arc::downgrade(self);
+        let every = self.opts.refresh_every.unwrap_or(refresh::EVERY);
+        let h = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let Some(st) = me.upgrade() else { return };
+                let cur = st.hub.read().unwrap().clone();
+                if let Some(cur) = cur {
+                    st.relookup(&cur).await;
+                }
+            }
+        });
+        *t = Some(h.abort_handle());
+    }
+
+    /// Looks the hub up again (at most once per `MIN_GAP`) and, when it moved, stores the new
+    /// address and ports and tells the app to persist them. `failed` is the config the caller
+    /// used: when the stored one is already another, that one is returned without a lookup.
+    /// Returns the new config only when there is one to try.
+    async fn relookup(&self, failed: &HubConfig) -> Option<HubConfig> {
+        let mut gate = self.gate.lock().await;
+        let cur = self.hub.read().unwrap().clone()?;
+        if cur != *failed {
+            return Some(cur);
+        }
+        if !gate.allow(std::time::Instant::now()) {
+            return None;
+        }
+        let seen = (self.lookup.0)(&cur).await;
+        let new = refresh::updated(&cur, &seen)?;
+        {
+            let mut w = self.hub.write().unwrap();
+            if w.as_ref() != Some(&cur) {
+                return w.clone(); // the hub was changed meanwhile
+            }
+            *w = Some(new.clone());
+        }
+        if new.wss_port != cur.wss_port {
+            self.wss_port.store(0, Ordering::Relaxed);
+        }
+        eprintln!(
+            "hub {} moved: {}:{} -> {}:{} (http {}, wss {})",
+            new.name,
+            cur.addr.as_deref().unwrap_or(&cur.host),
+            cur.port,
+            new.addr.as_deref().unwrap_or(&new.host),
+            new.port,
+            new.http_port,
+            new.wss_port
+        );
+        if let Some(cb) = &self.opts.on_update {
+            (cb.0)(&new);
+        }
+        Some(new)
+    }
+
+    /// Connects to the hub with the TLS port (or the broker's wss port) and the pin. A hub that
+    /// does not answer is looked up again once, and the new address tried before giving up; a
+    /// wrong certificate is never retried. Returns the hub config and port that worked (or the
+    /// ones last tried, for the failure page).
+    async fn dial(
+        &self,
+        hub: &HubConfig,
+        wss: bool,
+    ) -> Result<Dialed, Box<(ConnError, HubConfig)>> {
+        let port_of = |h: &HubConfig| {
+            if wss {
+                let p = self.wss_port.load(Ordering::Relaxed);
+                if p == 0 { h.wss_port } else { p }
+            } else {
+                h.port
+            }
+        };
+        let port = port_of(hub);
+        let e = match pin::connect_pinned(&hub.host, hub.addr.as_deref(), port, &hub.fingerprint)
+            .await
+        {
+            Ok(s) => return Ok((s, hub.clone(), port)),
+            Err(e @ ConnError::Mismatch(_)) => return Err(Box::new((e, hub.clone()))),
+            Err(e) => e,
+        };
+        let Some(new) = self.relookup(hub).await else {
+            return Err(Box::new((e, hub.clone())));
+        };
+        let port = port_of(&new);
+        match pin::connect_pinned(&new.host, new.addr.as_deref(), port, &new.fingerprint).await {
+            Ok(s) => Ok((s, new, port)),
+            Err(e2) => Err(Box::new((e2, new))),
+        }
+    }
+
     /// Stores (Some) or deletes (None) the kept cookie's value, in memory and in its file.
     fn keep(&self, value: Option<String>) {
         let Some(k) = &self.opts.keep_cookie else {
@@ -485,6 +609,12 @@ fn hub_origin(hub: &HubConfig) -> String {
 }
 
 async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
+    // connect first: a hub that moved is looked up and the request goes to its new address
+    let (stream, hub, _) = match st.dial(hub, false).await {
+        Ok(x) => x,
+        Err(b) => return failure(st, &b.1, &b.0),
+    };
+    let hub = &hub;
     let (parts, body) = req.into_parts();
     let pq = parts
         .uri
@@ -531,12 +661,6 @@ async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
         return text(StatusCode::BAD_REQUEST, "bad request");
     };
 
-    let stream =
-        match pin::connect_pinned(&hub.host, hub.addr.as_deref(), hub.port, &hub.fingerprint).await
-        {
-            Ok(s) => s,
-            Err(e) => return failure(st, hub, &e),
-        };
     let sent = async {
         let (mut sender, conn) =
             hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
@@ -630,13 +754,10 @@ type UpstreamWs =
 async fn ws(st: &Inner, hub: &HubConfig, req: Request) -> Response {
     let (mut parts, _body) = req.into_parts();
     let path = parts.uri.path().to_string();
-    let (port, target) = match path.as_str() {
-        "/mqtt" => {
-            let p = st.wss_port.load(Ordering::Relaxed);
-            (if p == 0 { hub.wss_port } else { p }, "/".to_string())
-        }
+    let (wss, target) = match path.as_str() {
+        "/mqtt" => (true, "/".to_string()),
         "/picture" => (
-            hub.port,
+            false,
             parts
                 .uri
                 .path_and_query()
@@ -666,9 +787,13 @@ async fn ws(st: &Inner, hub: &HubConfig, req: Request) -> Response {
         Err(e) => return e.into_response(),
     };
 
-    let upstream = match connect_upstream(hub, port, &target, want_mqtt, cookie).await {
+    let (stream, hub, port) = match st.dial(hub, wss).await {
+        Ok(x) => x,
+        Err(b) => return failure(st, &b.1, &b.0),
+    };
+    let upstream = match connect_upstream(stream, &hub, port, &target, want_mqtt, cookie).await {
         Ok(u) => u,
-        Err(e) => return failure(st, hub, &e),
+        Err(e) => return failure(st, &hub, &e),
     };
     let upgrade = if want_mqtt {
         upgrade.protocols(["mqtt"])
@@ -679,14 +804,13 @@ async fn ws(st: &Inner, hub: &HubConfig, req: Request) -> Response {
 }
 
 async fn connect_upstream(
+    stream: tokio_rustls::client::TlsStream<tokio::net::TcpStream>,
     hub: &HubConfig,
     port: u16,
     target: &str,
     mqtt: bool,
     cookie: Option<String>,
 ) -> Result<UpstreamWs, ConnError> {
-    let stream =
-        pin::connect_pinned(&hub.host, hub.addr.as_deref(), port, &hub.fingerprint).await?;
     let mut req = format!("ws://{}:{port}{target}", hub.host)
         .into_client_request()
         .map_err(|e| ConnError::Unreachable(e.to_string()))?;
@@ -760,6 +884,7 @@ async fn pump(client: WebSocket, upstream: UpstreamWs) {
 mod tests {
     use super::*;
     use crate::pin::tests::{TestCert, make_cert, server_config};
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
@@ -793,6 +918,9 @@ mod tests {
             tokens: Mutex::default(),
             hub: RwLock::new(None),
             wss_port: AtomicU16::new(0),
+            lookup: Lookup::new(|_| async { Vec::new() }),
+            gate: tokio::sync::Mutex::new(Debounce::new(refresh::MIN_GAP)),
+            task: Mutex::default(),
         };
         let body = br#"{"ws_url":"ws://h:9001","wss_port":9443,"user":"admin","password":"p"}"#;
         let v: serde_json::Value = serde_json::from_slice(&rewrite_broker(body, &st)).unwrap();
@@ -1000,6 +1128,7 @@ mod tests {
                 file: file.clone(),
             }),
             failure: None,
+            ..Options::default()
         };
         let p = Proxy::start_with(Some(cfg(&cert, hp, wp)), opts.clone())
             .await
@@ -1076,6 +1205,9 @@ mod tests {
         let (hp, wp) = fake_hub(&other).await; // answers with a certificate that is not pinned
         let opts = Options {
             keep_cookie: None,
+            on_update: None,
+            lookup: None,
+            refresh_every: None,
             failure: Some(FailurePage {
                 mismatch_hint: "PRESS-A-TO-LEAVE".into(),
                 unreachable_hint: "TRYING-AGAIN".into(),
@@ -1302,5 +1434,138 @@ mod tests {
         let (_, wp_other) = fake_hub(&other).await;
         p.set_hub(Some(cfg(&cert, hp, wp_other)));
         assert!(connect(Some(&cookie)).await.is_err());
+    }
+
+    /// A hub that moved (another port here; on a network, another address) is found again after a
+    /// failed connection: one lookup, the request retried once and answered, the new choice handed
+    /// to the app. Lookups after failures are debounced, and a wrong id is never taken.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_moved_hub_is_looked_up_and_the_request_retried_once() {
+        use std::sync::atomic::AtomicUsize;
+        let cert = make_cert();
+        let (hp, wp) = fake_hub(&cert).await;
+        let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let mut stale = cfg(&cert, dead_port, wp);
+        stale.addr = Some("127.0.0.1".into());
+        let id = stale.hub_id();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let moved = Arc::new(AtomicBool::new(false));
+        let saved: Arc<Mutex<Vec<HubConfig>>> = Arc::default();
+        let seen = move |id: &str, port: u16| crate::discover::SeenHub {
+            name: "testhub".into(),
+            host: "127.0.0.1".into(),
+            addr: Some("127.0.0.1".into()),
+            port,
+            id: id.into(),
+            http: 8080,
+            wss: wp,
+            pairing: false,
+        };
+        let lookup = {
+            let (calls, moved, id) = (calls.clone(), moved.clone(), id.clone());
+            Lookup::new(move |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let mut v = vec![seen("00000000", 1)]; // another hub: ignored
+                if moved.load(Ordering::SeqCst) {
+                    v.push(seen(&id, hp));
+                }
+                async move { v }
+            })
+        };
+        let s2 = saved.clone();
+        let opts = Options {
+            lookup: Some(lookup),
+            on_update: Some(OnUpdate::new(move |c| s2.lock().unwrap().push(c.clone()))),
+            refresh_every: Some(Duration::from_secs(3600)),
+            ..Options::default()
+        };
+        let p = Proxy::start_with(Some(stale.clone()), opts).await.unwrap();
+        let app = started(&p).await;
+
+        // the hub is not found yet: failure page, one lookup, nothing stored; a second failure
+        // inside the debounce window does not look up again
+        let (s, _, _) = get(p.port, "GET", "/kiosk", &[("Cookie", &app)], "").await;
+        assert_eq!(s, 502);
+        let (s, _, _) = get(p.port, "GET", "/kiosk", &[("Cookie", &app)], "").await;
+        assert_eq!(s, 502);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(saved.lock().unwrap().is_empty());
+        assert_eq!(p.hub().unwrap().port, dead_port);
+
+        // the hub appears at its new place; the lookup is allowed again after the gap
+        moved.store(true, Ordering::SeqCst);
+        tokio::time::sleep(refresh::MIN_GAP + Duration::from_millis(200)).await;
+        let (s, _, body) = get(p.port, "GET", "/kiosk", &[("Cookie", &app)], "").await;
+        assert_eq!(s, 200, "{body}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(p.hub().unwrap().port, hp);
+        assert_eq!(saved.lock().unwrap().len(), 1);
+        assert_eq!(saved.lock().unwrap()[0].port, hp);
+        assert_eq!(saved.lock().unwrap()[0].fingerprint, stale.fingerprint);
+
+        // later requests use the stored address: no lookup
+        let (s, _, _) = get(p.port, "GET", "/kiosk", &[("Cookie", &app)], "").await;
+        assert_eq!(s, 200);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// The background task refreshes by itself, and a wrong certificate is not retried.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_background_task_updates_the_stored_hub() {
+        let cert = make_cert();
+        let other = make_cert();
+        let (hp, wp) = fake_hub(&cert).await;
+        let (op, owp) = fake_hub(&other).await;
+        let stale = cfg(&cert, 1, wp);
+        let id = stale.hub_id();
+        let lookup = Lookup::new(move |_| {
+            let v = vec![crate::discover::SeenHub {
+                name: "testhub".into(),
+                host: "127.0.0.1".into(),
+                addr: Some("127.0.0.1".into()),
+                port: hp,
+                id: id.clone(),
+                http: 8080,
+                wss: wp,
+                pairing: false,
+            }];
+            async move { v }
+        });
+        let opts = Options {
+            lookup: Some(lookup.clone()),
+            refresh_every: Some(Duration::from_millis(100)),
+            ..Options::default()
+        };
+        let p = Proxy::start_with(Some(stale), opts).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while p.hub().unwrap().port != hp {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the background task found the hub");
+
+        // another certificate on the stored address: a warning, and no lookup is made for it
+        let n = Arc::new(AtomicUsize::new(0));
+        let n2 = n.clone();
+        let counting = Lookup::new(move |_| {
+            n2.fetch_add(1, Ordering::SeqCst);
+            async { Vec::new() }
+        });
+        let opts = Options {
+            lookup: Some(counting),
+            refresh_every: Some(Duration::from_secs(3600)),
+            ..Options::default()
+        };
+        let p = Proxy::start_with(Some(cfg(&cert, op, owp)), opts)
+            .await
+            .unwrap();
+        let app = started(&p).await;
+        let (s, _, body) = get(p.port, "GET", "/kiosk", &[("Cookie", &app)], "").await;
+        assert_eq!(s, 502);
+        assert!(body.contains("Security warning"), "{body}");
+        assert_eq!(n.load(Ordering::SeqCst), 0);
     }
 }

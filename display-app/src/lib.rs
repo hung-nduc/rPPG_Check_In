@@ -24,6 +24,7 @@ use std::time::Duration;
 use client_core::config::{DEFAULT_HTTP_PORT, DEFAULT_WSS_PORT, HubConfig, valid_host};
 use client_core::pin;
 use client_core::proxy::{FailurePage, KeepCookie, Options, Proxy};
+use client_core::refresh::OnUpdate;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Url, Webview, WebviewUrl, WebviewWindowBuilder};
 
@@ -320,6 +321,13 @@ pub fn run() {
                     file: dir.join(TOKEN_FILE),
                 }),
                 failure: Some(failure_page()),
+                on_update: Some(OnUpdate::new({
+                    let dir = dir.clone();
+                    move |c| {
+                        let _ = c.save(&dir);
+                    }
+                })),
+                ..Options::default()
             };
             let proxy = tauri::async_runtime::block_on(Proxy::start_with(cfg.clone(), opts))?;
             let origin = proxy.origin();

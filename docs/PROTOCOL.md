@@ -921,3 +921,4 @@ serves it nothing special; it is an ordinary Management client on the TLS port.
   `/api/broker` answer to `ws://127.0.0.1:<port>/mqtt`, so the pages are unchanged. Only
   loopback peers with `Host: 127.0.0.1:<port>` and the cookie `rppg_app=<run secret>` (set by a
   one-time start URL) are served; `GET /__app` answers `{"app":true,...}`.
+- **Address refresh.** Connections dial the stored address. A background lookup every 60 s (one 3 s browse of `_rppg._tcp`), and one after a failed connection (at most every 5 s, the request retried once), takes `addr`, `port`, `http` and `wss` from the service whose TXT `id` is the pinned id and stores them in the app's file; other ids are ignored, and the pin still decides on every connection. Not done for a hub on this machine (loopback).

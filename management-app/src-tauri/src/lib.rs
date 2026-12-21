@@ -6,7 +6,7 @@
 //! capability at all, so those pages cannot call any command or Tauri API.
 
 // The pinned-TLS pieces are shared with the Display app: see client-core/.
-pub use client_core::{config, discover, pin, proxy, rewrite};
+pub use client_core::{config, discover, pin, proxy, refresh, rewrite};
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -16,7 +16,8 @@ use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use config::{DEFAULT_HTTP_PORT, DEFAULT_WSS_PORT, HubConfig, valid_host};
-use proxy::Proxy;
+use proxy::{Options, Proxy};
+use refresh::OnUpdate;
 
 const HUB_WINDOW: &str = "hub";
 /// The detached kiosk screen (View, Display window).
@@ -136,7 +137,11 @@ async fn probe_hub(
 fn clean_name(n: &str, fallback: &str) -> String {
     let n: String = n.chars().filter(|c| !c.is_control()).take(64).collect();
     let n = n.trim();
-    if n.is_empty() { fallback.into() } else { n.into() }
+    if n.is_empty() {
+        fallback.into()
+    } else {
+        n.into()
+    }
 }
 
 /// The user said the fingerprints match: connect once more pinned to exactly that certificate,
@@ -242,7 +247,10 @@ fn display_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let close = MenuItemBuilder::with_id("display-close", "Close")
         .accelerator("CmdOrCtrl+W")
         .build(app)?;
-    let view = SubmenuBuilder::new(app, "Display").item(&full).item(&close).build()?;
+    let view = SubmenuBuilder::new(app, "Display")
+        .item(&full)
+        .item(&close)
+        .build()?;
     Menu::with_items(app, &[&view])
 }
 
@@ -365,7 +373,18 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_config_dir()?;
             let cfg = HubConfig::load(&dir);
-            let proxy = tauri::async_runtime::block_on(Proxy::start(cfg.clone()))?;
+            let proxy = tauri::async_runtime::block_on(Proxy::start_with(
+                cfg.clone(),
+                Options {
+                    on_update: Some(OnUpdate::new({
+                        let dir = dir.clone();
+                        move |c| {
+                            let _ = c.save(&dir);
+                        }
+                    })),
+                    ..Options::default()
+                },
+            ))?;
             app.manage(AppState { proxy, dir });
             let handle = app.handle().clone();
             if cfg.is_some() {

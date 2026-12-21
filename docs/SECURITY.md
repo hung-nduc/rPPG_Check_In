@@ -167,6 +167,7 @@ anything on the internet (the system has no port forwarding and no cloud service
    hub) are allowed only for the app's own pages. A compromised page can therefore use the
    Management session it already has, but it cannot reach the file system, the pin or other
    sites. Switching hubs clears the window's cookies.
+   The stored address follows the Hub when its DHCP lease changes: a background lookup every minute, and one after a failed connection, read the mDNS answer whose `id` is the pinned one and update the stored address and ports; since the pin is checked on every connection, a spoofed mDNS answer can at worst make a connection fail.
 
 9. **Display app: the kiosk screen as its own program, pinned TLS to any Hub** (T1, T2, T4).
    The kiosk used to be Chromium on `http://127.0.0.1:8080/kiosk`, which only worked because the

@@ -7,4 +7,5 @@ pub mod config;
 pub mod discover;
 pub mod pin;
 pub mod proxy;
+pub mod refresh;
 pub mod rewrite;
