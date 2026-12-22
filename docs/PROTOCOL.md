@@ -340,6 +340,16 @@ compared. The hub appends `device` and `soc` to the end of `phone_health.csv`.
 **(proposed)** `torch` (bool, optional): the flash LED is on; absent or false on a camera without one.
 **(proposed)** `settings_locked` (bool, optional): the app's settings lock (section 15.7) is on. It is not `locked`, which is the camera's exposure lock. `unlocked_until` (integer ms since 1970 or null, optional): when the unlocked time ends; null while locked or not paired. `paired` (bool) tells a phone that is never locked from one that is.
 **(proposed)** `rotation` (string, optional): the setting above; `width` and `height` of the frames tell the current shape.
+**(proposed)** `idle` (bool, optional): idle mode is on (below).
+
+**(proposed)** Idle mode, to save heat and power when nobody is there: after 2 minutes without a
+face, a touch or key, a command on `rppg/ctrl/phone`, or a session `start` or `stop`, the phone
+sends only about 2 frames a second (so `fps` is about 2) and dims its screen. Those frames are
+handled as usual, and one with a face restores the full rate and brightness at once. The phone is
+never idle while a session runs, within 30 minutes of a message on `rppg/ctrl/study` (it
+subscribes to it for this; a study's start is not sent as a session command), on a screen other
+than Camera, while scanning a QR code or running a benchmark, or with standalone mode forced; that
+time does not count towards the 2 minutes. The camera settings and the exposure lock do not change.
 
 ### `rppg/phone/hr` **(proposed)**
 

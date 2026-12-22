@@ -100,6 +100,12 @@ class MainActivity : ComponentActivity() {
 
     @Volatile private var standaloneMode = "off"
 
+    /** Idle mode (IdleState): about 2 frames a second and a dim screen while nobody is there. */
+    private val idleState = IdleState(monoMs()) { main.post { applyIdle() } }
+
+    /** What the screen and the log last showed of it; main thread. */
+    private var idleShown = false
+
     // Touched on the analysis thread only, except where marked @Volatile.
     private var tracker: FaceTracker? = null
     private var seq = 0L
@@ -314,6 +320,33 @@ class MainActivity : ComponentActivity() {
 
     private fun monoMs() = System.nanoTime() / 1_000_000
 
+    /** A touch or a key: stay awake. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        idleState.wake(monoMs())
+    }
+
+    /** Main thread: tells idle mode what blocks it now and lets it start when its time has come. */
+    private fun checkIdle() {
+        val blocked = screenNow != Screen.CAMERA || scanning || benchState != 0 || standaloneMode == "forced"
+        idleState.setBlocked(blocked, monoMs())
+        idleState.update(monoMs())
+    }
+
+    /** Main thread: dims or restores the screen after a change of idle mode. */
+    private fun applyIdle() {
+        val idle = idleState.idle
+        if (idle == idleShown) return
+        idleShown = idle
+        window.attributes = window.attributes.apply {
+            screenBrightness = if (idle) IDLE_BRIGHTNESS else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        val msg = if (idle) "phone idle: about 2 frames a second, screen dimmed" else "phone awake"
+        Log.i(TAG, msg)
+        control?.log("info", msg)
+        refreshUi()
+    }
+
     /** The `standalone` command: force standalone mode on or off (the Heart rate screen forces it separately, see StandaloneState). */
     private fun setForcedStandalone(on: Boolean) {
         standaloneState.forced = on
@@ -413,6 +446,7 @@ class MainActivity : ComponentActivity() {
             torchOn = camera.torchOn,
             level = settings.level,
             standalone = standaloneMode,
+            idle = idleState.idle,
         )
     }
 
@@ -443,6 +477,7 @@ class MainActivity : ComponentActivity() {
         if (!::camera.isInitialized || !::setupScreen.isInitialized) return
         hubLost.update(monoMs(), frameLink?.connected == true, control?.connected == true)
         applyLock()
+        checkIdle()
         setupScreen.showLock(pairing != null && !lockedNow, settingsLock.unlockedUntil(System.currentTimeMillis())?.let { it - System.currentTimeMillis() })
         val p = pairing
         val link = frameLink
@@ -642,6 +677,7 @@ class MainActivity : ComponentActivity() {
 
     /** A command from rppg/ctrl/phone, on the MQTT thread; every command gets an ack on rppg/phone/ack. */
     private fun onCommand(json: JSONObject) {
+        idleState.wake(monoMs())
         val cmd = PhoneCommand.parse(json)
         fun ack(name: String, ok: Boolean, msg: String) =
             control?.publish("rppg/phone/ack", PhoneReplies.ack(System.currentTimeMillis(), name, ok, msg), 1)
@@ -719,7 +755,11 @@ class MainActivity : ComponentActivity() {
         frameLink = FrameLink(frameUrl, { s -> main.post { linkState = s; refreshUi() } }, tls, token, ::pinMismatch).also { it.start() }
         control = ControlLink(
             mqttUri, user, password, ::applyConfig, { s -> main.post { mqttState = s; refreshUi() } },
-            onSession = { cmd -> phoneHr?.onSession(cmd.optString("cmd")) },
+            onSession = { cmd ->
+                val name = cmd.optString("cmd")
+                if (name == "start" || name == "stop") idleState.onSession(name == "start", monoMs())
+                phoneHr?.onSession(name)
+            },
             onCommand = ::onCommand,
             onPin = ::onPinMessage,
             onHubHr = { j ->
@@ -728,6 +768,7 @@ class MainActivity : ComponentActivity() {
             },
             tls = tls,
             onPinMismatch = ::pinMismatch,
+            onStudy = { idleState.onStudy(monoMs()) },
         )
         Thread { control?.start() }.start()
     }
@@ -1100,15 +1141,17 @@ class MainActivity : ComponentActivity() {
             return
         }
         val s = settings
-        // Frame rate below the camera's 30 fps: keep frames at least one period apart.
-        val period = 1_000_000_000L / s.fps
-        if (s.fps < 30 && frame.sensorNs - lastKeptSensorNs < period * 9 / 10) return
+        // Frame rate below the camera's 30 fps (the setting, or idle mode): keep frames at least one period apart.
+        val gap = idleState.frameGapNs(s.fps)
+        if (gap > 0 && frame.sensorNs - lastKeptSensorNs in 0 until gap) return
         lastKeptSensorNs = frame.sensorNs
         val t = tracker ?: return
         // The screen turned: the frame changed shape (640x480 to 480x640), so start the face search afresh.
         if (frame.bitmap.width != frameW || frame.bitmap.height != frameH) t.reset()
         val start = System.nanoTime()
         val points = t.points(frame.bitmap, frame.sensorNs / 1_000_000)
+        // A face ends idle mode here, so the next frame is kept at the full rate.
+        if (points != null) idleState.wake(monoMs())
         detectMs = (System.nanoTime() - start) / 1e6
         val t1 = wallNowNs()
         val msg = packer.build(s.level, frame, points, s.jpegQuality, seq, t1)
@@ -1183,6 +1226,7 @@ class MainActivity : ComponentActivity() {
                     .put("torch", camera.torchOn)
                     .put("phone_hr", s.phoneHr)
                     .put("standalone", standaloneMode)
+                    .put("idle", idleState.idle)
                     .put("paired", pairing != null)
                     .put("hub_id", pairing?.hubId ?: JSONObject.NULL)
                     .put("device", DeviceInfo.device)
@@ -1226,6 +1270,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val TAG = "rppg"
         const val BENCH_FRAMES = 60
+        /** Screen brightness while idle (0 to 1). */
+        const val IDLE_BRIGHTNESS = 0.02f
         const val PREF_PIN = "tech_pin"
         const val PREF_PIN_FAILURES = "pin_failures"
         const val PREF_PIN_BLOCKED_UNTIL = "pin_blocked_until"

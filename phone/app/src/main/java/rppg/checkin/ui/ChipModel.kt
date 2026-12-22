@@ -28,6 +28,8 @@ data class CameraStatus(
     val level: Int = 1,
     /** `off`, `auto` or `forced` (StandaloneState.mode). */
     val standalone: String = "off",
+    /** Idle mode (IdleState): the low frame rate is on purpose. */
+    val idle: Boolean = false,
 )
 
 object StatusChips {
@@ -60,7 +62,13 @@ object StatusChips {
 
     /** The chips under the hub row, in the mockup's order. */
     fun strip(s: CameraStatus): List<ChipSpec> = buildList {
-        add(ChipSpec("${s.fps} fps", ChipStyle.NEUTRAL, if (s.fps >= 24) ChipIcon.DOT_GREEN else ChipIcon.DOT_AMBER))
+        add(
+            if (s.idle) {
+                ChipSpec("Idle", ChipStyle.NEUTRAL, ChipIcon.DOT_GREY)
+            } else {
+                ChipSpec("${s.fps} fps", ChipStyle.NEUTRAL, if (s.fps >= 24) ChipIcon.DOT_GREEN else ChipIcon.DOT_AMBER)
+            },
+        )
         add(ChipSpec(if (s.face) "Face found" else "No face", ChipStyle.NEUTRAL, if (s.face) ChipIcon.DOT_GREEN else ChipIcon.DOT_AMBER))
         add(if (s.locked) ChipSpec("Exposure locked", ChipStyle.GREEN) else ChipSpec("Exposure unlocked", ChipStyle.AMBER))
         add(processor(s.detector, s.detectMs))
@@ -73,6 +81,9 @@ object StatusChips {
     }
 
     /** The tag on the picture: text and whether its dot is red (sending) or grey. */
-    fun tag(s: CameraStatus): Pair<String, Boolean> =
-        if (s.frameConnected) "Sending to the hub" to true else "Not connected" to false
+    fun tag(s: CameraStatus): Pair<String, Boolean> = when {
+        !s.frameConnected -> "Not connected" to false
+        s.idle -> "Idle, waiting for a face" to false
+        else -> "Sending to the hub" to true
+    }
 }

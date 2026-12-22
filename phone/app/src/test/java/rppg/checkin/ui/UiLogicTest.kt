@@ -49,6 +49,14 @@ class UiLogicTest {
     }
 
     @Test
+    fun idleChipAndTag() {
+        val idle = base.copy(fps = 2, idle = true)
+        assertEquals(ChipSpec("Idle", ChipStyle.NEUTRAL, ChipIcon.DOT_GREY), StatusChips.strip(idle).first())
+        assertEquals("Idle, waiting for a face" to false, StatusChips.tag(idle))
+        assertEquals("Not connected" to false, StatusChips.tag(idle.copy(frameConnected = false)))
+    }
+
+    @Test
     fun tag() {
         assertEquals("Sending to the hub" to true, StatusChips.tag(base))
         assertEquals("Not connected" to false, StatusChips.tag(base.copy(frameConnected = false)))

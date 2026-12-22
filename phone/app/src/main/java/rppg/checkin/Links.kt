@@ -224,6 +224,8 @@ class ControlLink(
     private val onHubHr: (JSONObject) -> Unit = {},
     /** rppg/ctrl/phone_pin (retained): the technician PIN hash, or `{"pin":null}`. */
     private val onPin: (JSONObject) -> Unit = {},
+    /** rppg/ctrl/study: any study command (keeps the phone out of idle mode). */
+    private val onStudy: (JSONObject) -> Unit = {},
 ) {
     private val client = MqttAsyncClient(serverUri, "rppg-phone", MemoryPersistence())
 
@@ -239,6 +241,7 @@ class ControlLink(
                 client.subscribe("rppg/ctrl/phone", 1)
                 client.subscribe("rppg/hub/hr", 0)
                 client.subscribe("rppg/ctrl/phone_pin", 1)
+                client.subscribe("rppg/ctrl/study", 1)
             }
 
             override fun connectionLost(cause: Throwable?) {
@@ -260,6 +263,8 @@ class ControlLink(
                     runCatching { JSONObject(String(message.payload)) }.onSuccess(onHubHr)
                 } else if (topic == "rppg/ctrl/phone_pin") {
                     runCatching { JSONObject(String(message.payload)) }.onSuccess(onPin)
+                } else if (topic == "rppg/ctrl/study") {
+                    runCatching { JSONObject(String(message.payload)) }.onSuccess(onStudy)
                 } else if (topic == "rppg/ctrl/phone") {
                     runCatching { JSONObject(String(message.payload)) }.onSuccess(onCommand)
                         .onFailure { log("warn", "phone command is not JSON") }
