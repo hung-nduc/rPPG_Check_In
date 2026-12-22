@@ -29,9 +29,10 @@ window (full screen, no decorations, no pointer)
    as the `rppg_display` cookie **at the proxy**, which writes it to `display-token` (mode 600)
    and adds it to every request; the pages never see it.
 4. **Show the kiosk** (`/kiosk`), its MQTT through the proxy to the broker's TLS WebSocket.
-5. **Back to setup:** held B for 5 s (or Start + Back), Management's "Return to setup" or Remove.
-   All of them navigate to the plain `/display-setup`; the window takes that over and shows the
-   hub choice again.
+5. **Back to setup:** held B for 5 s (or Start + Back), Management's "Return to setup".
+   They navigate to the plain `/display-setup`; the window takes that over and shows the hub
+   choice again. **Remove** in Management keeps the pinned hub and shows a new pairing code at
+   once (`/display-setup?hub=self`).
 6. **A different certificate** at the pinned address: full-screen warning, no way on; **A** returns
    to the hub choice (a technician re-pairs after a hub reinstall). A hub that does not answer: a
    page that retries every 5 s and can be left the same way.

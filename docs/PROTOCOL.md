@@ -839,7 +839,9 @@ b) `status` says `"return_to_setup":true`, which Management sets with
 `POST /api/displays/<id>/setup`; or
 c) `status` says `"state":"none"`, which is what a removed display gets
 (`DELETE /api/displays/<id>`, which revokes the token and also clears `setup_pending`; the answer
-also clears the stale cookie).
+also clears the stale cookie). A removed display still knows its hub, so the page goes to
+`/display-setup?hub=self` and shows a new code at once; it can be paired again from Management
+without a controller. a) and b) go to the plain `/display-setup` (choose a hub).
 `GET /api/displays` (Management) lists `[{"id":"k3","name":...,"address":...,"created_ms":...,
 "last_seen_ms":...,"revoked":false,"setup_pending":false,"online":true}]` (`online` = heard from in the
 last 15 s). A paired display that opens `/display-setup` is offered "Open the kiosk" and "Pair
@@ -900,11 +902,11 @@ like the Management app (15.9); docs/SECURITY.md step 9 has the reasoning. Flow:
    proxy rewrites `ws_url` of `GET /api/broker`) and from there over TLS to the broker's 9443
    listener, pinned to the same certificate; `/picture` goes to the hub's 8443 listener with the
    token (a hub on another machine sends the face points only).
-5. **Back to setup.** Held B for 5 s, Start+Back, Management's "Return to setup" and Remove all
-   end with the page navigating to the plain `/display-setup` (after `POST /api/display/leave`
-   where the token is still valid). The window takes that navigation over: it loads the app's own
+5. **Back to setup.** Held B for 5 s, Start+Back and Management's "Return to setup" end with
+   the page navigating to the plain `/display-setup` (after `POST /api/display/leave`). The window takes that navigation over: it loads the app's own
    hub choice instead, and the proxy drops the stored token when the hub clears the cookie.
-   `/display-setup` with `?hub=self` is the only form that reaches the hub.
+   `/display-setup` with `?hub=self` is the only form that reaches the hub; a display that
+   Management removed uses it, so it shows a new code of the same pinned hub instead of the list.
 6. **Failure.** Another certificate at the pinned address: a full-screen warning with no way on
    except "press A to return to setup" (a controller's A or B, Enter or Escape). A hub that does
    not answer: a "does not answer" page that retries every 5 s and can be left the same way.

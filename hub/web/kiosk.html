@@ -1047,6 +1047,10 @@
       // (docs/PROTOCOL.md 15.8) Asked every 3 s: a display that Management removed, or asked to
       // return to setup, goes back to /display-setup. B held for 5 s (or Start + Back) does the same
       // from the controller; in a real kiosk the touchscreen has no such gesture.
+      // A removed display still knows its hub, so it asks that hub for a new code at once
+      // (`?hub=self`); the Display app takes a plain /display-setup as "choose a hub again", which
+      // waits for a person with the controller.
+      const askAgain = () => (location.href = "/display-setup?hub=self");
       async function toSetup(leave) {
         try {
           if (leave) await fetch("/api/display/leave", { method: "POST" });
@@ -1060,7 +1064,7 @@
           if (!r.ok) return;
           const st = await r.json();
           if (st.state === "paired" && st.return_to_setup) toSetup(true);
-          else if (st.state !== "paired" && !st.admin) toSetup(false);
+          else if (st.state !== "paired" && !st.admin) askAgain();
         } catch {}
       }
       if (!framed) setInterval(checkPairing, 3000);
