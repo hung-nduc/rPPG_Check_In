@@ -7,13 +7,14 @@ Lecturer: ____________________
 from the face, the way a clinic check-in kiosk might. It is **not a medical test** and gives
 no medical advice. The numbers shown on the screen are not a measure of your health.
 
-**What you do.** Sit in front of a phone for about 5½ minutes:
+**What you do.** Sit in front of a phone for about 8 minutes:
 
+- 30 seconds to settle, with one tap on the finger sensor;
 - 2 minutes still, with a lamp on;
-- 1 minute still, with only the room light;
-- 30 seconds of squats, then 2 minutes still. **You can skip the squats** for any reason,
+- 2 minutes still, with only the room light;
+- 30 seconds of squats, then 2½ minutes still. **You can skip the squats** for any reason,
   without giving one;
-- 30 seconds of talking and turning your head.
+- 30 seconds of reading aloud and turning your head.
 
 A small sensor clips on your left index finger and a fitness band goes on your left wrist,
 both to measure your heart rate at the same time as the camera.

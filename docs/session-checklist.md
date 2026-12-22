@@ -1,5 +1,7 @@
 # Session checklist
 
+This is experiment B of [EXPERIMENTS.md](EXPERIMENTS.md).
+
 One volunteer, about 25 minutes: 10 for consent and setup, 8 recording, the rest to check and
 back up. Pages: **Experiments** on the hub (`/experiments`, laptop browser), `/kiosk` on the kiosk
 screen. The hub runs the protocol's timer (PROTOCOL section 13), so the page can be reloaded or
