@@ -173,3 +173,15 @@ def test_whole_session_from_frames_bin(tmp_path):
     assert good["error"].abs().max() <= 2.0
     s = summary(res)
     assert s.loc[0, "condition"] == "still_lit" and s.loc[0, "mae_bpm"] <= 2.0
+
+
+def test_an_empty_finger_sensor_gives_no_reference(tmp_path):
+    """Noise on the empty sensor has peaks too (about 110 bpm on 2026-12-22)."""
+    rng = np.random.default_rng(1)
+    t = np.arange(0, 40_000, 1000 / 103.3)
+    beat = 135_000 - 300 * np.sin(2 * np.pi * 1.2 * t / 1000)
+    ir = np.where(t < 20_000, beat, 13_300) + rng.normal(0, 3, len(t))
+    pd.DataFrame({"t_ms": t, "ir": ir}).to_csv(tmp_path / "ref_ppg.csv", index=False)
+    b, kept = finger.load(tmp_path), finger.load_samples(tmp_path)[0]
+    assert abs(finger.window_hr(b, 18_000, t_ms=kept) - 72) < 1
+    assert finger.window_hr(b, 38_000, t_ms=kept) is None

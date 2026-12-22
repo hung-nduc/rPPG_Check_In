@@ -8,8 +8,8 @@ pub const WIN_S: f64 = 15.0;
 pub const MIN_PRESENT_S: f64 = 12.0;
 /// A longer step between two samples is a gap: no beat in it, no beat interval across it.
 pub const GAP_S: f64 = 0.1;
-/// Median infrared count under this: no finger. Without one the sensor read about 12600; the
-/// level with a finger is still to be measured on the board.
+/// Median infrared count under this: no finger. Without one our sensor reads about 13000,
+/// with one about 135000.
 pub const NO_FINGER: f64 = 30_000.0;
 const FS: f64 = 100.0;
 const MIN_BEAT_S: f64 = 0.33;

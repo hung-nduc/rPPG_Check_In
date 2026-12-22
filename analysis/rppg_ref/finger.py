@@ -13,6 +13,7 @@ MIN_BEAT_S = 0.33
 MIN_BEATS = 5
 GAP_MS = 100.0  # a longer step between two samples is a gap
 MIN_PRESENT = 12 / 15  # share of a window that must have data
+NO_FINGER = 30_000  # infrared counts: about 13,000 without a finger, 135,000 with one
 
 
 def gaps(t_ms: np.ndarray) -> np.ndarray:
@@ -70,11 +71,15 @@ def window_hr(
 
 
 def load_samples(session: Path) -> tuple[np.ndarray, np.ndarray]:
-    """Sample times (ms) and infrared counts from ref_ppg.csv; empty if there is no finger data."""
+    """Sample times (ms) and infrared counts from ref_ppg.csv, only those with a finger on the sensor.
+
+    The rest is left out, so the rules for gaps apply to it.
+    """
     path = session / "ref_ppg.csv"
     if not path.exists():
         return np.array([]), np.array([])
     df = pd.read_csv(path)
+    df = df[df["ir"] >= NO_FINGER]
     return df["t_ms"].to_numpy(float), df["ir"].to_numpy(float)
 
 
