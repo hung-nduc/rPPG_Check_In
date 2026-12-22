@@ -36,6 +36,10 @@ Choose the plan before the first volunteer and use the same one for all of them:
 different plans cannot be pooled. Set the light first, note it in "Light used", then lock exposure
 once.
 
+The read-aloud step has six texts: "Reading text" gives each volunteer code the next one at every
+attempt, and the kiosk paces it word by word. The step is not scored, so the texts do not affect
+the scores.
+
 ## A. Basic signal comparison
 
 1. Check the finger sensor first: 60 s against an oximeter or a counted pulse, within 3 bpm.

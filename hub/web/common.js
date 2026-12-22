@@ -1,6 +1,7 @@
 // Shared by the kiosk and the management pages (session, signal, system): small helpers, the hover
 // line chart, the settings object, the camera picture view, and the broker connection.
 import { brokerSettings, Mqtt, saveBrokerSettings } from "./mqtt-lite.js";
+import { PASSAGES } from "./reading.js";
 
 export const $ = (id) => document.getElementById(id);
 export const css = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
@@ -560,7 +561,7 @@ export const STUDY_STEPS = [
     s: 30,
     scored: false,
     text: "Read the text aloud; at each ↻ turn your head slowly left, then right",
-    read: "Hà Nội có bốn mùa rõ rệt. Mùa xuân thường có mưa phùn nhẹ và độ ẩm cao. Mùa hè kéo dài từ tháng năm đến tháng tám, trời nắng và nóng. ↻ Mùa thu bắt đầu vào khoảng tháng chín, trời trong và có gió nhẹ. Mùa đông lạnh và khô, ban đêm có khi dưới mười lăm độ. ↻ Nhiều người đi làm bằng xe máy, một số người đi xe buýt hoặc tàu điện. Thư viện thành phố mở cửa từ bảy giờ sáng đến năm giờ chiều, trừ ngày thứ hai. ↻",
+    read: PASSAGES[0].text,
   },
 ];
 

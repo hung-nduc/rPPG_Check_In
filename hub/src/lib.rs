@@ -361,6 +361,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             get(|| async { asset("text/javascript", include_str!("../web/compare.js")) }),
         )
         .route(
+            "/reading.js",
+            get(|| async { asset("text/javascript", include_str!("../web/reading.js")) }),
+        )
+        .route(
             "/plans.js",
             get(|| async { asset("text/javascript", include_str!("../web/plans.js")) }),
         )

@@ -239,12 +239,26 @@
         min-width: 0;
         background: var(--surface);
         border-radius: 14px;
-        padding: 16px 22px;
+        padding: 14px 22px;
         font-family: system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
-        font-size: 25px;
+        font-size: 30px;
         line-height: 1.5;
         max-width: 60ch;
         overflow: hidden;
+      }
+      /* Paced reading: the padding and margin cancel out and an outline takes no room, so a
+         highlight never moves the text. */
+      #readCard .w {
+        border-radius: 6px;
+        padding: 0 3px;
+        margin: 0 -3px;
+      }
+      #readCard .done {
+        color: var(--ink-2);
+      }
+      #readCard .now {
+        background: var(--info-bg);
+        outline: 3px solid var(--focus);
       }
       #readCard .turn {
         display: inline-block;
@@ -253,10 +267,19 @@
         border: 1.5px solid var(--fair);
         border-radius: 999px;
         padding: 0 12px;
-        font-size: 20px;
+        font-size: 0.8em;
         line-height: 1.4;
         font-weight: 600;
         white-space: nowrap;
+      }
+      #readCard .turn.done {
+        background: transparent;
+        color: var(--ink-2);
+        border-color: var(--axis);
+      }
+      #readCard .turn.now {
+        background: var(--info-bg);
+        outline-offset: 2px;
       }
       #stage.readmode #lower .zone {
         flex: none;
@@ -607,6 +630,7 @@
       import { Mqtt, brokerSettings } from "./mqtt-lite.js";
       import { $, Picture, clock, studySteps, hubBroker } from "./common.js";
       import { HOLD_MS, holdStep, initialHold, leaveHeld, merge, snapshot } from "./display-nav.js";
+      import { at, follow, position, schedule, tokens } from "./reading.js";
 
       // Shown in the Display preview (an iframe of Management): no way out from the controller there,
       // and no "Back to Management" link. Opened on its own by a Management session: the link shows.
@@ -683,6 +707,8 @@
         if (!inStudy) {
           $("stage").classList.remove("readmode");
           $("readCard").hidden = true;
+          stopReading();
+          readClock = readState = null;
         }
         if (inStudy) return renderStudy();
         if (!connected()) return notConnected();
@@ -752,6 +778,67 @@
         (study.state === "running" || study.state === "paused") &&
         Date.now() - study.at < STUDY_STALE_MS;
       const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg>';
+      // The paced reading: a box on the word that is due, by the step's own clock.
+      let readSpans = [];
+      let readItems = [];
+      let readClock = null;
+      let readState = null; // the study message the clock last took
+      let readAt = -1;
+      let readTimer = null;
+      function buildReadCard(text) {
+        const card = $("readCard");
+        card.dataset.src = text;
+        card.textContent = "";
+        readSpans = tokens(text).map((t) => {
+          const e = document.createElement("span");
+          e.className = t === "↻" ? "turn" : "w";
+          e.textContent = t === "↻" ? "↻ quay đầu" : t;
+          card.append(e, " ");
+          return e;
+        });
+        // the texts fit at the stylesheet's size; a wider font on another machine gets a step less
+        card.style.fontSize = "";
+        for (let px = 29; px >= 22 && card.scrollHeight > card.clientHeight; px--)
+          card.style.fontSize = `${px}px`;
+        readAt = -1;
+      }
+      function highlight(i) {
+        if (i === readAt) return;
+        readAt = i;
+        readSpans.forEach((e, j) => {
+          e.classList.toggle("done", j < i);
+          e.classList.toggle("now", j === i);
+        });
+      }
+      const paintReading = () =>
+        highlight(readClock ? at(readItems, position(readClock, performance.now() / 1000)) : -1);
+      function stopReading() {
+        clearInterval(readTimer);
+        readTimer = null;
+      }
+      function paceReading(st) {
+        const len = st.read ? st.plan?.steps?.[st.step - 1]?.s : null;
+        if (!len) {
+          // not a read step, or an old hub that does not say the length: no highlight
+          stopReading();
+          readClock = readState = null;
+          return highlight(-1);
+        }
+        // renders also follow other topics: only a new study message moves the clock
+        if (st !== readState) {
+          readState = st;
+          readItems = schedule(st.read, len);
+          readClock = follow(readClock, {
+            key: `${st.session} ${st.step} ${len} ${st.read}`,
+            elapsed: len - (st.step_left_ms != null ? st.step_left_ms / 1000 : st.step_left_s),
+            now: st.received / 1000,
+            paused: st.state === "paused",
+          });
+        }
+        paintReading();
+        if (readClock.paused) stopReading();
+        else readTimer ??= setInterval(paintReading, 50);
+      }
       function renderStudy() {
         const st = study;
         const paused = st.state === "paused";
@@ -763,19 +850,8 @@
         const reading = !!st.read;
         $("stage").classList.toggle("readmode", reading);
         $("readCard").hidden = !reading;
-        if (reading && $("readCard").dataset.src !== st.read) {
-          $("readCard").dataset.src = st.read;
-          $("readCard").textContent = "";
-          st.read.split("↻").forEach((part, i, all) => {
-            $("readCard").append(part);
-            if (i < all.length - 1) {
-              const b = document.createElement("span");
-              b.className = "turn";
-              b.textContent = "↻ quay đầu";
-              $("readCard").append(b);
-            }
-          });
-        }
+        if (reading && $("readCard").dataset.src !== st.read) buildReadCard(st.read);
+        paceReading(st);
         const nx = st.next;
         $("getReady").hidden = !nx;
         document.querySelector(".mid").classList.toggle("ready", !!nx);
@@ -980,7 +1056,7 @@
       mqtt.subscribe(
         "rppg/hub/study",
         (_, text) => {
-          study = { ...JSON.parse(text), at: Date.now() };
+          study = { ...JSON.parse(text), at: Date.now(), received: performance.now() };
           render();
         },
         1,

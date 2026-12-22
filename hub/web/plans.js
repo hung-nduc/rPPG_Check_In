@@ -1,6 +1,7 @@
 // The study plans of the Experiments page (docs/EXPERIMENTS.md, "Plans"). Only pure functions live
 // here, so `node --test hub/web/plans.test.mjs` can check them.
 import { STUDY_STEPS } from "./common.js";
+import { nextPassage, PASSAGES, rate } from "./reading.js";
 
 /** localStorage key of the saved plans; the number is the data's version. */
 export const KEY = "rppg-experiments-plans-v1";
@@ -22,7 +23,12 @@ export const WINDOW_S = 15;
 /** Disk use of an L1 recording at JPEG 95: 320 to 336 MB for 2:30 on the S23 (2026-12-22). */
 export const MB_PER_S = 2.25;
 export const LIGHTS = ["lamp", "phone flash", "room light only"];
-/** The one read passage; common.js's copy of READ_VI in hub/src/study.rs. */
+/** localStorage key of the attempts with a reading, per volunteer; the number is the version. */
+export const READS_KEY = "rppg-experiments-reads-v1";
+/** A read step needing more or fewer syllables a second than this is warned about. */
+export const RATE_MIN = 2;
+export const RATE_MAX = 4.5;
+/** The default read passage, READ_VI in hub/src/study.rs: the first of the texts. */
 export const READ = STUDY_STEPS.find((s) => s.read).read;
 
 const plain = (s) => ({
@@ -218,8 +224,10 @@ export const totals = (steps) => ({
   windows: steps.reduce((a, s) => a + windowsOf(s), 0),
 });
 
-/** What is allowed but probably not meant. */
-export function warnings(steps) {
+export const hasRead = (steps) => steps.some((s) => s.read);
+
+/** What is allowed but probably not meant; `read` is the text the read steps would get. */
+export function warnings(steps, read = READ) {
   const out = [];
   for (const [i, s] of steps.entries())
     if (s.scored && validLength(s.s) && s.s % WINDOW_S !== 0)
@@ -228,6 +236,19 @@ export function warnings(steps) {
           ? `Step ${i + 1} is scored but shorter than ${WINDOW_S} s: it gives no window.`
           : `Step ${i + 1} is scored but not a multiple of ${WINDOW_S} s: the last ${s.s % WINDOW_S} s give no window.`,
       );
+  for (const [i, s] of steps.entries()) {
+    if (!s.read || !validLength(s.s)) continue;
+    const r = rate(read, s.s);
+    const needs = `Step ${i + 1}: the reading text needs`;
+    if (r > RATE_MAX)
+      out.push(
+        `${needs} ${r > 20 ? "over 20" : r.toFixed(1)} syllables a second (more than ${RATE_MAX}): lengthen the step.`,
+      );
+    else if (r < RATE_MIN)
+      out.push(
+        `${needs} only ${r.toFixed(1)} syllables a second (less than ${RATE_MIN}): shorten the step.`,
+      );
+  }
   if (steps.length && !steps.some((s) => s.scored)) out.push("No step is scored.");
   return out;
 }
@@ -243,12 +264,12 @@ export const diskMB = (s) => Math.round((s * MB_PER_S) / 10) * 10;
 // ------------------------------------------------------------ starting, and following a run
 
 /**
- * The `steps` of the start command, or null for the untouched Full study, which the hub runs from
- * its own table.
+ * The `steps` of the start command, with `text` in every read step; null for the untouched Full
+ * study with the default text, which the hub runs from its own table.
  */
-export function startSteps(store) {
-  if (!store.draft && store.selected === FULL) return null;
-  return current(store).steps.map(({ read, ...s }) => (read ? { ...s, read: READ } : s));
+export function startSteps(store, text = READ) {
+  if (!store.draft && store.selected === FULL && text === READ) return null;
+  return current(store).steps.map(({ read, ...s }) => (read ? { ...s, read: text } : s));
 }
 
 /** The plan's name as study.json records it. */
@@ -258,7 +279,7 @@ export function planName(store) {
 }
 
 /** Plan steps as the page draws them (the hub names an unnamed step "Step n"). */
-export const view = (steps) =>
+export const view = (steps, text = READ) =>
   steps.map((s, i) => {
     const name = s.name || `Step ${i + 1}`;
     const known = STUDY_STEPS.find((k) => k.name === name && k.condition === s.condition);
@@ -269,7 +290,7 @@ export const view = (steps) =>
       s: validLength(s.s) ? s.s : null,
       scored: s.scored,
       text: s.text,
-      read: s.read ? READ : undefined,
+      read: s.read ? text : undefined,
     };
   });
 
@@ -288,3 +309,30 @@ export function matchPlan(st, plans) {
     }) ?? null
   );
 }
+
+// ------------------------------------------------------------ whose turn each text is
+
+const volunteer = (code) => code.trim().toLowerCase();
+
+/** Map of volunteer code to attempts with a reading, from its saved text. */
+export function parseReads(text) {
+  let v;
+  try {
+    v = JSON.parse(text ?? "null");
+  } catch {
+    return new Map();
+  }
+  if (!isObject(v) || v.v !== 1 || !isObject(v.counts)) return new Map();
+  return new Map(Object.entries(v.counts).filter(([, n]) => Number.isInteger(n) && n > 0));
+}
+
+export const readsText = (reads) => JSON.stringify({ v: 1, counts: Object.fromEntries(reads) });
+
+/** Index into PASSAGES of this person's next text. */
+export const nextRead = (reads, code) => nextPassage(reads.get(volunteer(code)) ?? 0);
+
+/** One more accepted attempt of this person. */
+export const countRead = (reads, code) =>
+  new Map(reads).set(volunteer(code), (reads.get(volunteer(code)) ?? 0) + 1);
+
+export const readLabel = (i) => `Text ${i + 1}: ${PASSAGES[i].name}`;

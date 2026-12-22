@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { STUDY_STEPS, studySteps } from "./common.js";
 import * as P from "./plans.js";
+import { PASSAGES } from "./reading.js";
 
 const rust = readFileSync(new URL("../src/study.rs", import.meta.url), "utf8").replaceAll(
   "\r\n",
@@ -15,6 +16,7 @@ test("the read passage, the table and the tags are the hub's", () => {
   // a Rust `\` at a line end drops the newline and the indent
   const read = rust.match(/pub const READ_VI: &str = "([\s\S]*?)";/)[1].replace(/\\\n\s*/g, "");
   assert.equal(P.READ, read);
+  assert.equal(P.READ, PASSAGES[0].text);
   const table = rust.match(/pub fn default_steps\(\)[\s\S]*?\n}/)[0];
   const rows = [
     ...table.matchAll(
@@ -136,6 +138,47 @@ test("the hub's limits, in words", () => {
   for (const s of [0, 3601, 1.5, null, -3]) assert.match(bad("s", s), /1 to 3600/, String(s));
   for (const s of [1, 3600]) assert.equal(bad("s", s), null);
   assert.equal(bad("name", ""), null);
+});
+
+test("the chosen text goes into every read step", () => {
+  const other = PASSAGES[2].text;
+  const full = P.startSteps(P.emptyStore(), other);
+  assert.equal(full.length, 6);
+  assert.equal(full[5].read, other);
+  assert.equal(P.startSteps(P.emptyStore(), PASSAGES[0].text), null);
+  const two = P.edit(P.emptyStore(), P.setField(FULL.steps, 1, "read", true));
+  assert.deepEqual(
+    P.startSteps(two, other).map((s) => s.read === other),
+    [false, true, false, false, false, true],
+  );
+  assert.equal(P.view(FULL.steps, other)[5].read, other);
+  assert.equal(P.hasRead(FULL.steps), true);
+  assert.equal(P.hasRead(BASIC.steps), false);
+});
+
+test("each person gets the texts in turn", () => {
+  let reads = P.parseReads(null);
+  assert.equal(P.nextRead(reads, "V03"), 0);
+  reads = P.countRead(reads, " v03 ");
+  assert.equal(P.nextRead(reads, "V03"), 1);
+  assert.equal(P.nextRead(reads, "V04"), 0);
+  for (let i = 0; i < 5; i++) reads = P.countRead(reads, "V03");
+  assert.equal(P.nextRead(reads, "v03"), 0);
+  assert.equal(P.nextRead(P.countRead(reads, "__proto__"), "__proto__"), 1);
+  assert.equal(P.nextRead(reads, "constructor"), 0);
+  assert.deepEqual(P.parseReads(P.readsText(reads)), reads);
+  for (const bad of ["", "{", "[]", '{"v":2,"counts":{"a":1}}', '{"v":1}'])
+    assert.equal(P.parseReads(bad).size, 0, bad);
+  assert.equal(P.parseReads('{"v":1,"counts":{"a":"2","b":-1,"c":2}}').size, 1);
+  assert.equal(P.readLabel(1), "Text 2: Thư viện");
+});
+
+test("a reading too fast or too slow is warned about", () => {
+  const w = (s) => P.warnings(P.setField(FULL.steps, 5, "s", s)).join(" ");
+  for (const s of [27, 30, 36]) assert.doesNotMatch(w(s), /syllables/, String(s));
+  assert.match(w(20), /more than 4\.5/);
+  assert.match(w(3), /over 20/);
+  assert.match(w(60), /less than 2/);
 });
 
 test("warnings do not block", () => {

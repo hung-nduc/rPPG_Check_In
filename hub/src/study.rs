@@ -107,12 +107,12 @@ pub fn default_steps() -> Vec<Step> {
 }
 
 /// Neutral Vietnamese passage for the movement check: plain facts, nothing to laugh or react
-/// at, about 30 s read aloud at a calm pace.
-pub const READ_VI: &str = "Hà Nội có bốn mùa rõ rệt. Mùa xuân thường có mưa phùn nhẹ và độ ẩm cao. \
-Mùa hè kéo dài từ tháng năm đến tháng tám, trời nắng và nóng. ↻ Mùa thu bắt đầu vào khoảng \
-tháng chín, trời trong và có gió nhẹ. Mùa đông lạnh và khô, ban đêm có khi dưới mười lăm độ. ↻ \
-Nhiều người đi làm bằng xe máy, một số người đi xe buýt hoặc tàu điện. Thư viện thành phố mở \
-cửa từ bảy giờ sáng đến năm giờ chiều, trừ ngày thứ hai. ↻";
+/// at, about 30 s read aloud at a calm pace. It is the first of the texts in `hub/web/reading.js`,
+/// from which the Experiments page sends a different one for each attempt.
+pub const READ_VI: &str = "Hà Nội có bốn mùa rõ rệt. Mùa xuân thường có mưa phùn nhẹ và độ ẩm \
+cao. ↻ Mùa hè trời nắng và nóng, đôi khi có mưa rào vào buổi chiều. Mùa thu trời trong và có gió \
+nhẹ. ↻ Mùa đông lạnh và khô, ban đêm nhiệt độ xuống thấp. Vào mùa này, nhiều người mặc áo ấm khi \
+ra đường. ↻";
 
 impl Step {
     fn with_read(mut self, read: &str) -> Self {
@@ -443,6 +443,8 @@ impl Study {
             "text": cur.text,
             "read": cur.read,
             "step_left_s": (self.step_left_ms() + 999) / 1000,
+            // for the paced reading, which follows the step's clock between messages
+            "step_left_ms": self.step_left_ms(),
             "elapsed_s": self.elapsed_ms / 1000,
             "total_s": total,
             "scores": self.scores_json(),

@@ -534,9 +534,19 @@ The protocol is the one of docs/session-checklist.md, 8:00 of recording:
 | 6 | Talk and turn the head | `movement_check` | 0:30 | no | Read the text aloud; at each ↻ turn your head slowly left, then right |
 
 `exercise` joins the condition list of `rppg/ctrl/session`. Step 6 also has `read`, a neutral
-Vietnamese passage of about 30 s read aloud (Hà Nội's seasons, transport, library hours: plain
-facts, nothing to laugh at) with three `↻` marks for the head turns; the text is `READ_VI` in
-`hub/src/study.rs`. A step in `steps` may carry its own `read`.
+Vietnamese passage of about 30 s read aloud (plain facts, nothing to laugh at) with three `↻`
+marks for the head turns. A step in `steps` may carry its own `read`.
+
+There are six such texts (`PASSAGES` in `hub/web/reading.js`). The default, `READ_VI` in
+`hub/src/study.rs`, is the first. The Experiments page gives each volunteer code another one at
+every attempt, sends it as `read` and records its name as `volunteer.read_text`. The movement step
+is not scored, so different texts do not affect the scores.
+
+The kiosk puts a box on one word at a time. Each space-separated word (one syllable) gets the same
+time, a comma adds 0.25 s, a full stop 0.45 s and a `↻` takes 2.5 s; 1 s is left before the first
+word and 0.5 s at the end. The word time is what remains of the step's length, about 3.5 syllables
+a second in 30 s. The position follows `plan` and `step_left_ms` (without them: `step_left_s`, or
+no box when the length is unknown).
 
 ```json
 {"cmd":"start","session":"20261230_V03","volunteer":{"code":"V03","skin_type":"IV","lux":312,"fit3_note":"watch 09:41:05 = laptop 09:41:07","consent":true},"steps":[{"name":"Sync tap","condition":"still_lit","s":30,"scored":false,"text":"Tap the finger sensor once in front of the camera"}]}
@@ -558,7 +568,7 @@ facts, nothing to laugh at) with three `↻` marks for the head turns; the text 
 - State on `rppg/hub/study`:
 
 ```json
-{"t":1767071234000,"state":"running","session":"20261230_V03","code":"V03","step":3,"steps":6,"name":"Lamp off, still","condition":"still_dim","text":"Lamp off: keep still","read":null,"step_left_s":54,"elapsed_s":216,"total_s":480,"scores":{"still_lit":{"windows":8,"good":8,"mean_abs_err":0.8},"still_dim":{"windows":4,"good":3,"mean_abs_err":2.1}},"next":null}
+{"t":1767071234000,"state":"running","session":"20261230_V03","code":"V03","step":3,"steps":6,"name":"Lamp off, still","condition":"still_dim","text":"Lamp off: keep still","read":null,"step_left_s":54,"step_left_ms":53420,"elapsed_s":216,"total_s":480,"scores":{"still_lit":{"windows":8,"good":8,"mean_abs_err":0.8},"still_dim":{"windows":4,"good":3,"mean_abs_err":2.1}},"next":null}
 ```
 
 `state` is `running`, `paused`, `done` or `stopped`. `next` names the coming step during the last 5 s of a step (`{"name":"Squats","text":"Stand up and do squats until the timer ends","in_s":4}`), else null; the kiosk shows it as a "get ready" banner. `scores` is a live check, not the report's

@@ -241,16 +241,20 @@
               </select>
             </label>
             <label>Room light, lux<input id="lux" type="number" min="0" placeholder="312" /></label>
+            <label>Session name<input id="session" autocomplete="off" /></label>
             <label class="span2"
               >Fit 3 clock against laptop clock<input
                 id="fit3"
                 placeholder="watch 09:41:05 = laptop 09:41:07"
                 autocomplete="off"
             /></label>
-            <label>Session name<input id="session" autocomplete="off" /></label>
             <label
               >Light used
               <select id="light"></select>
+            </label>
+            <label id="readField" hidden
+              >Reading text
+              <select id="read"></select>
             </label>
             <p class="note span2">
               Set the light first, then lock exposure once. Do not unlock during the recording.
@@ -469,6 +473,7 @@
         studySteps,
       } from "./common.js";
       import * as P from "./plans.js";
+      import { PASSAGES } from "./reading.js";
 
       const { mqtt, config } = await connectBroker();
       const REPLAYS = ["base", "q70", "q50", "l2", "l3", "fps15"];
@@ -531,6 +536,7 @@
         c.checked = !!form.manual[c.dataset.manual];
       $("code").oninput = () => {
         form.code = $("code").value.trim();
+        $("read").value = ""; // a text picked by hand was for the person before
         if (!form.sessionEdited) $("session").value = todayName() + form.code;
         form.session = $("session").value;
         save();
@@ -553,6 +559,33 @@
         save();
       };
       $("consent").onchange = refresh;
+
+      // ---------------------------------------------------------------- the reading text
+      let reads = P.parseReads(store.get(P.READS_KEY));
+      let pending = null; // the start waiting for the hub's answer: {code, session, text}
+      $("read").append(new Option("", ""));
+      PASSAGES.forEach((p, i) => $("read").append(new Option(P.readLabel(i), String(i))));
+      $("read").onchange = () => refresh();
+      /** The text a start would send, as an index into PASSAGES. */
+      const chosenRead = () =>
+        $("read").value === "" ? P.nextRead(reads, $("code").value) : Number($("read").value);
+      function showReading() {
+        $("readField").hidden = !P.hasRead(P.current(plans).steps);
+        $("read").disabled = isActive();
+        const next = `Next one for this person (${P.readLabel(P.nextRead(reads, $("code").value))})`;
+        // set only on a change, so an open menu is left alone
+        if ($("read").options[0].text !== next) $("read").options[0].text = next;
+      }
+      /** The hub took the pending start: this person has had that text. */
+      function started() {
+        if (!pending.text) return;
+        reads = P.countRead(P.parseReads(store.get(P.READS_KEY)), pending.code);
+        store.set(P.READS_KEY, P.readsText(reads));
+        // the state leaves the passage out until its step: keep it for the table
+        form.runRead = { session: pending.session, text: pending.text };
+        save();
+        $("read").value = "";
+      }
       for (const c of document.querySelectorAll("[data-manual]"))
         c.onchange = () => {
           form.manual[c.dataset.manual] = c.checked;
@@ -689,8 +722,15 @@
       };
       $("start").onclick = () => {
         const session = $("session").value.trim();
-        const steps = P.startSteps(plans);
+        const reading = P.hasRead(P.current(plans).steps);
+        const passage = PASSAGES[chosenRead()];
+        const steps = P.startSteps(plans, passage.text);
         const name = P.planName(plans);
+        pending = {
+          code: $("code").value,
+          session,
+          text: reading ? passage.text : null,
+        };
         ctrl("start", {
           session,
           ...(steps && { steps }),
@@ -702,6 +742,7 @@
             consent: $("consent").checked,
             light: $("light").value,
             plan: name,
+            ...(reading && { read_text: passage.name }),
           },
         });
       };
@@ -743,6 +784,11 @@
               a.ok,
               `${a.cmd}: ${a.ok ? "ok" : "refused"}, ${a.msg} (${time(a.t ?? Date.now())})`,
             );
+          if (a.cmd === "study.start" && pending) {
+            if (a.ok) started();
+            pending = null;
+            refresh();
+          }
         },
         1,
       );
@@ -755,12 +801,16 @@
       /** {name, steps as drawn} of the run on screen, else of the plan in the menu. */
       function shownPlan() {
         const p = P.current(plans);
-        if (!showsRun()) return { name: p.name, steps: P.view(p.steps) };
+        if (!showsRun())
+          return { name: p.name, steps: P.view(p.steps, PASSAGES[chosenRead()].text) };
         const match = P.matchPlan(study, [p, ...P.BUILT_IN, ...plans.plans]);
         if (learned.session !== study.session) learned = { session: study.session, seen: {} };
+        const sent = form.runRead?.session === study.session ? form.runRead.text : undefined;
+        const steps = match ? P.view(match.steps) : studySteps(study, learned.seen);
         return {
           name: study.plan?.name ?? match?.name ?? "No name",
-          steps: match ? P.view(match.steps) : studySteps(study, learned.seen),
+          // a run started elsewhere: its text is known only while its step runs
+          steps: steps.map((s) => (s.read ? { ...s, read: sent } : s)),
         };
       }
 
@@ -807,7 +857,9 @@
                 : "Saved in this browser";
         const bad = active ? null : P.problem(p.steps);
         $("planProblem").textContent = bad ?? "";
-        $("planWarn").textContent = active ? "" : P.warnings(p.steps).join(" ");
+        $("planWarn").textContent = active
+          ? ""
+          : P.warnings(p.steps, PASSAGES[chosenRead()].text).join(" ");
         $("planWarn").hidden = !$("planWarn").textContent;
       }
       function touchPlan() {
@@ -1138,6 +1190,7 @@
           `cd analysis; uv run python -m rppg_ref ..\\hub\\data\\sessions\\${target || "<name>"}`;
         $("replay").disabled = !target || isActive();
         const shown = shownPlan();
+        showReading();
         showPlanBar(shown);
         showChecks();
         showProtocol(shown);
