@@ -675,7 +675,7 @@ except where the table says loopback.
 | `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | local (an unpaired Display sets itself up): loopback, or the TLS port; 403 from other addresses on the plain port |
 | `GET /api/display/status` | local, or Management; 401 otherwise |
 | `POST /api/display/leave` | Display (paired); also Management, which has nothing to leave |
-| `GET /api/displays`, `POST /api/displays/lookup`, `POST /api/displays/approve`, `POST /api/displays/<id>/setup`, `DELETE /api/displays/<id>` | Management |
+| `GET /api/displays`, `POST /api/displays/lookup`, `POST /api/displays/approve`, `POST /api/displays/<id>/setup`, `DELETE /api/displays/<id>`, `DELETE /api/displays` | Management |
 | `POST /api/login`, `POST /api/logout` | anyone (login is rate limited per address) |
 | `/admin`, `/experiments`, `/signal`, `/system`, `/display-preview` (the Display screen in a frame) | Management |
 | `GET /api/devices`, `DELETE /api/devices/<id>` | Management |
@@ -841,7 +841,8 @@ c) `status` says `"state":"none"`, which is what a removed display gets
 (`DELETE /api/displays/<id>`, which revokes the token and also clears `setup_pending`; the answer
 also clears the stale cookie). A removed display still knows its hub, so the page goes to
 `/display-setup?hub=self` and shows a new code at once; it can be paired again from Management
-without a controller. a) and b) go to the plain `/display-setup` (choose a hub).
+without a controller. `DELETE /api/displays` (Management's "Clear all") does this to every display
+and also empties the list: `{"ok":true,"cleared":2}`. a) and b) go to the plain `/display-setup` (choose a hub).
 `GET /api/displays` (Management) lists `[{"id":"k3","name":...,"address":...,"created_ms":...,
 "last_seen_ms":...,"revoked":false,"setup_pending":false,"online":true}]` (`online` = heard from in the
 last 15 s). A paired display that opens `/display-setup` is offered "Open the kiosk" and "Pair

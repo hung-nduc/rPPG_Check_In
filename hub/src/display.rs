@@ -278,6 +278,13 @@ impl Devices {
         Ok(db.execute("UPDATE displays SET revoked = 1 WHERE revoked = 0", [])?)
     }
 
+    /// Management's "Clear all": deletes every row, paired or removed, so all tokens stop working
+    /// and the list is empty; returns how many. Ids are not used again (AUTOINCREMENT).
+    pub fn displays_clear(&self) -> Result<usize> {
+        let db = self.db.lock().unwrap();
+        Ok(db.execute("DELETE FROM displays", [])?)
+    }
+
     pub fn display_add(&self, name: &str, address: &str, token: &str, now_ms: i64) -> Result<i64> {
         let db = self.db.lock().unwrap();
         db.execute(
@@ -578,6 +585,11 @@ mod tests {
         assert_eq!(d.displays_revoke_all().unwrap(), 2);
         assert_eq!(d.displays_revoke_all().unwrap(), 0, "already removed");
         assert!(d.display_get("tok-a").is_none_or(|(_, _, revoked)| revoked));
+        let c = d.display_add("Display C", "127.0.0.1", "tok-c", 3).unwrap();
+        assert_eq!(d.displays_clear().unwrap(), 3, "removed rows go too");
+        assert!(d.display_get("tok-c").is_none() && d.display_list().is_empty());
+        let e = d.display_add("Display E", "127.0.0.1", "tok-e", 4).unwrap();
+        assert!(e > c, "an id is never used again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -36,7 +36,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/display/request", post(request))
         .route("/api/display/status", get(status))
         .route("/api/display/leave", post(leave))
-        .route("/api/displays", get(list))
+        .route("/api/displays", get(list).delete(clear))
         .route("/api/displays/lookup", post(lookup))
         .route("/api/displays/approve", post(approve))
         .route("/api/displays/{id}", delete(remove))
@@ -489,6 +489,34 @@ async fn remove(
     }
     app.log(Level::Info, format!("display {id} removed"));
     Json(json!({"ok": true})).into_response()
+}
+
+/// "Clear all": unpairs every display and empties the list. Each screen notices at its next status
+/// poll and shows a new code.
+async fn clear(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = admin(&app, addr, &headers) {
+        return r;
+    }
+    let Some(cfg) = app.sec.cfg() else {
+        return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
+    };
+    match cfg.devices.displays_clear() {
+        Ok(n) => {
+            app.log(Level::Info, format!("all displays cleared ({n})"));
+            Json(json!({"ok": true, "cleared": n})).into_response()
+        }
+        Err(e) => {
+            app.log(Level::Error, format!("clearing the displays failed: {e}"));
+            err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "could not clear the displays",
+            )
+        }
+    }
 }
 
 /// "Return to setup": the display's page sees it on its next status poll and leaves.

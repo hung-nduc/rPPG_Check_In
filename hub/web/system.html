@@ -396,6 +396,7 @@
         </p>
         <div class="row" id="dispIdle" style="margin-bottom: 8px">
           <button class="primary" id="dispAdd">Add a display</button>
+          <button id="dispClear" hidden>Clear all</button>
         </div>
         <div id="dispAsk" hidden style="margin-bottom: 8px">
           <div class="row" style="gap: 8px; align-items: center">
@@ -642,7 +643,7 @@
             const rm = document.createElement("button");
             rm.textContent = "Remove";
             rm.onclick = async () => {
-              if (!confirm(`Remove ${d.name}? Its screen goes back to the setup page.`)) return;
+              if (!confirm(`Remove ${d.name}? Its screen then shows a new pairing code.`)) return;
               try {
                 await api("DELETE", `/api/displays/${encodeURIComponent(d.id)}`);
                 dispErr("");
@@ -656,7 +657,18 @@
         }
         $("dispTable").hidden = !list?.length;
         $("dispEmpty").hidden = !!list?.length;
+        $("dispClear").hidden = !list?.length;
       }
+      $("dispClear").onclick = async () => {
+        if (!confirm("Unpair every display and empty this list? Each screen then shows a new pairing code.")) return;
+        try {
+          await api("DELETE", "/api/displays");
+          dispErr("");
+        } catch (e) {
+          dispErr(`Could not clear the displays (${e.message}).`);
+        }
+        loadDisplays();
+      };
       const dispReset = () => {
         $("dispAsk").hidden = true;
         $("dispIdle").hidden = false;

@@ -13,7 +13,7 @@
 //! | `GET /api/display/hubs`, `POST /api/display/request`, `/rescan` | `Loopback` (this machine or the TLS port): an unpaired Display sets itself up |
 //! | `GET /api/display/status` | this machine, the TLS port, or an admin session |
 //! | `POST /api/display/leave` | `Display` |
-//! | `GET /api/displays`, `POST /api/displays/lookup`, `/approve`, `/{id}/setup`, `DELETE /api/displays/{id}` | `Admin` |
+//! | `GET /api/displays`, `POST /api/displays/lookup`, `/approve`, `/{id}/setup`, `DELETE /api/displays/{id}`, `DELETE /api/displays` (all) | `Admin` |
 //! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/admin`, `/experiments`, `/signal`, `/system`, `/display-preview` | `Admin` |
 //! | `POST /api/pair` | the phone, with the pairing code, on the TLS port only |
 //! | `/ingest` | paired phone token; loopback on the plain port (fake phone, tests) |

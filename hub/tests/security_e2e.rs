@@ -581,7 +581,7 @@ async fn qr_and_stats_while_open() {
 
 /// (`/api/broker` is not here: it also answers a paired Display. The two POSTs with a body,
 /// `/api/displays/lookup` and `/approve`, are checked in `display_pairing_needs_management`.)
-const ADMIN_APIS: [(&str, &str); 11] = [
+const ADMIN_APIS: [(&str, &str); 12] = [
     ("GET", "/api/devices"),
     ("POST", "/api/pair/open"),
     ("POST", "/api/pair/close"),
@@ -592,6 +592,7 @@ const ADMIN_APIS: [(&str, &str); 11] = [
     ("DELETE", "/api/tech-pin"),
     ("GET", "/api/displays"),
     ("DELETE", "/api/displays/k1"),
+    ("DELETE", "/api/displays"),
     ("POST", "/api/displays/k1/setup"),
 ];
 
@@ -1528,6 +1529,32 @@ async fn display_pairing_flow() {
     );
     let l = adm(&h, "GET", "/api/displays").await.json();
     assert_eq!(l[1]["revoked"], true);
+
+    // Clear all: a paired display loses its token, and removed ones leave the list
+    let dc = pair_display(&h).await;
+    let status = |c: String| async move {
+        let r = plain(
+            LOOP,
+            p,
+            "GET",
+            "/api/display/status",
+            &[("Cookie", &c)],
+            None,
+        )
+        .await;
+        r.json()["state"].clone()
+    };
+    assert_eq!(status(dc.clone()).await, "paired");
+    let n = adm(&h, "GET", "/api/displays")
+        .await
+        .json()
+        .as_array()
+        .unwrap()
+        .len();
+    let r = adm(&h, "DELETE", "/api/displays").await;
+    assert_eq!((r.status, r.json()["cleared"].clone()), (200, json!(n)));
+    assert_eq!(adm(&h, "GET", "/api/displays").await.json(), json!([]));
+    assert_eq!(status(dc).await, "none");
 }
 
 /// Only Management approves: not an anonymous caller, not a paired display, not a peer. Five wrong
