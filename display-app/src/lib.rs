@@ -14,8 +14,10 @@
 //! The display token never reaches the webview: the proxy takes the hub's `rppg_display` cookie,
 //! keeps it in `display-token` in the app's data directory and adds it to its requests.
 //! Anything that sends the screen back to `/display-setup` ("return to setup": held B, Management's
-//! "Return to setup", Remove) ends in the app's own hub choice (see `picker::nav`).
+//! "Return to setup") ends in the app's own hub choice (see `picker::nav`). A display that
+//! Management removed keeps its hub and asks it for a new code.
 
+pub mod pad;
 pub mod picker;
 
 use std::path::PathBuf;
@@ -314,6 +316,16 @@ pub fn run() {
         ])
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
+            // before the window: the web engine reads controller mappings when it first looks
+            #[cfg(target_os = "linux")]
+            if let Err(e) = app
+                .path()
+                .config_dir()
+                .map_err(std::io::Error::other)
+                .and_then(|d| pad::install(&d))
+            {
+                eprintln!("controller mapping not written: {e}");
+            }
             let cfg = HubConfig::load(&dir);
             let opts = Options {
                 keep_cookie: Some(KeepCookie {

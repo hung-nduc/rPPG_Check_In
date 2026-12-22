@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  DEAD,
   FIRST_MS,
   HOLD_MS,
   REPEAT_MS,
@@ -21,13 +20,11 @@ const pad = (pressed = [], axes = [0, 0]) => ({
   axes,
 });
 
-test("snapshot reads the D-pad, the left stick, A, B, Start and Back", () => {
+test("snapshot reads the D-pad, A, B, Start and Back", () => {
   assert.deepEqual(snapshot(pad([12])), { up: true, down: false, a: false, b: false, back: false, start: false });
   assert.equal(snapshot(pad([13])).down, true);
-  assert.equal(snapshot(pad([], [0, -0.9])).up, true);
-  assert.equal(snapshot(pad([], [0, 0.9])).down, true);
-  assert.equal(snapshot(pad([], [0, DEAD])).down, false, "the dead zone is not a push");
-  assert.equal(snapshot(pad([], [0.9, 0])).up, false, "sideways is nothing");
+  assert.deepEqual(snapshot(pad([], [0, -1])), snapshot(pad()), "the stick does nothing");
+  assert.deepEqual(snapshot(pad([], [0, 1])), snapshot(pad()), "the stick does nothing");
   const s = snapshot(pad([0, 1, 8, 9]));
   assert.deepEqual([s.a, s.b, s.back, s.start], [true, true, true, true]);
   assert.deepEqual(snapshot(null), snapshot(pad()));

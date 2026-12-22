@@ -177,7 +177,7 @@ The hub only gives the kiosk page to a screen it has paired (PROTOCOL 15.8, docs
    above).
 2. On the screen, with the game controller: **press any button once** (a controller is shown to
    a page only after that; the line at the bottom says "Controller: ..." when it did).
-   **D-pad or left stick up/down** moves, **A** chooses, **B** goes back. Choose the entry
+   **D-pad up/down** moves (the sticks do nothing), **A** chooses, **B** goes back. Choose the entry
    marked **This machine** (hubs on other machines can be chosen too: the app pins their
    certificate the same way). The keyboard arrows, Enter and Escape and a touch work the same.
    The next screen shows the hub's fingerprint (`f7ed 46fc`): compare it with Management's System
@@ -198,8 +198,8 @@ once; five wrong codes in Management block lookups for a minute.
 Check on the kiosk with the controller (not done yet, nothing was run there):
 
 - After install, the first boot lands in **Choose the hub**, not the heart-rate page.
-- The focus ring is visible from a metre away at 1024x768, D-pad and stick both move it, A
-  chooses, B on the code screen goes back to the list, and holding the stick does not skip items.
+- The focus ring is visible from a metre away at 1024x768, the D-pad moves it, A
+  chooses, B on the code screen goes back to the list, and holding the D-pad does not skip items.
 - The code and fingerprint are readable, and after Approve the screen goes to the kiosk by itself.
 - Reboot the kiosk PC: it comes back on the kiosk page, not on setup (the token file
   `~kiosk/.local/share/vn.hust.rppg.display/display-token` survived; with the Chromium fallback,

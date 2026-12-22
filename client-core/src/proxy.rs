@@ -113,10 +113,13 @@ fn is_page_load(h: &axum::http::HeaderMap) -> bool {
 }
 
 /// A page that only moves the window to `path` (no data, no hub content).
-fn lost_key_page(path: &str) -> Response {
-    let p = serde_json::to_string(path).unwrap_or_else(|_| "\"/\"".into());
+fn move_page(path: &str) -> Response {
+    // `<` escaped, so no path can close the script element
+    let p = serde_json::to_string(path)
+        .unwrap_or_else(|_| "\"/\"".into())
+        .replace('<', "\\u003c");
     let body = format!(
-        "<!doctype html><meta charset=\"utf-8\"><title>Reconnecting</title>\
+        "<!doctype html><meta charset=\"utf-8\"><title>Connecting</title>\
          <body style=\"background:#000\"><script>location.replace({p});</script></body>"
     );
     (
@@ -562,7 +565,7 @@ async fn handle(
         if let Some(path) = &st.opts.lost_key_path
             && is_page_load(req.headers())
         {
-            return lost_key_page(path);
+            return move_page(path);
         }
         return text(StatusCode::FORBIDDEN, "forbidden: not started by the app");
     }
@@ -625,21 +628,19 @@ fn start(st: &Inner, query: Option<&str>) -> Response {
     }
     let next = query_param(query, "next").unwrap_or_default();
     let next = rewrite::safe_next(&next);
-    (
-        StatusCode::SEE_OTHER,
-        [
-            (header::LOCATION, next.to_string()),
-            (header::CACHE_CONTROL, "no-store".into()),
-            (
-                header::SET_COOKIE,
-                format!(
-                    "{APP_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
-                    st.secret
-                ),
-            ),
-        ],
-    )
-        .into_response()
+    // A page that moves on by itself, not a redirect: WebKit counts a redirect as part of the
+    // navigation that started it, and one from the app's own page (tauri://) is cross-site, so the
+    // SameSite=Strict key set here would be missing on the redirected request.
+    let mut r = move_page(next);
+    let key = format!(
+        "{APP_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
+        st.secret
+    );
+    r.headers_mut().insert(
+        header::SET_COOKIE,
+        key.parse().expect("a hex secret is a valid header"),
+    );
+    r
 }
 
 fn hub_origin(hub: &HubConfig) -> String {
@@ -1132,12 +1133,11 @@ mod tests {
     async fn started(p: &Proxy) -> String {
         let url = p.start_url("/system");
         let path = url.split_once(&p.origin()).unwrap().1.to_string();
-        let (status, head, _) = get(p.port, "GET", &path, &[], "").await;
-        assert_eq!(status, 303, "{head}");
-        assert!(
-            head.to_ascii_lowercase().contains("location: /system"),
-            "{head}"
-        );
+        let (status, head, body) = get(p.port, "GET", &path, &[], "").await;
+        // a page, not a redirect: WebKit would drop the Strict key on a redirect from tauri://
+        assert_eq!(status, 200, "{head}");
+        assert!(!head.to_ascii_lowercase().contains("location:"), "{head}");
+        assert!(body.contains("location.replace(\"/system\")"), "{body}");
         let c = head
             .lines()
             .find(|l| l.to_ascii_lowercase().starts_with("set-cookie: rppg_app="))
@@ -1303,12 +1303,9 @@ mod tests {
         // the start URL works once, and an off-site `next` becomes /system
         let url = p.start_url("//evil.example");
         let path = url.split_once(&p.origin()).unwrap().1.to_string();
-        let (s, head, _) = get(p.port, "GET", &path, &[], "").await;
-        assert_eq!(s, 303);
-        assert!(
-            head.to_ascii_lowercase().contains("location: /system"),
-            "{head}"
-        );
+        let (s, _, body) = get(p.port, "GET", &path, &[], "").await;
+        assert_eq!(s, 200);
+        assert!(body.contains("location.replace(\"/system\")"), "{body}");
         assert_eq!(
             get(p.port, "GET", &path, &[], "").await.0,
             403,

@@ -853,7 +853,7 @@ again" (which leaves).
 
 | Input | Setup page | Kiosk page |
 | --- | --- | --- |
-| D-pad up or down, left stick up or down | move the focus (first repeat after 0.4 s, then every 0.14 s) | |
+| D-pad up or down (the sticks do nothing) | move the focus (first repeat after 0.4 s, then every 0.14 s) | |
 | A (button 0) | choose | |
 | B (button 1) | back (from the code screen to the list) | held 5 s: return to setup |
 | Start + Back (buttons 9 + 8) | | held 5 s: return to setup |

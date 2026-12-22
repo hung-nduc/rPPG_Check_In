@@ -20,7 +20,8 @@ window (full screen, no decorations, no pointer)
 1. **Choose the hub.** Hubs found by mDNS (`_rppg._tcp.local.`) with name, address and id. The app
    also probes `https://127.0.0.1:8443`: a hub with that certificate is marked **This machine** and
    is reached through `127.0.0.1`, so the hub's loopback-only rule for the camera picture still
-   holds. Controller (D-pad or stick, A, B), keyboard (arrows, Enter, Escape) or touch.
+   holds. Controller (D-pad, A, B; the app adds the 8BitDo Ultimate 2C's D-pad mapping to
+   `~/.config/libmanette/gamecontrollerdb`, see `src/pad.rs`), keyboard (arrows, Enter, Escape) or touch.
 2. **Compare the fingerprint.** The first 8 hex characters are shown large (`f7ed 46fc`), all 64
    in groups. The person compares them with Management's System page and chooses **They match**.
    The pin is stored in `hub.json`.

@@ -3,7 +3,7 @@
 // Only pure functions live here, so `node --test hub/web/display-nav.test.mjs` can check them.
 //
 // Controller bindings (the browser's "standard" mapping):
-//   D-pad up/down or left stick up/down   move
+//   D-pad up/down                         move (the sticks do nothing: they drift and overshoot)
 //   A (button 0)                          select
 //   B (button 1)                          back; held 5 s on the kiosk page: return to setup
 //   Start + Back/Select (buttons 9 + 8)   held 5 s on the kiosk page: return to setup
@@ -11,18 +11,15 @@
 /** The first repeat of a held direction comes after this, then every REPEAT_MS. */
 export const FIRST_MS = 400;
 export const REPEAT_MS = 140;
-/** Stick travel that counts as a push. */
-export const DEAD = 0.5;
 /** How long B (or Start + Back) is held on the kiosk page to go back to setup. */
 export const HOLD_MS = 5000;
 
 /** Reads one gamepad (or a plain object of the same shape) as a set of flags. */
 export function snapshot(gp) {
   const b = (i) => !!gp?.buttons?.[i]?.pressed;
-  const y = gp?.axes?.[1] ?? 0;
   return {
-    up: b(12) || y < -DEAD,
-    down: b(13) || y > DEAD,
+    up: b(12),
+    down: b(13),
     a: b(0),
     b: b(1),
     back: b(8),
