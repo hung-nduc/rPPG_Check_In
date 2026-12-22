@@ -1,7 +1,9 @@
 # Finger sensor (ESP32 + MAX30102): plan
 
 Written 2026-12-22. The finger sensor is the reference that the camera heart rate is compared
-with. Nothing here has run on the board yet, and the hub has no serial code yet. Numbers marked
+with. First flash on 2026-12-22: the
+sensor answers (`part_id=0x15`, `rev_id=0x03`) on GPIO21 and GPIO22, and one minute without a
+finger gave 247 lines, 0 damaged, 0 lost. The hub has no serial code yet. Numbers marked
 (U) are estimates or unverified.
 
 ## Recommendation
@@ -60,7 +62,8 @@ points to tune on the real board.
 | Reading | poll every 20 ms | simpler than the interrupt pin, no extra wire; 320 ms of slack |
 
 - **Sensor clock.** The sensor runs on its own oscillator: its ADC clock is 10.32 to 10.64 MHz,
-  about ±1.5 % [1]. The sample rate very likely follows it (U). Treating "100 Hz" as exact
+  about ±1.5 % [1]. The sample rate very likely follows it (U).
+  **Measured on our board: 103.3/s**, 3.3 % fast, so 70 bpm would read as about 68. Treating "100 Hz" as exact
   could then put 1 bpm of error into a 70 bpm reading. So the real sample period is fitted from
   the ESP32's time stamps, whose clock is within ±10 ppm [4].
 - **Finger contact.** No finger gives low, flat counts. Detect it from the infrared level with a
@@ -107,7 +110,7 @@ oximeter or a counted pulse.
 
 | Option | State on 2026-12-22 | Verdict |
 | --- | --- | --- |
-| `esp-hal` (no_std) [12] | 1.3.0, released 2026-12-08 | **used**, pinned to 1.2 as the `esp-generate` 2.0.0 template does |
+| `esp-hal` (no_std) [12] | 1.3.0, released 2026-12-08 | **used**. 1.2 builds but never reaches `main` with the 1.100 toolchain: its start-up code depends on `global_asm!` order (fixed in `xtensa-lx-rt` 0.24) |
 | `esp-idf-hal` (std) [13] | 0.48.0, 2026-11-23 | needs ESP-IDF, CMake, Python: much more setup, nothing gained over serial |
 | driver `max3010x` [14] | 0.2.0, 2024-12, not archived, MAX30102 only | usable, but it reads a full FIFO as empty when the pointers are equal |
 | driver `max30102` [15] | 0.1.1, 2026-08, hardly used | too new |
@@ -250,7 +253,7 @@ ssh -t <user>@<kiosk> '~/.local/bin/espflash monitor --port /dev/rppg-esp32 --no
 | # | Test | Pass |
 | --- | --- | --- |
 | 1 | Flash, read the start lines | `part_id=0x15`, no error line |
-| 2 | 10 min, finger on | 0 lost, 0 bad check sums, 2400 ± 25 lines, fitted rate 98 to 102/s |
+| 2 | 10 min, finger on | 0 lost, 0 bad check sums, about 2480 lines (103.3/s), fitted rate steady within 0.5/s |
 | 3 | No finger, then finger | level clearly different; no clipping at 262143 |
 | 4 | Timing: log `d` for 10 min, subtract the fitted line | 95th percentile of the rest under 20 ms, worst under 100 ms |
 | 5 | Sync tap, 5 taps | each offset within ±2 frames (67 ms), spread under 1 frame plus 10 ms |
@@ -281,7 +284,7 @@ Do 1 to 3 first: they show whether the sensor works, before any hub code.
 
 ## Open questions
 
-1. May the udev rule (needs `sudo`) and `espflash` go on the kiosk?
+1. Done: the udev rule and `espflash` are on the kiosk.
 2. Which pins did you wire SDA and SCL to, and which dev board is it?
 3. Is there a fingertip oximeter for test 6?
 4. Is raw-samples-only fine, replacing the "sensor's own heart rate" in PROTOCOL section 8?
