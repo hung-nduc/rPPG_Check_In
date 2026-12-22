@@ -675,6 +675,7 @@ async fn loopback_without_a_session_is_refused() {
         "/display-setup",
         "/display-nav.js",
         "/compare.js",
+        "/plans.js",
         "/common.js",
         "/mqtt-lite.js",
         "/base.css",

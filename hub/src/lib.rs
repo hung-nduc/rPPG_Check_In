@@ -360,6 +360,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             "/compare.js",
             get(|| async { asset("text/javascript", include_str!("../web/compare.js")) }),
         )
+        .route(
+            "/plans.js",
+            get(|| async { asset("text/javascript", include_str!("../web/plans.js")) }),
+        )
         .merge(pages)
         .route(
             "/diagnostics",

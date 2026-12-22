@@ -14,7 +14,7 @@ closed during a study without stopping it.
       facing the volunteer, on its charger.
 - [ ] Admin page, Devices: hub, phone and ESP32 online.
 - [ ] Admin page, Now: phone clock offset and RTT shown, phone fps near 30, "locked" shown
-      after the lamp is on. Enough free disk on the hub (about 520 MB per 8 min study at L1; a 60 s test took 62 MB).
+      after the lamp is on. Enough free disk on the hub (about 1.1 GB per 8 min study at L1, JPEG 95; a 2:30 test took 330 MB).
 - [ ] Settings: L1, JPEG q 95, 640×480, 30 fps, GPU, POS, master yes. Press Apply.
 - [ ] Finger sensor on the left index finger, forearm resting on the table. Admin page shows
       the finger heart rate.

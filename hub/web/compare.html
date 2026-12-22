@@ -99,7 +99,19 @@
       <section class="w12">
         <h2>Basic test <small>experiment A: 30 s to settle, then 2:00 still</small></h2>
         <div class="test">
-          <label>Who<input id="who" value="self" maxlength="20" autocomplete="off" /></label>
+          <label
+            >Who: use a code such as V03, not a name<input
+              id="who"
+              value="self"
+              maxlength="20"
+              autocomplete="off"
+          /></label>
+          <label
+            >Light used
+            <select id="light">
+              <option value="">Choose…</option>
+            </select>
+          </label>
           <label class="check"
             ><input type="checkbox" id="consent" />This person agrees to be recorded</label
           >
@@ -149,6 +161,7 @@
     <script type="module">
       import { $, fmt, clock, connectBroker, LineChart, STUDY_CONFIG } from "./common.js";
       import * as cmp from "./compare.js";
+      import { LIGHTS } from "./plans.js";
 
       // Experiment A's settings. kiosk_source "hub" makes `shown` the hub's own estimate.
       const CONFIG_A = {
@@ -172,6 +185,7 @@
       let study = null; // newest rppg/hub/study, with .at
       let run = loadRun(); // {session, state, score, rows: {n: row}, cam: [], fin: []}
       let before = null; // {session, due, good} of the last state message
+      let sent = null; // {session, light} of the last start; the state does not carry the light
 
       function loadRun() {
         try {
@@ -301,13 +315,16 @@
       }
       function showTest() {
         const other = active() && !mine();
-        $("start").disabled = !$("consent").checked || active();
+        const needs = [!$("consent").checked && "consent", !$("light").value && "the light used"]
+          .filter(Boolean)
+          .join(" and ");
+        $("start").disabled = !!needs || active();
         $("stop").disabled = !(active() && mine());
-        $("who").disabled = $("consent").disabled = active();
+        $("who").disabled = $("consent").disabled = $("light").disabled = active();
         $("hint").textContent = other
           ? `Another study is running (${study.session}). It has to end before a test can start.`
-          : !active() && !$("consent").checked
-            ? "Start needs consent."
+          : !active() && needs
+            ? `Start needs ${needs}.`
             : active() && Date.now() - study.at > 5000
               ? "No news from the hub for 5 s."
               : "";
@@ -359,7 +376,9 @@
           }
           body.append(tr);
         }
-        $("runName").textContent = run ? run.session : "";
+        $("runName").textContent = run
+          ? `${run.session}${run.light ? ` · light: ${run.light}` : ""}`
+          : "";
         $("refCmd").textContent =
           `cd analysis; uv run python -m rppg_ref ..\\hub\\data\\sessions\\${run?.session ?? "<name>"}`;
         if (!run) return;
@@ -388,17 +407,24 @@
         drawHr();
       }
 
-      $("consent").onchange = showTest;
+      for (const l of LIGHTS) $("light").append(new Option(l));
+      $("consent").onchange = $("light").onchange = showTest;
       $("start").onclick = () => {
         const who = $("who").value;
         // Study start takes the settings as they are (hub/src/study.rs), so publish them first.
         if (!config.publish(CONFIG_A)) return say(false, "Not connected to the broker.");
+        sent = { session: cmp.sessionName(new Date(), who), light: $("light").value };
         const ok = mqtt.publish(
           "rppg/ctrl/study",
           {
             cmd: "start",
-            session: cmp.sessionName(new Date(), who),
-            volunteer: { code: cmp.codeOf(who), consent: $("consent").checked },
+            session: sent.session,
+            volunteer: {
+              code: cmp.codeOf(who),
+              consent: $("consent").checked,
+              light: sent.light,
+              plan: "Basic (Compare)",
+            },
             steps: cmp.STEPS,
           },
           { qos: 1 },
@@ -447,7 +473,13 @@
           study = { ...JSON.parse(t), at: Date.now() };
           if (mine()) {
             if (run?.session !== study.session)
-              run = { session: study.session, rows: {}, cam: [], fin: [] };
+              run = {
+                session: study.session,
+                light: sent?.session === study.session ? sent.light : undefined,
+                rows: {},
+                cam: [],
+                fin: [],
+              };
             const row = cmp.takeRow(
               before?.session === study.session ? before : null,
               study,

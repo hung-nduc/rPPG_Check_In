@@ -17,6 +17,9 @@
       .two > section > h2 {
         margin: 0;
       }
+      .fields label {
+        align-content: start;
+      }
       .checks {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -163,6 +166,45 @@
         background: #1f3a2a;
         color: var(--ink);
       }
+      .plan {
+        display: flex;
+        flex-direction: row;
+        gap: var(--sp-2);
+        align-items: center;
+      }
+      #editor {
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-3);
+      }
+      #editor td {
+        padding: var(--sp-1);
+      }
+      #editor th {
+        padding: var(--sp-1);
+      }
+      #editor input:not([type="checkbox"]) {
+        width: 100%;
+      }
+      #editor .wName {
+        min-width: 180px;
+      }
+      #editor .wTag {
+        min-width: 150px;
+      }
+      #editor .wLen {
+        min-width: 80px;
+      }
+      #editor .wText {
+        width: 100%;
+        min-width: 280px;
+      }
+      #editor .btns {
+        flex-wrap: nowrap;
+      }
+      #editor .row .btns {
+        flex-wrap: wrap;
+      }
       @media (max-width: 1000px) {
         .two,
         .main2,
@@ -182,7 +224,11 @@
         <section>
           <h2>Volunteer</h2>
           <div class="fields">
-            <label>Code<input id="code" placeholder="V03" autocomplete="off" /></label>
+            <label
+              >Code<input id="code" placeholder="V03" autocomplete="off" /><span
+                >Use a code such as V03, not a name</span
+              ></label
+            >
             <label
               >Skin type (Fitzpatrick, self-chosen)
               <select id="skin">
@@ -202,6 +248,13 @@
                 autocomplete="off"
             /></label>
             <label>Session name<input id="session" autocomplete="off" /></label>
+            <label
+              >Light used
+              <select id="light"></select>
+            </label>
+            <p class="note span2">
+              Set the light first, then lock exposure once. Do not unlock during the recording.
+            </p>
           </div>
           <label class="check"
             ><input type="checkbox" id="consent" />Consent form signed and kept apart from the
@@ -218,9 +271,8 @@
           </div>
           <p class="ack muted" id="applyAck"></p>
           <label class="check"
-            ><input type="checkbox" data-manual="stand" />Lamp and phone stand on their tape marks,
-            phone 0.6 m away, back camera facing the volunteer, on its charger</label
-          >
+            ><input type="checkbox" data-manual="stand" /><span id="standText"></span
+          ></label>
           <label class="check"
             ><input type="checkbox" data-manual="finger" />Finger sensor on the left index finger,
             forearm resting on the table</label
@@ -230,20 +282,25 @@
             started</label
           >
           <label class="check"
-            ><input type="checkbox" data-manual="disk" />Enough free disk on the hub (about 520 MB
-            for 8:00 at L1)</label
-          >
+            ><input type="checkbox" data-manual="disk" /><span id="diskText"></span
+          ></label>
         </section>
       </div>
 
       <section>
         <h2 id="protoTitle">Protocol</h2>
+        <div class="btns">
+          <label class="plan">Plan<select id="plan"></select></label>
+          <button id="editPlan" aria-expanded="false">Edit plan</button>
+          <span class="small muted" id="planState"></span>
+        </div>
         <div class="head">
           <div class="count">
             <span class="big" id="left">–:––</span>
-            <span class="muted" id="leftLabel">8:00 recording, 6 steps</span>
+            <span class="muted" id="leftLabel">–</span>
           </div>
           <div class="btns">
+            <span class="small bad" id="planProblem" role="status"></span>
             <button class="primary" id="start" disabled>Start study</button>
             <button id="pause" disabled>Pause</button>
             <button id="next" disabled>Next step now</button>
@@ -251,6 +308,7 @@
           </div>
         </div>
         <p class="ack muted" id="startHint"></p>
+        <p class="small warn" id="planWarn"></p>
         <p class="ack muted" id="studyAck"></p>
         <div>
           <div class="line">
@@ -259,7 +317,41 @@
           </div>
           <div class="ticks" id="ticks" style="margin-top: 8px"></div>
         </div>
-        <div style="overflow-x: auto">
+        <div id="editor" hidden>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Step name</th>
+                  <th>Condition tag</th>
+                  <th>Length, s</th>
+                  <th>Scored</th>
+                  <th>Shown on the kiosk</th>
+                  <th>Read passage</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="editRows"></tbody>
+            </table>
+          </div>
+          <datalist id="tags"></datalist>
+          <div class="btns">
+            <button id="addStep">Add step</button>
+            <span class="muted" id="editTotals"></span>
+          </div>
+          <div class="row">
+            <label>Plan name<input id="planName" autocomplete="off" /></label>
+            <div class="btns">
+              <button id="saveAs">Save as</button>
+              <button id="renamePlan">Rename</button>
+              <button id="resetPlan">Reset unsaved edits</button>
+              <button class="danger" id="deletePlan">Delete plan</button>
+            </div>
+          </div>
+          <p class="ack muted" id="planAck"></p>
+        </div>
+        <div style="overflow-x: auto" id="stepsBox">
           <table class="steps">
             <thead>
               <tr>
@@ -373,10 +465,10 @@
         time,
         clock,
         connectBroker,
-        STUDY_STEPS,
-        studySteps,
         STUDY_CONFIG,
+        studySteps,
       } from "./common.js";
+      import * as P from "./plans.js";
 
       const { mqtt, config } = await connectBroker();
       const REPLAYS = ["base", "q70", "q50", "l2", "l3", "fps15"];
@@ -399,6 +491,20 @@
         e.className = `ack ${ok == null ? "muted" : ok ? "ok" : "bad"}`;
         e.textContent = text;
       }
+      const store = {
+        get: (k) => {
+          try {
+            return localStorage.getItem(k);
+          } catch {
+            return null;
+          }
+        },
+        set: (k, v) => {
+          try {
+            localStorage.setItem(k, v);
+          } catch {}
+        },
+      };
       const todayName = () => {
         const d = new Date();
         const p = (n) => String(n).padStart(2, "0");
@@ -441,6 +547,11 @@
           form[id] = $(id).value;
           save();
         };
+      for (const l of P.LIGHTS) $("light").append(new Option(l));
+      $("light").onchange = () => {
+        form.light = $("light").value;
+        save();
+      };
       $("consent").onchange = refresh;
       for (const c of document.querySelectorAll("[data-manual]"))
         c.onchange = () => {
@@ -457,7 +568,9 @@
       let ref = null; // {bpm, at}
       let cfg = null;
       let study = null; // newest rppg/hub/study, with .at (receipt)
-      const seen = {}; // steps of a custom table, learned while they run
+      let plans = P.parseStore(store.get(P.KEY));
+      let learned = { session: null, seen: {} }; // for a state without its plan
+      const openPassages = new Set(); // step numbers whose reading text is open
       mqtt.subscribe("rppg/hub/stats", (_, t) => {
         stats = JSON.parse(t);
         statsAt = Date.now();
@@ -506,12 +619,16 @@
           locked
             ? "Exposure and white balance locked"
             : fresh
-              ? "Exposure and white balance not locked (switch the lamp on, then lock)"
+              ? `Exposure and white balance not locked (${P.hasLamp(checkSteps()) ? "switch the lamp on" : "set the light first"}, then lock)`
               : "No phone health yet",
         ]);
         list.push([
           true,
-          !fresh ? "Phone flash unknown (no health)" : health.torch === true ? "Phone flash on" : "Phone flash off",
+          !fresh
+            ? "Phone flash unknown (no health)"
+            : health.torch === true
+              ? "Phone flash on"
+              : "Phone flash off",
         ]);
         const finger = ref && (now - (ref.at ?? 0) < 5000 || now - (ref.ppgAt ?? 0) < 5000);
         list.push([
@@ -571,14 +688,20 @@
         return ok;
       };
       $("start").onclick = () => {
+        const session = $("session").value.trim();
+        const steps = P.startSteps(plans);
+        const name = P.planName(plans);
         ctrl("start", {
-          session: $("session").value.trim(),
+          session,
+          ...(steps && { steps }),
           volunteer: {
             code: $("code").value.trim(),
             skin_type: $("skin").value,
             lux: $("lux").value === "" ? null : Number($("lux").value),
             fit3_note: $("fit3").value,
             consent: $("consent").checked,
+            light: $("light").value,
+            plan: name,
           },
         });
       };
@@ -624,13 +747,213 @@
         1,
       );
 
-      // ---------------------------------------------------------------- the protocol view
-            function showProtocol() {
+      // ---------------------------------------------------------------- which plan is shown
+      const isEnded = () => study && (study.state === "done" || study.state === "stopped");
+      // A finished run stays on screen until a plan is chosen or edited (form.dismissed).
+      const showsRun = () =>
+        !!study?.steps && (isActive() || (isEnded() && form.dismissed !== study.session));
+      /** {name, steps as drawn} of the run on screen, else of the plan in the menu. */
+      function shownPlan() {
+        const p = P.current(plans);
+        if (!showsRun()) return { name: p.name, steps: P.view(p.steps) };
+        const match = P.matchPlan(study, [p, ...P.BUILT_IN, ...plans.plans]);
+        if (learned.session !== study.session) learned = { session: study.session, seen: {} };
+        return {
+          name: study.plan?.name ?? match?.name ?? "No name",
+          steps: match ? P.view(match.steps) : studySteps(study, learned.seen),
+        };
+      }
+
+      /** What the checks are about: the running plan, else the one a start would send. */
+      const checkSteps = () => (isActive() ? shownPlan().steps : P.view(P.current(plans).steps));
+
+      // ---------------------------------------------------------------- the plan menu and editor
+      let editing = false;
+      const DRAFT = "\u0000draft";
+      let menuText = "";
+      function showPlanBar(shown) {
         const active = isActive();
-        const ended = study && (study.state === "done" || study.state === "stopped");
-        const known = active || ended;
-        const steps = known ? studySteps(study, seen) : STUDY_STEPS;
-        const total = known && study.total_s ? study.total_s : steps.reduce((a, s) => a + s.s, 0);
+        const p = P.current(plans);
+        const options = [
+          ...P.BUILT_IN.map((b) => [b.name, b.name]),
+          ...plans.plans.map((s) => [s.name, s.name]),
+        ];
+        if (active) options.push([DRAFT, `Running: ${shown.name}`]);
+        else if (p.dirty) options.push([DRAFT, `${p.name} · unsaved`]);
+        const value = active || p.dirty ? DRAFT : plans.selected;
+        // rebuilt only when it changes, so an open menu is left alone
+        const text = JSON.stringify([options, value]);
+        if (text !== menuText) {
+          menuText = text;
+          $("plan").textContent = "";
+          for (const [v, label] of options) $("plan").append(new Option(label, v));
+          $("plan").value = value;
+        }
+        $("plan").disabled = active;
+        if (active) editing = false;
+        $("editPlan").disabled = active;
+        $("editPlan").textContent = editing ? "Close editor" : "Edit plan";
+        $("editPlan").setAttribute("aria-expanded", String(editing));
+        $("editor").hidden = !editing;
+        $("stepsBox").hidden = editing;
+        $("planState").textContent = active
+          ? "The plan is locked while a study runs."
+          : showsRun() && shown.name !== P.planName(plans)
+            ? `The table shows the finished run (${shown.name}). "Edit plan" shows this plan.`
+            : p.dirty
+              ? "Unsaved edits"
+              : p.builtIn
+                ? "Built-in: editing makes a copy"
+                : "Saved in this browser";
+        const bad = active ? null : P.problem(p.steps);
+        $("planProblem").textContent = bad ?? "";
+        $("planWarn").textContent = active ? "" : P.warnings(p.steps).join(" ");
+        $("planWarn").hidden = !$("planWarn").textContent;
+      }
+      function touchPlan() {
+        if (!isEnded()) return;
+        form.dismissed = study.session;
+        save();
+      }
+      /** A new state of the saved plans. The light goes back to the plan's own on another plan. */
+      function setPlans(next, redraw = true) {
+        const other = next.selected !== plans.selected;
+        const before = P.current(plans).name;
+        plans = next;
+        // a first edit of a built-in plan names the copy; a name typed by hand is left alone
+        const name = P.current(plans).name;
+        if (name !== before) $("planName").value = name;
+        store.set(P.KEY, JSON.stringify(plans));
+        if (other) {
+          delete form.light;
+          save();
+        }
+        touchPlan();
+        if (redraw) showEditor();
+        else showEditorFacts();
+        refresh();
+      }
+      const setSteps = (steps, redraw) => setPlans(P.edit(plans, steps), redraw);
+      function showEditorFacts() {
+        const p = P.current(plans);
+        const sum = P.totals(p.steps);
+        $("editTotals").textContent =
+          `Total ${clock(sum.s)} · ${sum.windows} scored ${P.WINDOW_S} s windows`;
+        $("renamePlan").disabled = !p.saved;
+        $("deletePlan").disabled = !p.saved;
+        $("resetPlan").disabled = !p.dirty;
+      }
+      function showEditor() {
+        const { steps, name } = P.current(plans);
+        $("planName").value = name;
+        $("planAck").textContent = "";
+        const body = $("editRows");
+        body.textContent = "";
+        steps.forEach((s, i) => {
+          const input = (key, cls, label, extra = {}) => {
+            const e = el("input", { className: cls, autocomplete: "off", ...extra });
+            e.setAttribute("aria-label", `Step ${i + 1} ${label}`);
+            if (extra.type === "checkbox") e.checked = s[key];
+            else e.value = s[key] ?? "";
+            e.oninput = () => {
+              const v =
+                e.type === "checkbox"
+                  ? e.checked
+                  : e.type === "number"
+                    ? e.value === ""
+                      ? null
+                      : Number(e.value)
+                    : e.value;
+              // the row stays, so the cursor does not jump
+              setSteps(P.setField(P.current(plans).steps, i, key, v), false);
+            };
+            return e;
+          };
+          const button = (textContent, title, change, disabled = false) => {
+            const b = el("button", { textContent, title, disabled });
+            b.setAttribute("aria-label", `${title}, step ${i + 1}`);
+            b.onclick = () => setSteps(change(P.current(plans).steps));
+            return b;
+          };
+          const tag = input("condition", "wTag", "condition tag");
+          tag.setAttribute("list", "tags");
+          body.append(
+            el(
+              "tr",
+              {},
+              el("td", { textContent: String(i + 1) }),
+              el("td", {}, input("name", "wName", "name")),
+              el("td", {}, tag),
+              el("td", {}, input("s", "wLen", "length in seconds", { type: "number", min: 1 })),
+              el("td", {}, input("scored", "", "scored", { type: "checkbox" })),
+              el("td", { className: "wText" }, input("text", "wText", "kiosk text")),
+              el("td", {}, input("read", "", "read passage", { type: "checkbox" })),
+              el(
+                "td",
+                {},
+                el(
+                  "div",
+                  { className: "btns" },
+                  button("↑", "Move up", (x) => P.moveStep(x, i, -1), i === 0),
+                  button("↓", "Move down", (x) => P.moveStep(x, i, 1), i === steps.length - 1),
+                  button("Remove", "Remove", (x) => P.removeStep(x, i)),
+                ),
+              ),
+            ),
+          );
+        });
+        showEditorFacts();
+      }
+      for (const c of P.CONDITIONS) $("tags").append(new Option(c));
+      $("plan").onchange = () => {
+        const name = $("plan").value;
+        if (name === DRAFT) return;
+        if (P.current(plans).dirty && !confirm("Drop the unsaved edits of this plan?")) {
+          menuText = "";
+          return refresh();
+        }
+        setPlans(P.select(plans, name));
+      };
+      $("editPlan").onclick = () => {
+        editing = !editing;
+        if (editing) {
+          touchPlan();
+          showEditor();
+        }
+        refresh();
+      };
+      $("addStep").onclick = () => setSteps(P.addStep(P.current(plans).steps));
+      function named(make, done) {
+        const r = make(plans, $("planName").value);
+        if (r.error) return say("planAck", false, r.error);
+        setPlans(r.store);
+        say("planAck", true, done);
+      }
+      $("saveAs").onclick = () => {
+        const name = $("planName").value.trim();
+        if (
+          name !== plans.selected &&
+          plans.plans.some((p) => p.name === name) &&
+          !confirm(`Replace the saved plan "${name}"?`)
+        )
+          return;
+        named(P.saveAs, "Saved in this browser.");
+      };
+      $("renamePlan").onclick = () => named(P.rename, "Renamed.");
+      $("resetPlan").onclick = () => setPlans(P.reset(plans));
+      $("deletePlan").onclick = () => {
+        if (confirm(`Delete the saved plan "${plans.selected}"? This cannot be undone.`))
+          setPlans(P.remove(plans));
+      };
+
+      // ---------------------------------------------------------------- the protocol view
+      function showProtocol(shown) {
+        const active = isActive();
+        const known = showsRun();
+        const ended = known && !active;
+        const steps = shown.steps;
+        const sumS = steps.reduce((a, s) => a + (s.s ?? 0), 0);
+        const total = known && study.total_s ? study.total_s : sumS;
         const cur = known ? study.step : 0;
         const elapsed = known ? study.elapsed_s : 0;
         $("protoTitle").textContent = active
@@ -639,19 +962,28 @@
             ? `Protocol · ${study.state} at ${clock(elapsed)} of ${clock(total)}`
             : `Protocol · ${clock(total)} recording`;
         $("left").textContent = active ? clock(study.step_left_s) : "0:00";
+        const windows = steps.reduce((a, s) => a + (s.scored ? Math.floor((s.s ?? 0) / 15) : 0), 0);
         $("leftLabel").textContent = active
           ? `left in step ${cur} of ${study.steps}: ${study.name}${study.state === "paused" ? " (paused)" : ""}`
           : ended
             ? `Study ${study.state}. Session ${study.session}.`
-            : `${steps.length} steps, 15 s windows scored on the still steps`;
+            : `${clock(total)} recording, ${steps.length} steps, ${windows} scored 15 s windows`;
+        const check = checkSteps();
+        const lamp = P.hasLamp(check);
+        const checkS = active ? total : check.reduce((a, s) => a + (s.s ?? 0), 0);
+        $("standText").textContent = lamp
+          ? "Lamp and phone stand on their tape marks, phone 0.6 m away, back camera facing the volunteer, on its charger"
+          : "Phone stand on its tape mark, phone 0.6 m away, back camera facing the volunteer, on its charger";
+        $("diskText").textContent =
+          `Enough free disk on the hub (about ${P.diskMB(checkS)} MB for ${clock(checkS)} at L1)`;
+        $("light").value = form.light ?? P.lightDefault(check);
         // segments and playhead
         const segBox = $("segs");
         segBox.textContent = "";
-        const sum = steps.reduce((a, s) => a + (s.s ?? 0), 0);
         steps.forEach((s, i) => {
           const done = known && (i + 1 < cur || (i + 1 === cur && study.state === "done"));
           const now = active && i + 1 === cur;
-          const w = s.s != null && sum === total ? (s.s / total) * 100 : 100 / steps.length;
+          const w = s.s != null && sumS === total ? (s.s / total) * 100 : 100 / steps.length;
           segBox.append(
             el("div", {
               className: done ? "done" : now ? "now" : "",
@@ -716,7 +1048,26 @@
               "",
               s.text || "",
               ...(read
-                ? [el("details", {}, el("summary", { className: "muted", textContent: "Reading text (Vietnamese)" }), el("div", { className: "muted", style: "max-width:60ch;line-height:1.5;margin-top:4px", textContent: read }))]
+                ? [
+                    el(
+                      "details",
+                      {
+                        // the table is redrawn every second: an open text stays open
+                        open: openPassages.has(n),
+                        ontoggle: (e) =>
+                          e.target.open ? openPassages.add(n) : openPassages.delete(n),
+                      },
+                      el("summary", {
+                        className: "muted",
+                        textContent: "Reading text (Vietnamese)",
+                      }),
+                      el("div", {
+                        className: "muted",
+                        style: "max-width:60ch;line-height:1.5;margin-top:4px",
+                        textContent: read,
+                      }),
+                    ),
+                  ]
                 : []),
             ),
             td(status[0], status[1]),
@@ -725,7 +1076,7 @@
         });
         $("protoNote").textContent =
           `Each step changes the condition tag and the kiosk text at its time; marks are added automatically at the sync tap and around the movement step. The hub runs the timer, so this page can be closed or reloaded during a study.${
-            sum === total && scored ? ` ${scored} scored windows per volunteer.` : ""
+            sumS === total && scored ? ` ${scored} scored windows per volunteer.` : ""
           }`;
         // buttons
         $("pause").textContent = study?.state === "paused" ? "Resume" : "Pause";
@@ -774,7 +1125,8 @@
         if (!$("consent").checked) missing.push("consent");
         if (!$("code").value.trim()) missing.push("a volunteer code");
         if (!name || !NAME_OK.test(name)) missing.push("a session name (letters, digits, _ and -)");
-        $("start").disabled = missing.length > 0 || isActive();
+        const bad = P.problem(P.current(plans).steps);
+        $("start").disabled = missing.length > 0 || !!bad || isActive();
         $("start").title = missing.length ? `Needs ${missing.join(", ")}` : "";
         $("startHint").textContent =
           missing.length && !isActive() ? `Start needs ${missing.join(", ")}.` : "";
@@ -785,8 +1137,10 @@
         $("refCmd").textContent =
           `cd analysis; uv run python -m rppg_ref ..\\hub\\data\\sessions\\${target || "<name>"}`;
         $("replay").disabled = !target || isActive();
+        const shown = shownPlan();
+        showPlanBar(shown);
         showChecks();
-        showProtocol();
+        showProtocol(shown);
         drawChart();
       }
       const replayTarget = () => {
@@ -825,7 +1179,7 @@
       cmp.append(cv);
       new ResizeObserver(() => drawChart()).observe(cmp);
       function drawChart() {
-        const known = study && (isActive() || study.state === "done" || study.state === "stopped");
+        const known = showsRun();
         if (known && trace.session !== study.session) loadTrace(study.session);
         const dpr = devicePixelRatio || 1;
         const w = cmp.clientWidth;
@@ -835,14 +1189,16 @@
         cv.height = h * dpr;
         const g = cv.getContext("2d");
         g.scale(dpr, dpr);
-        const steps = known ? studySteps(study, seen) : STUDY_STEPS;
-        const total = known && study.total_s ? study.total_s : 480;
+        const steps = shownPlan().steps;
+        const total = (known && study.total_s) || steps.reduce((a, s) => a + (s.s ?? 0), 0) || 60;
         const L = 40;
         const R = 16;
         const T = 8;
         const B = 22;
         const X = (e) => L + (e / total) * (w - L - R);
-        const vals = [...trace.cam, ...trace.ref].map((p) => p[1]);
+        const cam = known ? trace.cam : [];
+        const finger = known ? trace.ref : [];
+        const vals = [...cam, ...finger].map((p) => p[1]);
         let lo = vals.length ? Math.min(...vals) - 3 : 55;
         let hi = vals.length ? Math.max(...vals) + 3 : 95;
         lo = Math.floor(lo / 5) * 5;
@@ -902,8 +1258,8 @@
           }
           g.stroke();
         };
-        line(trace.ref, "--s2");
-        line(trace.cam, "--s1");
+        line(finger, "--s2");
+        line(cam, "--s1");
         if (known) {
           g.strokeStyle = css("--ink");
           g.lineWidth = 1.5;

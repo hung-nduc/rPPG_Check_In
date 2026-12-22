@@ -566,6 +566,18 @@ figures: every 15 s of a scored step the hub takes its newest estimate (`shown.b
 counts those whose quality is not `weak`, and `mean_abs_err` compares them with the newest
 `rppg/ref/hr` if it is under 3 s old. While a study runs the kiosk shows its study screen.
 
+`still_room` (still, room light only) also joins the condition list. The Experiments and Compare
+pages add two fields to `volunteer`, kept in `study.json` as given: `light` (`lamp`, `phone flash`
+or `room light only`) and `plan` (the plan's name).
+
+The state also carries `plan`, in every state of a study, so that a screen can name all steps after a
+reload or when another browser started it. `name` is `volunteer.plan`, or null. The steps have no
+kiosk text or read passage.
+
+```json
+{"plan":{"name":"Basic, 2:30","steps":[{"name":"Sync tap","s":30,"condition":"still_room","scored":false},{"name":"Still","s":120,"condition":"still_room","scored":true}]}}
+```
+
 ## 14. Kiosk buzzer **(proposed)**
 
 The kiosk board's PC speaker (Linux `pcspkr`, the input device "PC Speaker"). The hub plays tones

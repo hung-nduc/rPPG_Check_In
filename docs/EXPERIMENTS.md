@@ -26,11 +26,21 @@ B and D together give the main figure: error against data sent.
 Cut in this order if time runs short: C's 15 minute heat runs, D's slow link, the rest of C.
 A and B stay.
 
+## Plans
+
+The hub's Experiments page (`/experiments`) has a **Plan** menu: "Full study, 8:00" (experiment B),
+"No lamp, 6:00" (the same without the lamp-off step) and "Basic, 2:30" (tap, then 2:00 still, in
+room light). "Edit plan" makes a copy to change; saved plans stay in that browser.
+
+Choose the plan before the first volunteer and use the same one for all of them: results from
+different plans cannot be pooled. Set the light first, note it in "Light used", then lock exposure
+once.
+
 ## A. Basic signal comparison
 
 1. Check the finger sensor first: 60 s against an oximeter or a counted pulse, within 3 bpm.
 2. Record 0:30 to settle, with one tap on the finger sensor in view of the camera, then 2:00
-   still with the lamp on. Settings: L1, JPEG 95, 640×480, 30 fps, POS.
+   still under one steady light. Settings: L1, JPEG 95, 640×480, 30 fps, POS.
 3. Three runs on one person, at least a minute apart.
 
 120 s rather than 60 s: a reading needs a 15 s window, so 120 s gives 8 separate comparisons and
@@ -39,7 +49,9 @@ A and B stay.
 **Pass, before any volunteer comes:** mean absolute error 5 bpm or less and a usable reading in at
 least 80 % of windows. If it fails, fix the signal before doing B.
 
-The hub's Compare page (`/compare`) runs one such run and shows both heart rates live.
+Run A on the hub's Compare page (`/compare`): it runs one such run and shows both heart rates live.
+Any one steady light will do (lamp, phone flash or room light only). Choose it in "Light used", which
+is recorded with the run. Runs under different light are compared as separate groups.
 
 Report the error, bias and coverage. Do not report a correlation from A: at rest the heart rate
 barely changes, so it says nothing.

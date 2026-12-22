@@ -22,6 +22,7 @@ pub const CONDITIONS: &[&str] = &[
     "after_exercise",
     "movement_check",
     "exercise",
+    "still_room",
     "test",
 ];
 /// A scored step takes its newest estimate every 15 s of running time.
@@ -188,6 +189,8 @@ impl Score {
 pub struct Study {
     pub session: String,
     pub code: String,
+    /// The plan's name as the start command gave it (`volunteer.plan`), for the state payload.
+    pub plan: Option<String>,
     steps: Vec<Step>,
     idx: usize,
     /// Running time spent in the current step.
@@ -210,6 +213,7 @@ impl Study {
         let s = Self {
             session: session.into(),
             code: code.into(),
+            plan: None,
             steps,
             idx: 0,
             step_ms: 0,
@@ -418,7 +422,16 @@ impl Study {
             }
             _ => Value::Null,
         };
+        // The whole plan, without its texts: screens name the steps from it.
+        let steps: Vec<Value> = self
+            .steps
+            .iter()
+            .map(
+                |s| json!({"name": s.name, "s": s.s, "condition": s.condition, "scored": s.scored}),
+            )
+            .collect();
         json!({
+            "plan": {"name": self.plan, "steps": steps},
             "t": t_ms,
             "state": self.state.name(),
             "session": self.session,
@@ -596,7 +609,8 @@ async fn start(
     if app.session.lock().unwrap().is_some() {
         return Err("a session is running".into());
     }
-    let (study, actions) = Study::start(&spec.session, &spec.code, spec.steps, t_ms);
+    let (mut study, actions) = Study::start(&spec.session, &spec.code, spec.steps, t_ms);
+    study.plan = spec.volunteer["plan"].as_str().map(str::to_string);
     app.link.lock().unwrap().reset_counts();
     let config = app.config.lock().unwrap().clone();
     let _ = store.send(StoreMsg::Start {
@@ -1010,6 +1024,42 @@ mod tests {
         assert!(parse_start(&badstep).is_err());
         let empty = json!({"cmd":"start","session":"S1","volunteer":{"consent":true},"steps":[]});
         assert!(parse_start(&empty).is_err());
+    }
+
+    #[test]
+    fn a_still_room_step_starts() {
+        let cmd = json!({"cmd":"start","session":"S1","volunteer":{"consent":true},
+            "steps":[{"name":"Still","condition":"still_room","s":120,"scored":true,"text":"Go"}]});
+        assert_eq!(parse_start(&cmd).unwrap().steps[0].condition, "still_room");
+    }
+
+    #[test]
+    fn the_state_carries_the_plan_without_its_texts() {
+        let mut s = started();
+        let j = s.status_json(0);
+        assert!(j["plan"]["name"].is_null());
+        s.plan = Some("Full study, 8:00".into());
+        let check = |j: Value, state: &str| {
+            assert_eq!(j["state"], state);
+            assert_eq!(j["plan"]["name"], "Full study, 8:00");
+            let steps = j["plan"]["steps"].as_array().unwrap();
+            assert_eq!(steps.len(), 6);
+            // the read passage step: no text, no passage
+            assert_eq!(
+                steps[5],
+                json!({"name": "Talk and turn the head", "s": 30,
+                    "condition": "movement_check", "scored": false})
+            );
+        };
+        check(s.status_json(0), "running");
+        s.pause(S);
+        check(s.status_json(S), "paused");
+        s.stop(2 * S);
+        check(s.status_json(2 * S), "stopped");
+        let mut s = started();
+        s.plan = Some("Full study, 8:00".into());
+        run_to(&mut s, 0, 480, &Sample::none());
+        check(s.status_json(480 * S), "done");
     }
 
     #[test]
