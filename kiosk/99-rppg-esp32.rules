@@ -1,0 +1,4 @@
+# The ESP32 with the finger sensor (CH340 USB serial chip): readable by the hub's user, who is
+# already in "plugdev", under the fixed name /dev/rppg-esp32 whatever ttyUSB number it gets.
+# Any other CH340 device plugged into this PC matches too.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", GROUP="plugdev", MODE="0660", SYMLINK+="rppg-esp32"
