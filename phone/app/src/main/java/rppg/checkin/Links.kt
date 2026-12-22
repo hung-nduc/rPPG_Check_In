@@ -229,8 +229,11 @@ class ControlLink(
 ) {
     private val client = MqttAsyncClient(serverUri, "rppg-phone", MemoryPersistence())
 
+    @Volatile private var closed = false
+
     val connected: Boolean get() = client.isConnected
 
+    /** Blocks until the first connection is up (or the link is closed): call it on its own thread. */
     fun start() {
         client.setCallback(object : MqttCallbackExtended {
             override fun connectComplete(reconnect: Boolean, serverURI: String) {
@@ -286,15 +289,25 @@ class ControlLink(
                 isHttpsHostnameVerificationEnabled = false // the pin replaces the host name check
             }
         }
-        onState("connecting")
-        runCatching { client.connect(opts).waitForCompletion(opts.connectionTimeout * 1000L + 1000) }.onFailure {
-            if (isPinMismatch(it)) {
+        // The library reconnects by itself only after a first success; until then this loop retries,
+        // or a phone that starts before its Wi-Fi is up would send frames but no status all day.
+        var waitMs = 1_000L
+        while (!closed && !client.isConnected) {
+            onState("connecting")
+            val error = runCatching {
+                client.connect(opts).waitForCompletion(opts.connectionTimeout * 1000L + 1000)
+            }.exceptionOrNull() ?: break
+            if (closed || client.isConnected) break
+            if (isPinMismatch(error)) {
                 onState(PIN_MISMATCH_TEXT)
                 onPinMismatch()
-            } else {
-                onState("failed: ${it.message}")
+                return // never retry with another certificate
             }
+            onState("failed: ${error.message}, retrying")
+            Thread.sleep(waitMs)
+            waitMs = minOf(waitMs * 2, 10_000)
         }
+        if (closed) shutDown() // closed while the connection was being made
     }
 
     fun publish(topic: String, json: JSONObject, qos: Int = 0) {
@@ -307,6 +320,11 @@ class ControlLink(
         publish("rppg/log", JSONObject().put("t", System.currentTimeMillis()).put("src", "phone").put("level", level).put("msg", msg))
 
     fun close() {
+        closed = true
+        shutDown()
+    }
+
+    private fun shutDown() {
         runCatching {
             if (client.isConnected) {
                 client.publish(STATUS, "offline".toByteArray(), 1, true).waitForCompletion(1000)
