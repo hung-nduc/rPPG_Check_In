@@ -6,7 +6,9 @@
 //! <data>/sessions/<session>/frames.bin        every frame message as received, u32 LE length first (master only)
 //!                           frames_meta.csv   one row per frame: times, sizes, face
 //!                           ref_ppg.csv       finger sensor samples with their times
-//!                           ref_hr.csv        the sensor's own heart rate
+//!                           ref_hr.csv        the finger sensor's heart rate
+//!                           ref_serial.log    every serial line of the sensor with its arrival
+//!                                             time in ms (only with --finger-port)
 //!                           events.csv        start, conditions, marks, stop
 //!                           config.json       rppg/ctrl/config at the start
 //!                           hub_stats.csv     rppg/hub/stats, one row a second
@@ -53,6 +55,11 @@ pub enum StoreMsg {
     Frame(Arc<Received>),
     RefPpg(Value),
     RefHr(Value),
+    /// A line from the finger sensor's serial port, as it was read.
+    RefSerial {
+        arrival_ns: i64,
+        line: Vec<u8>,
+    },
     HubStats(Value),
     PhoneHealth(Value),
     /// `rppg/phone/hr`: the phone's own heart rate (written only while a session is open).
@@ -79,6 +86,8 @@ struct Open {
     frames_meta: BufWriter<File>,
     ref_ppg: BufWriter<File>,
     ref_hr: BufWriter<File>,
+    /// Created with the first line.
+    ref_serial: Option<BufWriter<File>>,
     events: BufWriter<File>,
     hub_stats: BufWriter<File>,
     phone_health: BufWriter<File>,
@@ -157,6 +166,7 @@ impl Store {
                 writeln!(o.ref_hr, "{},{}", num(&v["t"]), num(&v["bpm"]))?;
                 Ok(())
             }),
+            StoreMsg::RefSerial { arrival_ns, line } => self.ref_serial(arrival_ns, &line),
             StoreMsg::HubStats(v) => {
                 self.with_open(|o| write_stats_row(&mut o.hub_stats, &v, HUB_STATS))
             }
@@ -220,6 +230,7 @@ impl Store {
             frames_meta: csv("frames_meta.csv", FRAMES_META)?,
             ref_ppg: csv("ref_ppg.csv", "t_ms,red,ir,t_first_ms,i")?,
             ref_hr: csv("ref_hr.csv", "t_ms,bpm")?,
+            ref_serial: None,
             events: csv("events.csv", "t_ms,kind,text")?,
             hub_stats: csv("hub_stats.csv", &HUB_STATS.join(","))?,
             phone_health: csv("phone_health.csv", &PHONE_HEALTH.join(","))?,
@@ -317,6 +328,27 @@ impl Store {
         })
     }
 
+    fn ref_serial(&mut self, arrival_ns: i64, line: &[u8]) -> Result<()> {
+        let Some(o) = self.open.as_mut() else {
+            return Ok(());
+        };
+        if o.ref_serial.is_none() {
+            let path = self
+                .root
+                .join("sessions")
+                .join(&o.id)
+                .join("ref_serial.log");
+            o.ref_serial = Some(BufWriter::new(File::create(path)?));
+        }
+        if let Some(w) = o.ref_serial.as_mut() {
+            let us = arrival_ns / 1000;
+            write!(w, "{}.{:03} ", us / 1000, us % 1000)?;
+            w.write_all(line)?;
+            w.write_all(b"\n")?;
+        }
+        Ok(())
+    }
+
     fn hr(&mut self, v: &Value) -> Result<()> {
         self.db.execute(
             "INSERT INTO hr_results (session, t_ms, bpm, quality, snr_db, win_s, level, algo)
@@ -356,6 +388,9 @@ impl Store {
                 &mut o.phone_health,
                 &mut o.phone_hr,
             ] {
+                w.flush()?;
+            }
+            if let Some(w) = o.ref_serial.as_mut() {
                 w.flush()?;
             }
         }

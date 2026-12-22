@@ -1,5 +1,6 @@
 //! MQTT: online status with an "offline" last will, `rppg/hub/stats` every second, `rppg/log`,
-//! the study, replay and ack topics, and the incoming `rppg/ctrl/*` commands.
+//! the study, replay and ack topics, the finger reader's `rppg/ref/*` and `rppg/esp32/status`,
+//! and the incoming `rppg/ctrl/*` commands.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +9,7 @@ use rumqttc::{AsyncClient, Event, LastWill, MqttOptions, Packet, QoS};
 use serde_json::{Value, json};
 
 use crate::store::StoreMsg;
-use crate::{App, Level, LogLine, now_ns};
+use crate::{App, Level, LogLine, finger, now_ns};
 
 pub const STATUS_TOPIC: &str = "rppg/hub/status";
 pub const STATS_TOPIC: &str = "rppg/hub/stats";
@@ -86,6 +87,9 @@ pub fn spawn(
                         true,
                         in_app.sec.tech_pin_payload().to_string(),
                     );
+                    if let Some(s) = *in_app.finger_status.lock().unwrap() {
+                        let _ = status.try_publish(finger::STATUS_TOPIC, QoS::AtLeastOnce, true, s);
+                    }
                 }
                 Ok(Event::Incoming(Packet::Publish(p))) => {
                     on_message(&in_app, store.as_ref(), &p.topic, &p.payload);
@@ -124,6 +128,25 @@ pub fn spawn(
             match estimates.recv().await {
                 Ok(payload) => {
                     let _ = hr.try_publish(HR_TOPIC, QoS::AtMostOnce, false, payload.to_string());
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return,
+            }
+        }
+    });
+
+    let out = client.clone();
+    let mut finger_out = app.finger_out.subscribe();
+    tokio::spawn(async move {
+        loop {
+            match finger_out.recv().await {
+                Ok((topic, payload)) => {
+                    let (qos, retain) = match topic {
+                        finger::STATUS_TOPIC => (QoS::AtLeastOnce, true),
+                        finger::PPG_TOPIC => (QoS::AtLeastOnce, false),
+                        _ => (QoS::AtMostOnce, false),
+                    };
+                    let _ = out.try_publish(topic, qos, retain, payload);
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                 Err(_) => return,
@@ -200,6 +223,12 @@ pub fn on_message(
         }
     };
     let t_ms = now_ns() / 1_000_000;
+    // With its own finger reader the hub has these already; from the broker they are its own.
+    if matches!(topic, finger::PPG_TOPIC | finger::HR_TOPIC)
+        && app.finger_status.lock().unwrap().is_some()
+    {
+        return;
+    }
     match topic {
         "rppg/ctrl/config" => app.set_config(v, t_ms),
         "rppg/ctrl/session" => match v["cmd"].as_str() {

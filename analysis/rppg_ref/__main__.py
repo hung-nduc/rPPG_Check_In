@@ -22,11 +22,12 @@ def analyse(folder: Path, algo: str = "pos") -> pd.DataFrame:
     t_ns, means = session.means_by_region(df)
     _, _, estimates = chain.run(t_ns, means, algo)
     beat_ms = finger.load(folder)
+    finger_ms = finger.load_samples(folder)[0]
     events = folder / "events.csv"
     spans = session.conditions(session.load_events(folder)) if events.exists() else []
     rows = []
     for e in estimates:
-        ref = finger.window_hr(beat_ms, e.t_end_ms) if len(beat_ms) else None
+        ref = finger.window_hr(beat_ms, e.t_end_ms, t_ms=finger_ms) if len(beat_ms) else None
         rows.append(
             {
                 "t_end_ms": e.t_end_ms,

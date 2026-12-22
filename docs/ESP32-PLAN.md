@@ -3,7 +3,7 @@
 Written 2026-12-22. The finger sensor is the reference that the camera heart rate is compared
 with. First flash on 2026-12-22: the
 sensor answers (`part_id=0x15`, `rev_id=0x03`) on GPIO21 and GPIO22, and one minute without a
-finger gave 247 lines, 0 damaged, 0 lost. The hub has no serial code yet. Numbers marked
+finger gave 247 lines, 0 damaged, 0 lost. The hub reads it (`--finger-port`), not yet run against the board. Numbers marked
 (U) are estimates or unverified.
 
 ## Recommendation
@@ -96,7 +96,7 @@ Offline (the report's figures): `analysis/rppg_ref/finger.py` already does it (b
 4 Hz, peak finding, `60 / median interval` over the same 15 s, at least 5 beats). Beat timing is
 kept over a spectral estimate because it also shows single bad beats. Cheap extra check: a
 spectral estimate of the same window, and flag windows where the two differ by more than 5 bpm.
-Two changes to make: drop intervals that cross a gap, and require 12 of the 15 s to be present.
+It drops beat intervals that cross a gap and requires 12 of the 15 s to be present.
 
 Live (study screen): the hub runs a simple version of the same rule once a second.
 
@@ -178,8 +178,23 @@ two frames and similar across sessions.
 
 ### Hub side
 
-- Option `--finger-port /dev/rppg-esp32` (off by default), crate `serialport` with default
-  features off. A reader thread opens at 115200, reads lines, and on error retries every 2 s.
+Built in `hub/src/finger.rs` and `hub/src/finger/`; tested on the laptop with simulated data,
+not yet against the board.
+
+- Option `--finger-port /dev/rppg-esp32` (off by default; in `kiosk/rppg-hub.service`), crate
+  `serialport` with default features off (no libudev). A thread opens at 115200 8N1, sets RTS
+  and DTR off once, and keeps the port open. On an error or 3 s without a byte it logs once and
+  retries every 2 s.
+- **Clock.** Offset = smallest `d` of the last 60 s of the segment (`d` as above). Sample
+  period = least-squares line of `t_us` against the sample number over the same 60 s (1/103.3 s
+  until it spans 5 s). Half a period is taken off, the mean lateness of the firmware's stamp.
+  This replaces the line through the smallest `d` of each 10 s: the
+  drift of the ESP32's crystal within 60 s is under 1 ms. A constant delay (the shortest USB
+  delay and the age of the newest sample) remains: test 5 measures it.
+- **New segment** (fit, offset and heart rate window dropped): `first` or `t_us` goes
+  backwards, a `# error` line, the port is reopened, or the jumps in `t_us` and `first` differ
+  by over 100 ms (the firmware does not count samples missed while it restarts the sensor).
+  Lost samples with matching numbers are a gap, not a new segment.
 - The device name and access come from `kiosk/99-rppg-esp32.rules`: `/dev/rppg-esp32`, group
   `plugdev`, which the hub's user is in (per the rule's comment, not checked by me). Installing
   it needs `sudo` on the kiosk, so it needs the user's permission:
@@ -194,29 +209,36 @@ ls -l /dev/rppg-esp32
 
 - The rule matches **any** CH340 device. Also check that ModemManager or brltty do not grab the
   port (`systemctl status ModemManager brltty`).
-- Each batch becomes the existing `{"t_first": hub ms, "fs": fitted, "red": [...], "ir": [...]}`
-  and goes to the store as `rppg/ref/ppg` does now, so `ref_ppg.csv` and the Python code stay
-  the same. Send it to the store only, not also through the broker, or it is stored twice.
-- Once a second the hub publishes `rppg/ref/hr` from the last 15 s. Its own subscription then
-  records it and feeds the study score and the admin page, so publish only, no direct call.
-- The hub publishes `rppg/esp32/status` (`online` / `offline`, retained).
+- Each line becomes the existing `{"t_first": hub ms, "fs": fitted, "red": [...], "ir": [...]}`
+  and goes straight to the store, so `ref_ppg.csv` keeps its format. It is also published on
+  `rppg/ref/ppg` for the pages.
+- Once a second the hub computes the heart rate of the last 15 s by the rule of
+  `finger.py`, records it, uses it for the study score and publishes `rppg/ref/hr`
+  (`bpm` null when less than 12 of the 15 s are present, the median infrared count is under
+  30000, or there are under 5 beats). The finger level is still to be measured.
+- With `--finger-port` set the hub ignores `rppg/ref/ppg` and `rppg/ref/hr` from the broker
+  (its own messages come back). Without it they are recorded as before.
+- The hub publishes `rppg/esp32/status` (retained): `online` while a valid line came in the
+  last 3 s, else `offline`.
 
 ### What is recorded, and what the screens show
 
 | Where | What |
 | --- | --- |
 | `ref_ppg.csv` | hub time, red, infrared (as today) |
-| `ref_serial.log` (new) | every raw line with its hub arrival time, for refitting |
-| `ref_hr.csv` | the hub's live finger heart rate |
-| `events.csv` | connect, disconnect, reset, lost samples |
+| `ref_serial.log` | every line as read, after its hub arrival time in ms, for refitting |
+| `ref_hr.csv` | the hub's live finger heart rate (empty `bpm` when there is none) |
+| `events.csv` | marks: connected, lost, new segment (with the reason), samples lost |
 
 The **kiosk** shows nothing new: a volunteer watching a second heart rate may react to it, and
 the Display login cannot read `rppg/ref/#` anyway. Admin and Experiments pages show the finger
 rate and whether the sensor is connected, as they already expect.
 
-**On unplug:** status goes `offline`, a warning is logged, recording of the camera continues,
-and the study pages show the finger sensor missing. After re-plugging, the board restarts, the
-hub reopens the port and starts a new segment. Windows with a gap get no finger value.
+**On unplug:** status goes `offline` within 3 s, a warning is logged, recording of the camera
+continues, and the pages show the finger sensor missing. After re-plugging, the board restarts,
+the hub reopens the port and starts a new segment. Offline (`finger.py`) as live: no beat
+inside a gap over 0.1 s, no beat interval across one, and no value for a window with less than
+12 of its 15 s.
 
 ## Flash and read workflow
 

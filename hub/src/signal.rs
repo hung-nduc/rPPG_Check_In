@@ -200,17 +200,50 @@ pub fn chrom(rgb: &[[f64; 3]]) -> Vec<f64> {
 /// Second-order sections, direct form II transposed, zero initial state (as scipy's sosfilt).
 pub fn sosfilt(x: &[f64]) -> Vec<f64> {
     let mut y = x.to_vec();
-    for [b0, b1, b2, _a0, a1, a2] in SOS {
-        let (mut z1, mut z2) = (0.0, 0.0);
-        for v in y.iter_mut() {
-            let xi = *v;
-            let yi = b0 * xi + z1;
-            z1 = b1 * xi - a1 * yi + z2;
-            z2 = b2 * xi - a2 * yi;
-            *v = yi;
-        }
+    for section in &SOS {
+        biquad(&mut y, section, 0.0, 0.0);
     }
     y
+}
+
+/// One second-order section in place, starting from the state (z1, z2).
+fn biquad(y: &mut [f64], &[b0, b1, b2, _a0, a1, a2]: &[f64; 6], mut z1: f64, mut z2: f64) {
+    for v in y.iter_mut() {
+        let xi = *v;
+        let yi = b0 * xi + z1;
+        z1 = b1 * xi - a1 * yi + z2;
+        z2 = b2 * xi - a2 * yi;
+        *v = yi;
+    }
+}
+
+/// Forward and backward with second-order sections, as scipy's sosfiltfilt with its default
+/// padding (for band-pass sections, where no b2 or a2 is zero): no phase shift. `x` must be
+/// longer than the padding, 3 * (2 * sections + 1).
+pub fn sosfiltfilt(x: &[f64], sos: &[[f64; 6]]) -> Vec<f64> {
+    let n = x.len();
+    let pad = 3 * (2 * sos.len() + 1);
+    assert!(n > pad, "{n} samples are too few to filter");
+    // Odd extension at both ends.
+    let mut y: Vec<f64> = (1..=pad)
+        .rev()
+        .map(|i| 2.0 * x[0] - x[i])
+        .chain(x.iter().copied())
+        .chain((1..=pad).map(|i| 2.0 * x[n - 1] - x[n - 1 - i]))
+        .collect();
+    for _ in 0..2 {
+        // Each section starts settled on its first input (scipy's sosfilt_zi).
+        let first = y[0];
+        let mut level = first;
+        for s in sos {
+            let [b0, b1, b2, a0, a1, a2] = *s;
+            let out = level * (b0 + b1 + b2) / (a0 + a1 + a2);
+            biquad(&mut y, s, out - b0 * level, b2 * level - a2 * out);
+            level = out;
+        }
+        y.reverse();
+    }
+    y[pad..pad + n].to_vec()
 }
 
 /// Steps 3 and 4 on a resampled trace: band-passed pulse, NaN where missing.

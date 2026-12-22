@@ -6,6 +6,7 @@ pub mod buzzer;
 pub mod discovery;
 pub mod display;
 pub mod display_api;
+pub mod finger;
 pub mod hubcmd;
 pub mod ingest;
 pub mod live;
@@ -93,6 +94,11 @@ pub struct App {
     pub session: Mutex<Option<String>>,
     /// The newest `rppg/ref/hr`: bpm and the hub time (ms) it arrived.
     pub ref_hr: Mutex<Option<(f64, i64)>>,
+    /// `rppg/esp32/status` when the hub reads the finger sensor itself (`--finger-port`); None
+    /// without, and then `rppg/ref/*` is taken from the broker.
+    pub finger_status: Mutex<Option<&'static str>>,
+    /// What the finger reader publishes: (topic, payload).
+    pub finger_out: broadcast::Sender<(&'static str, String)>,
     /// `rppg/ctrl/study` and `rppg/ctrl/hub` commands, for the study and hub command tasks.
     pub study_cmd: mpsc::UnboundedSender<serde_json::Value>,
     study_cmd_rx: Rx,
@@ -134,6 +140,7 @@ impl App {
         let (replay_state, _) = broadcast::channel(64);
         let (acks, _) = broadcast::channel(64);
         let (phone_pin, _) = broadcast::channel(8);
+        let (finger_out, _) = broadcast::channel(256);
         Arc::new(Self {
             link: Mutex::new(ingest::Link::default()),
             frames,
@@ -146,6 +153,8 @@ impl App {
             phone_hr: Mutex::new(None),
             session: Mutex::new(None),
             ref_hr: Mutex::new(None),
+            finger_status: Mutex::new(None),
+            finger_out,
             study_cmd,
             study_cmd_rx: Mutex::new(Some(study_cmd_rx)),
             hub_cmd,

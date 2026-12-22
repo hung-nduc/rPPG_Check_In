@@ -46,6 +46,10 @@ struct Args {
     /// Do not announce the hub over mDNS.
     #[arg(long)]
     no_mdns: bool,
+    /// Serial port of the finger sensor's ESP32 (kiosk: /dev/rppg-esp32). Without it the
+    /// finger data is taken from MQTT (`rppg/ref/*`).
+    #[arg(long, value_name = "PATH")]
+    finger_port: Option<String>,
 }
 
 fn port_of(addr: &str, default: u16) -> u16 {
@@ -200,6 +204,10 @@ async fn main() -> anyhow::Result<()> {
     rppg_hub::buzzer::spawn(app.clone());
     rppg_hub::study::spawn(app.clone(), store.clone());
     rppg_hub::hubcmd::spawn(app.clone(), args.data.clone());
+    // Before MQTT, which from then on ignores the broker's finger topics.
+    if let Some(path) = args.finger_port {
+        rppg_hub::finger::spawn(app.clone(), store.clone(), path)?;
+    }
 
     if !args.no_mqtt {
         mqtt::spawn(

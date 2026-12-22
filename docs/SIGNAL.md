@@ -83,4 +83,7 @@ resampled to an even 100 Hz, band-passed 0.7–4 Hz (4th-order Butterworth, forw
 offline), inverted (more blood, less light), and beats found with
 `scipy.signal.find_peaks(distance = 0.33 s, prominence = 0.3 · std)`. The reference heart rate of
 a window is `60 / median(beat intervals)` over the beats inside the same 15 s window as the
-camera estimate; fewer than 5 beats in a window means no reference for it.
+camera estimate; fewer than 5 beats in a window means no reference for it. A step of more than
+0.1 s between two samples is a gap: no beat is taken inside it, no beat interval across it is
+counted, and a window with less than 12 of its 15 s of data has no reference. The hub's live
+value (`hub/src/finger/hr.rs`) is the same rule, filtering only the last 15 s.

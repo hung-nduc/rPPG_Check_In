@@ -15,7 +15,7 @@ Type=simple
 # Broker settings; mode 600, owned by plutonium. The hub's broker password comes from
 # <data>/mqtt.secrets (RPPG_MQTT_PASSWORD only to override it).
 EnvironmentFile=%h/.config/rppg-hub/env
-ExecStart=/opt/rppg-hub/rppg-hub --listen 0.0.0.0:8080 --listen-tls 0.0.0.0:8443 --mqtt-host ${RPPG_MQTT_HOST} --mqtt-port ${RPPG_MQTT_PORT} --mqtt-user ${RPPG_MQTT_USER} --data %h/rppg-hub-data
+ExecStart=/opt/rppg-hub/rppg-hub --listen 0.0.0.0:8080 --listen-tls 0.0.0.0:8443 --mqtt-host ${RPPG_MQTT_HOST} --mqtt-port ${RPPG_MQTT_PORT} --mqtt-user ${RPPG_MQTT_USER} --data %h/rppg-hub-data --finger-port /dev/rppg-esp32
 Restart=on-failure
 RestartSec=3
 

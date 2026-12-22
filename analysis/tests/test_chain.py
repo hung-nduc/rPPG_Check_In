@@ -121,6 +121,21 @@ def test_finger_beats_give_the_rate():
     assert finger.window_hr(beats, 2_000) is None  # too few beats yet
 
 
+def test_finger_gaps():
+    t_ms = np.arange(0, 30_000, 10.0)
+    beat_ms = 60_000 / 72
+    ir = 50_000 - 300 * np.exp(-((((t_ms % beat_ms) / beat_ms - 0.2) / 0.08) ** 2))
+
+    def cut(length_ms):
+        keep = (t_ms < 20_000) | (t_ms >= 20_000 + length_ms)
+        beats = finger.beats(t_ms[keep], ir[keep])
+        assert not ((beats > 20_000) & (beats < 20_000 + length_ms - 10)).any()
+        return finger.window_hr(beats, 30_000, t_ms=t_ms[keep])
+
+    assert abs(cut(2_000) - 72) < 1  # the interval across the hole is left out
+    assert cut(4_000) is None  # under 12 of the 15 s present
+
+
 def test_whole_session_from_frames_bin(tmp_path):
     """fake phone L1 frames -> frames.bin as the hub writes it -> reference chain -> 72 bpm."""
     src = fake_phone.SyntheticSource(bpm=72, seed=5)
