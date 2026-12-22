@@ -24,4 +24,5 @@ Written here:
 | [session-checklist.md](session-checklist.md) | What to do before, during and after each volunteer, and the session log |
 | [SECURITY.md](SECURITY.md) | Discovery, pairing and TLS: threats, design, limits and decisions, for the report's security section |
 | [consent-form.md](consent-form.md) | One-page consent form; blanks for names and the deletion date |
+| [ESP32-PLAN.md](ESP32-PLAN.md) | Finger sensor: sensor settings, serial link to the hub, clock alignment, flashing, tests |
 

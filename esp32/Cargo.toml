@@ -1,0 +1,33 @@
+# Finger sensor firmware (ESP32 + MAX30102). Not part of the root workspace.
+[workspace]
+
+[package]
+name = "finger-sensor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "finger-sensor"
+path = "src/bin/main.rs"
+test = false
+bench = false
+
+# Chip crates only for the chip, so the library's tests build on the laptop.
+[target.'cfg(target_arch = "xtensa")'.dependencies]
+esp-backtrace = { version = "0.20.0", features = ["esp32", "panic-handler", "println"] }
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32"] }
+esp-hal = { version = "~1.2.2", features = ["esp32", "unstable"] }
+esp-println = { version = "0.18.0", features = ["esp32"] }
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = "s"
