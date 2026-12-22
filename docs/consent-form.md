@@ -29,8 +29,8 @@ both to measure your heart rate at the same time as the camera.
 **What is not collected.** Your name does not appear in any data file: you are given a code
 such as V03. No health history, no other personal details, nothing beyond heart rate.
 
-**Where it is kept.** On one offline computer and one backup drive, not online. The face video
-is deleted on ____________________ (the day after the project talk). After that only numbers
+**Where it is kept.** On one project computer that is not open to the internet, and one backup
+drive. The face video is deleted on ____________________ (the day after the project talk). After that only numbers
 are kept: heart rates, signal quality, and the measurement settings.
 
 **Your choices.** You can stop at any time, during or after the session, and ask for your
