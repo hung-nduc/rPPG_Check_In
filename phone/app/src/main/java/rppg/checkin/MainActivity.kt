@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
     private var lastScanMs = 0L
     @Volatile private var scanState: ScanState = ScanState.Looking()
     private var scanSavedTorch = false
+    private var scanSavedFront = false
 
     /** The last pairing message (scan hint, error, result), shown first in the status line. */
     @Volatile private var pairNote = ""
@@ -917,15 +918,18 @@ class MainActivity : ComponentActivity() {
     /**
      * Opens the full-screen scan screen (from Setup). Frames now go to the QR decoder only: not to
      * the hub, not to the heart-rate chain; the links stay as they are. Exposure is released and
-     * the automatic lock suppressed so the bright kiosk screen is exposed properly.
+     * the automatic lock suppressed so the bright kiosk screen is exposed properly. Always starts
+     * on the back camera (Flip still changes it); closing goes back to the camera used before.
      */
     private fun startScan() {
         if (scanning || lockedNow) return
         scanSavedTorch = camera.torchOn
+        scanSavedFront = camera.useFront
         scanState = ScanState.Looking()
         scanning = true
         pairNote = ""
         camera.holdUnlocked(true)
+        if (camera.useFront) camera.rebind(front = false)
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
         regionOverlay.show(null, 1, 1, false)
         regionOverlay.visibility = View.GONE
@@ -940,7 +944,11 @@ class MainActivity : ComponentActivity() {
         scanning = false
         main.removeCallbacks(finishScan)
         camera.holdUnlocked(false)
-        if (camera.torchOn != scanSavedTorch) setTorch(scanSavedTorch, "the scan screen")
+        if (camera.useFront != scanSavedFront) {
+            camera.rebind(front = scanSavedFront) // starts with the torch off
+        } else if (camera.torchOn != scanSavedTorch) {
+            setTorch(scanSavedTorch, "the scan screen")
+        }
         previewView.scaleType = PreviewView.ScaleType.FIT_CENTER
         regionOverlay.visibility = View.VISIBLE
         frame.showScan(false)
