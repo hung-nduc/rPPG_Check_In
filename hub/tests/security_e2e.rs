@@ -413,8 +413,26 @@ async fn pair_then_stream_over_wss() {
     let list = r.json();
     assert_eq!(list[0]["id"], "d1");
     assert_eq!(list[0]["name"], "S23 kiosk");
-    assert!(list[0]["last_seen_ms"].as_i64().unwrap() > 0);
+    let seen = list[0]["last_seen_ms"].as_i64().unwrap();
+    assert!(seen > 0);
     assert!(!r.body.contains(&token));
+
+    // and again on every ping, or a phone that stays connected would look offline
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let ping = json!({"type": "ping", "t_phone_send": rppg_hub::now_ns()}).to_string();
+    ws.send(Message::Text(ping.into())).await.unwrap();
+    let pong = tokio::time::timeout(Duration::from_secs(5), ws.next()).await;
+    assert!(matches!(pong, Ok(Some(Ok(Message::Text(_))))));
+    let r = plain(
+        LOOP,
+        h.plain,
+        "GET",
+        "/api/devices",
+        &[("Cookie", &h.cookie)],
+        None,
+    )
+    .await;
+    assert!(r.json()[0]["last_seen_ms"].as_i64().unwrap() > seen);
 
     // revoking closes the live link and refuses the next one
     let r = plain(
@@ -607,6 +625,7 @@ async fn loopback_without_a_session_is_refused() {
         "/admin",
         "/signal",
         "/experiments",
+        "/compare",
         "/display-preview",
     ] {
         let r = plain(LOOP, p, "GET", page, &[], None).await;
@@ -655,6 +674,7 @@ async fn loopback_without_a_session_is_refused() {
     for path in [
         "/display-setup",
         "/display-nav.js",
+        "/compare.js",
         "/common.js",
         "/mqtt-lite.js",
         "/base.css",
@@ -777,6 +797,7 @@ async fn management_works_over_tls() {
     for path in [
         "/admin",
         "/experiments",
+        "/compare",
         "/signal",
         "/system",
         "/display-preview",
@@ -1153,6 +1174,7 @@ async fn display_preview_page_styles_and_the_way_back() {
     for path in [
         "/admin",
         "/experiments",
+        "/compare",
         "/signal",
         "/system",
         "/display-preview",

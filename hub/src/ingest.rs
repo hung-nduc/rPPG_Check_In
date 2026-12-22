@@ -95,10 +95,15 @@ async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr, device: 
                     Message::Binary(bytes) => on_frame(&app, bytes.to_vec()),
                     Message::Text(text) => {
                         let t_hub_recv = now_ns();
-                        if let Some(reply) = on_text(&app, text.as_str(), t_hub_recv)
-                            && socket.send(Message::Text(reply.into())).await.is_err() {
+                        if let Some(reply) = on_text(&app, text.as_str(), t_hub_recv) {
+                            // A ping every 5 s: the phone list goes by the last time it was seen.
+                            if let (Some(id), Some(cfg)) = (device, app.sec.cfg()) {
+                                cfg.devices.touch(id, t_hub_recv / 1_000_000);
+                            }
+                            if socket.send(Message::Text(reply.into())).await.is_err() {
                                 break;
                             }
+                        }
                     }
                     Message::Close(_) => break,
                     Message::Ping(_) | Message::Pong(_) => {}

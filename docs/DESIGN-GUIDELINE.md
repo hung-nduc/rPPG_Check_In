@@ -71,7 +71,7 @@ size of its own.
 For staff at a laptop, reading many numbers at once. Dense and calm; the same on every tab.
 
 **Shell** (`management.css`, built by `shellHeader()` in `common.js`): a fixed 48 px header with
-the hub's name, the navigation (Session, Experiments, Signal, System, Display preview; the
+the hub's name, the navigation (Session, Experiments, Compare, Signal, System, Display preview; the
 active item is marked by colour and an underline, never by weight, so nothing shifts when you
 switch tabs), the link state and "Log out". Below it one content column, `--content-max` 1280 px
 with 24 px padding, a 12-column grid with 16 px gaps. A page is `header.shell` + `main.page`, with

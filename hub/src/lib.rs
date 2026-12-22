@@ -321,6 +321,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             get(|| async { page(include_str!("../web/experiments.html")) }),
         )
         .route(
+            "/compare",
+            get(|| async { page(include_str!("../web/compare.html")) }),
+        )
+        .route(
             "/signal",
             get(|| async { page(include_str!("../web/signal.html")) }),
         )
@@ -351,6 +355,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
         .route(
             "/display-nav.js",
             get(|| async { asset("text/javascript", include_str!("../web/display-nav.js")) }),
+        )
+        .route(
+            "/compare.js",
+            get(|| async { asset("text/javascript", include_str!("../web/compare.js")) }),
         )
         .merge(pages)
         .route(

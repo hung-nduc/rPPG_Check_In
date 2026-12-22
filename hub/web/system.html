@@ -83,6 +83,22 @@
           <button id="unlock">Unlock</button>
         </div>
         <p class="muted" id="lockAck" style="margin: 8px 0 0"></p>
+        <h2 style="margin-top: 16px">Phone orientation</h2>
+        <div class="state" id="rotState">--</div>
+        <div class="row" style="margin-top: 8px">
+          <label
+            >Orientation
+            <select id="rotation">
+              <option value="landscape">Landscape (default)</option>
+              <option value="reverse_landscape">Landscape, flipped</option>
+              <option value="portrait">Portrait</option>
+              <option value="reverse_portrait">Portrait, flipped</option>
+              <option value="auto">Auto (follows the phone)</option>
+            </select>
+          </label>
+          <button class="primary" id="setRotation">Set</button>
+        </div>
+        <p class="muted" id="rotAck" style="margin: 8px 0 0">Do not change it during a recording.</p>
       </section>
 
       <section class="w3">
@@ -800,7 +816,13 @@
         ($(id).textContent = v == null ? "–" : `${fmt(v, d)} ${unit}`);
 
       // ---------------------------------------------------------------- commands and acks
-      const ackLine = { lock: "lockAck", unlock: "lockAck", detector: "detAck", bench: "benchAck" };
+      const ackLine = {
+        lock: "lockAck",
+        unlock: "lockAck",
+        rotation: "rotAck",
+        detector: "detAck",
+        bench: "benchAck",
+      };
       const waiting = {};
       const send = (cmd, extra = {}) => {
         const el = $(ackLine[cmd]);
@@ -832,6 +854,7 @@
       );
       $("lock").onclick = () => send("lock");
       $("unlock").onclick = () => send("unlock");
+      $("setRotation").onclick = () => send("rotation", { value: $("rotation").value });
       $("setDetector").onclick = () => send("detector", { value: $("detector").value });
       $("bench").onclick = () => {
         const n = Number($("benchFrames").value);
@@ -919,6 +942,7 @@
           (mismatch ? ` (not running: fell back to ${running}, or switching)` : "");
       };
       let detectorSet = false;
+      let rotationSet = false;
       let phone = null; // device, soc and android of the phone that sends health
       const deviceLabel = (d) =>
         d && d.device
@@ -957,6 +981,12 @@
             : v.settings_locked
               ? "Phone: settings locked"
               : `Phone: unlocked${v.unlocked_until ? `, locks at ${new Date(v.unlocked_until).toLocaleTimeString()}` : ""}`;
+        }
+        const rot = [...$("rotation").options].find((o) => o.value === v.rotation);
+        $("rotState").textContent = rot?.textContent.replace(" (default)", "") ?? "unknown";
+        if (rot && !rotationSet) {
+          rotationSet = true;
+          $("rotation").value = rot.value;
         }
         running = v.detector ?? running;
         showDetector();

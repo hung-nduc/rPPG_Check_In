@@ -39,6 +39,8 @@ A and B stay.
 **Pass, before any volunteer comes:** mean absolute error 5 bpm or less and a usable reading in at
 least 80 % of windows. If it fails, fix the signal before doing B.
 
+The hub's Compare page (`/compare`) runs one such run and shows both heart rates live.
+
 Report the error, bias and coverage. Do not report a correlation from A: at rest the heart rate
 barely changes, so it says nothing.
 

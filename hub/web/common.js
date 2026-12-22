@@ -9,8 +9,10 @@ export const time = (ms) => new Date(ms).toLocaleTimeString();
 
 // ------------------------------------------------------------ line chart with hover
 export class LineChart {
-  constructor(el, series, { spanMs, yMin, yMax, unit, refs = [] }) {
-    Object.assign(this, { el, series, spanMs, yMin, yMax, unit, refs });
+  // `from` fixes the left edge (else the chart ends now); `label(t)` writes a time; yLabels false
+  // leaves the values unnumbered (a unitless wave).
+  constructor(el, series, { spanMs, yMin, yMax, unit, refs = [], from, label, yLabels = true }) {
+    Object.assign(this, { el, series, spanMs, yMin, yMax, unit, refs, from, label, yLabels });
     this.cv = document.createElement("canvas");
     this.tip = document.createElement("div");
     this.tip.className = "tip";
@@ -48,7 +50,7 @@ export class LineChart {
       T = 6,
       B = 20;
     const now = Date.now();
-    const t0 = now - this.spanMs;
+    const t0 = this.from ?? now - this.spanMs;
     const vals = this.data
       .flat()
       .filter(([t, v]) => t >= t0 && v != null)
@@ -77,13 +79,16 @@ export class LineChart {
       g.moveTo(L, Y(v));
       g.lineTo(w - Rr, Y(v));
       g.stroke();
-      g.fillText(fmtTick(v, step), L - 6, Y(v));
+      if (this.yLabels) g.fillText(fmtTick(v, step), L - 6, Y(v));
     }
     g.textAlign = "center";
     g.textBaseline = "top";
     for (let k = 0; k <= 4; k++) {
       const t = t0 + (k * this.spanMs) / 4;
-      g.fillText(k === 4 ? "now" : `-${Math.round((now - t) / 1000)} s`, X(t), h - B + 5);
+      const text = this.label?.(t) ?? (k === 4 ? "now" : `-${Math.round((now - t) / 1000)} s`);
+      // a written time at the right end stays inside the canvas
+      g.textAlign = this.label && k === 4 ? "right" : "center";
+      g.fillText(text, X(t), h - B + 5);
     }
     // dashed reference lines, e.g. {v: 3, color: "--good"}
     g.setLineDash([6, 6]);
@@ -128,7 +133,7 @@ export class LineChart {
     g.moveTo(this.hover, T);
     g.lineTo(this.hover, h - B);
     g.stroke();
-    const lines = [time(tH)];
+    const lines = [this.label?.(tH) ?? time(tH)];
     this.series.forEach((s, i) => {
       let best = null;
       for (const p of this.data[i])
@@ -210,6 +215,9 @@ export class Config {
     return ok;
   }
 }
+
+/** The settings a study records with (Experiments and Compare publish them before a start). */
+export const STUDY_CONFIG = { level: 1, master: true, phone_hr: true, algo: "pos", win_s: 15 };
 
 // ------------------------------------------------------------ camera picture (/picture)
 // The 30 points are three outlines of 10 (docs/PROTOCOL.md section 6): forehead, right cheek,
@@ -373,6 +381,7 @@ export class Picture {
 const PAGES = [
   ["Session", "/admin"],
   ["Experiments", "/experiments"],
+  ["Compare", "/compare"],
   ["Signal", "/signal"],
   ["System", "/system"],
   ["Display preview", "/display-preview"],

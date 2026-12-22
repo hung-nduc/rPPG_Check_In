@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>rPPG compare</title>
+    <link rel="stylesheet" href="/base.css" />
+    <link rel="stylesheet" href="/management.css" />
+    <style>
+      .chart.strip {
+        height: 72px;
+      }
+      #hrChart {
+        height: 176px;
+      }
+      .legend i.cam {
+        background: var(--s1);
+      }
+      .legend i.fin {
+        background: var(--s2);
+      }
+      .strip-name {
+        display: flex;
+        gap: var(--sp-3);
+        color: var(--ink-2);
+        font-size: var(--fs-small);
+      }
+      th.n {
+        text-align: right;
+      }
+      .test {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--sp-4);
+        align-items: end;
+      }
+      .test .check {
+        min-height: var(--ctl-h);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="shell" id="shell"></header>
+    <main class="page">
+      <h1 class="page-title">Compare <small>camera against finger sensor</small></h1>
+
+      <section class="w4">
+        <h2>Camera</h2>
+        <div><span class="big" id="camBpm">–</span> <span class="muted">bpm</span></div>
+        <div>
+          <span id="camState">No signal</span> <span class="muted" id="camSnr">· SNR –</span>
+        </div>
+      </section>
+      <section class="w4">
+        <h2>Finger sensor</h2>
+        <div><span class="big" id="finBpm">–</span> <span class="muted">bpm</span></div>
+        <div id="finState">Not connected</div>
+      </section>
+      <section class="w4">
+        <h2>Difference</h2>
+        <div><span class="big muted" id="diff">–</span> <span class="muted">bpm</span></div>
+        <div class="muted">Camera minus finger</div>
+      </section>
+
+      <section class="w12">
+        <h2>
+          Pulse waves
+          <small
+            >last 10 s, each scaled to itself; the camera ends about 2 s earlier, so offsets mean
+            nothing</small
+          >
+        </h2>
+        <div class="strip-name">
+          <span class="legend"
+            ><span><i class="cam"></i>Camera</span></span
+          >
+          <span id="camWaveNote"></span>
+        </div>
+        <div class="chart strip" id="camWave"></div>
+        <div class="strip-name">
+          <span class="legend"
+            ><span><i class="fin"></i>Finger sensor</span></span
+          >
+          <span id="finWaveNote"></span>
+        </div>
+        <div class="chart strip" id="finWave"></div>
+      </section>
+
+      <section class="w12">
+        <div class="head">
+          <h2>Heart rate <small id="hrTitle">last 2:30</small></h2>
+          <div class="legend">
+            <span><i class="cam"></i>Camera</span><span><i class="fin"></i>Finger sensor</span>
+          </div>
+        </div>
+        <div class="chart" id="hrChart"></div>
+      </section>
+
+      <section class="w12">
+        <h2>Basic test <small>experiment A: 30 s to settle, then 2:00 still</small></h2>
+        <div class="test">
+          <label>Who<input id="who" value="self" maxlength="20" autocomplete="off" /></label>
+          <label class="check"
+            ><input type="checkbox" id="consent" />This person agrees to be recorded</label
+          >
+          <button type="button" class="primary" id="start" disabled>Start 2:30 test</button>
+          <button type="button" class="danger" id="stop" disabled>Stop and keep data</button>
+        </div>
+        <p><span class="state" id="stepName">Not running</span> <span id="stepLeft"></span></p>
+        <p class="muted" id="stepText"></p>
+        <p class="ack muted" id="hint"></p>
+        <p class="ack muted" id="ack"></p>
+      </section>
+
+      <section class="w12">
+        <h2>Result <small id="runName"></small></h2>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Window</th>
+                <th class="n">Camera, bpm</th>
+                <th class="n">Finger, bpm</th>
+                <th class="n">Difference, bpm</th>
+                <th>Usable</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p><span class="state" id="verdict">No result yet</span></p>
+        <p id="totals" class="muted"></p>
+        <p class="note" id="seenNote"></p>
+        <p class="note">Live figures; the report uses the Python check of the recording:</p>
+        <pre id="refCmd">–</pre>
+      </section>
+
+      <section class="w12">
+        <h2>Broker</h2>
+        <div class="row">
+          <label>WebSocket URL <input id="url" size="28" /></label>
+          <label>User <input id="user" size="10" /></label>
+          <label>Password <input id="password" type="password" size="12" /></label>
+          <button type="button" id="saveBroker">Save and reload</button>
+        </div>
+      </section>
+    </main>
+
+    <script type="module">
+      import { $, fmt, clock, connectBroker, LineChart, STUDY_CONFIG } from "./common.js";
+      import * as cmp from "./compare.js";
+
+      // Experiment A's settings. kiosk_source "hub" makes `shown` the hub's own estimate.
+      const CONFIG_A = {
+        ...STUDY_CONFIG,
+        jpeg_q: 95,
+        res: "640x480",
+        fps: 30,
+        kiosk_source: "hub",
+      };
+      const RUN_MS = (cmp.SETTLE_S + cmp.STILL_S) * 1000;
+      const WAVE_MS = 10000;
+      const KEY = "rppg-compare-run";
+
+      const { mqtt, config } = await connectBroker();
+
+      let hr = null; // {..payload, at}
+      const finger = { online: false, ir: null, ref: null };
+      let ppgAt = 0;
+      let lastRef = null; // newest ref/hr with a number: what the hub scores against
+      const ppg = []; // [t_ms, ir]
+      let study = null; // newest rppg/hub/study, with .at
+      let run = loadRun(); // {session, state, score, rows: {n: row}, cam: [], fin: []}
+      let before = null; // {session, due, good} of the last state message
+
+      function loadRun() {
+        try {
+          return JSON.parse(localStorage.getItem(KEY) || "null");
+        } catch {
+          return null;
+        }
+      }
+      const saveRun = () => localStorage.setItem(KEY, JSON.stringify(run));
+      const active = () => study?.state === "running" || study?.state === "paused";
+      const mine = () => cmp.isRun(study);
+
+      // The camera value is the hub's `shown.bpm`, the field the study's score uses (sample_now in
+      // hub/src/study.rs); it is null when the signal is weak.
+      const camera = () => hr && cmp.freshBpm({ bpm: hr.shown?.bpm, at: hr.at }, Date.now());
+
+      // ---------------------------------------------------------------- charts
+      const wave = (id, color, gapMs) =>
+        new LineChart($(id), [{ name: "wave", color, gapMs, digits: 2 }], {
+          spanMs: WAVE_MS,
+          unit: "",
+          from: 0,
+          yLabels: false,
+        });
+      const camWave = wave("camWave", "--s1", 200);
+      const finWave = wave("finWave", "--s2", cmp.GAP_MS);
+      const hrChart = new LineChart(
+        $("hrChart"),
+        [
+          { name: "Camera", color: "--s1" },
+          { name: "Finger sensor", color: "--s2" },
+        ],
+        { spanMs: RUN_MS, yMin: 60, yMax: 90, unit: "bpm" },
+      );
+      const live = { cam: [], fin: [] };
+
+      /** Adds a heart rate (null: a gap) to the rolling chart and, in a run, to its record. */
+      function point(which, bpm) {
+        const now = Date.now();
+        live[which].push([now, bpm]);
+        while (live[which][0][0] < now - RUN_MS * 1.2) live[which].shift();
+        if (mine() && study.state === "running" && run?.session === study.session) {
+          const ms = Math.min(RUN_MS, study.elapsed_s * 1000 + (now - study.at));
+          run[which].push([ms, bpm]);
+          saveRun();
+        }
+      }
+
+      function drawWaves() {
+        const camPts =
+          hr?.wave && Date.now() - hr.at <= cmp.MAX_AGE_MS ? cmp.cameraWave(hr.t, hr.wave) : [];
+        const fingerUp = Date.now() - ppgAt <= cmp.MAX_AGE_MS && finger.online;
+        const noFinger = fingerUp && cmp.median(finger.ir) < cmp.NO_FINGER;
+        // drift is taken over the whole buffer, so the left edge of the 10 s has neighbours
+        const finPts = fingerUp && !noFinger ? cmp.removeDrift(ppg, 1200, -1) : [];
+        // one time axis for both, from the hub's times; it ends at the newest sample of either
+        const end = Math.max(camPts.at(-1)?.[0] ?? 0, finPts.at(-1)?.[0] ?? 0) || Date.now();
+        for (const [chart, pts] of [
+          [camWave, camPts],
+          [finWave, finPts],
+        ]) {
+          chart.data[0] = pts.filter(([t]) => t >= end - WAVE_MS);
+          chart.from = end - WAVE_MS;
+          chart.label = (t) => (end - t < 100 ? "0 s" : `-${+((end - t) / 1000).toFixed(1)} s`);
+          chart.draw();
+        }
+        $("camWaveNote").textContent = camPts.length ? "" : "No camera wave";
+        $("finWaveNote").textContent = noFinger
+          ? "No finger"
+          : finPts.length
+            ? ""
+            : "No finger signal";
+      }
+
+      function drawHr() {
+        const useRun = mine() && run?.session === study.session && (active() || run.cam.length > 0);
+        hrChart.from = useRun ? 0 : undefined;
+        hrChart.label = useRun ? (t) => clock(t / 1000) : undefined;
+        hrChart.data = useRun ? [run.cam, run.fin] : [live.cam, live.fin];
+        $("hrTitle").textContent = useRun ? "over the test run, 0:00 to 2:30" : "last 2:30";
+        hrChart.draw();
+      }
+
+      // ---------------------------------------------------------------- cards
+      const QUALITY = {
+        good: ["Signal good", "ok"],
+        fair: ["Signal fair", "warn"],
+        weak: ["Signal weak", "bad"],
+      };
+      function word(id, text, cls) {
+        $(id).textContent = text;
+        $(id).className = cls;
+      }
+      function showCards() {
+        const now = Date.now();
+        const fresh = hr && now - hr.at <= cmp.MAX_AGE_MS;
+        const cam = camera();
+        $("camBpm").textContent = fmt(cam, 1);
+        if (!fresh) word("camState", "No signal", "muted");
+        else if (cam == null && hr.bpm == null && hr.progress < 1)
+          word("camState", `Measuring, ${Math.round(hr.progress * 100)} %`, "muted");
+        else word("camState", ...(QUALITY[hr.shown?.quality] ?? QUALITY.weak));
+        $("camSnr").textContent =
+          `· SNR ${fresh && hr.snr_db != null ? `${fmt(hr.snr_db)} dB` : "–"}`;
+
+        const f = cmp.fingerState({ ...finger, now });
+        $("finBpm").textContent = fmt(f.bpm, 1);
+        word(
+          "finState",
+          f.state,
+          f.state === "Reading"
+            ? "ok"
+            : f.state === "No finger"
+              ? "warn"
+              : f.state === "Measuring"
+                ? "muted"
+                : "bad",
+        );
+        const d = cmp.difference(cam, f.bpm);
+        $("diff").textContent = cmp.signed(d);
+        $("diff").className = d == null ? "big muted" : "big";
+      }
+
+      // ---------------------------------------------------------------- the test
+      function say(ok, text) {
+        word("ack", text, `ack ${ok == null ? "muted" : ok ? "ok" : "bad"}`);
+      }
+      function showTest() {
+        const other = active() && !mine();
+        $("start").disabled = !$("consent").checked || active();
+        $("stop").disabled = !(active() && mine());
+        $("who").disabled = $("consent").disabled = active();
+        $("hint").textContent = other
+          ? `Another study is running (${study.session}). It has to end before a test can start.`
+          : !active() && !$("consent").checked
+            ? "Start needs consent."
+            : active() && Date.now() - study.at > 5000
+              ? "No news from the hub for 5 s."
+              : "";
+        if (!mine()) {
+          word("stepName", "Not running", "state");
+          $("stepLeft").textContent = $("stepText").textContent = "";
+          return;
+        }
+        const going = active();
+        word(
+          "stepName",
+          going
+            ? `${study.name}${study.state === "paused" ? " (paused)" : ""}`
+            : study.state === "done"
+              ? "Done"
+              : "Stopped",
+          "state",
+        );
+        $("stepLeft").textContent = going
+          ? `step ${study.step} of ${study.steps}, ${clock(study.step_left_s)} left`
+          : "";
+        $("stepText").textContent = going ? study.text : "";
+      }
+
+      function showResult() {
+        const body = $("rows");
+        body.textContent = "";
+        const rows = run ? Object.values(run.rows) : [];
+        const passedBy = run?.score?.windows ?? 0;
+        for (let n = 1; n <= cmp.WINDOWS; n++) {
+          const r = run?.rows[n];
+          const tr = document.createElement("tr");
+          const cells = [
+            [`${n} (${clock((n - 1) * 15)} to ${clock(n * 15)})`],
+            [fmt(r?.cam), "n"],
+            [fmt(r?.finger), "n"],
+            [cmp.signed(r?.diff ?? null), "n"],
+            r
+              ? r.why
+                ? [`No: ${r.why}`, "warn"]
+                : ["Yes", "ok"]
+              : [n <= passedBy ? "Not seen by this page" : "–", "muted"],
+          ];
+          for (const [text, cls] of cells) {
+            const td = document.createElement("td");
+            td.textContent = text;
+            td.className = cls ?? "";
+            tr.append(td);
+          }
+          body.append(tr);
+        }
+        $("runName").textContent = run ? run.session : "";
+        $("refCmd").textContent =
+          `cd analysis; uv run python -m rppg_ref ..\\hub\\data\\sessions\\${run?.session ?? "<name>"}`;
+        if (!run) return;
+        const s = cmp.summary(rows, run.score, run.state);
+        word(
+          "verdict",
+          s.verdict
+            ? `${s.verdict}${s.why ? `: ${s.why}` : ""}`
+            : run.state === "stopped"
+              ? "Stopped early: not judged"
+              : "Test running: no verdict yet",
+          `state ${s.verdict === "Pass" ? "ok" : s.verdict ? "bad" : "muted"}`,
+        );
+        $("totals").textContent =
+          `Mean absolute error ${fmt(s.mae)} bpm · bias ${cmp.signed(s.bias)} bpm · usable windows ${s.usable} of ${run.state === "done" ? cmp.WINDOWS : s.windows}. ` +
+          `Pass: error ${cmp.PASS_MAE} bpm or less and at least ${cmp.PASS_USABLE * 100} % of windows usable.`;
+        $("seenNote").textContent = s.sawAll
+          ? ""
+          : `This page saw ${s.seen} of ${s.windows} windows. Error and usable count are the hub's (camera quality only); bias is from the windows seen.`;
+      }
+
+      function render() {
+        showCards();
+        showTest();
+        drawWaves();
+        drawHr();
+      }
+
+      $("consent").onchange = showTest;
+      $("start").onclick = () => {
+        const who = $("who").value;
+        // Study start takes the settings as they are (hub/src/study.rs), so publish them first.
+        if (!config.publish(CONFIG_A)) return say(false, "Not connected to the broker.");
+        const ok = mqtt.publish(
+          "rppg/ctrl/study",
+          {
+            cmd: "start",
+            session: cmp.sessionName(new Date(), who),
+            volunteer: { code: cmp.codeOf(who), consent: $("consent").checked },
+            steps: cmp.STEPS,
+          },
+          { qos: 1 },
+        );
+        say(
+          ok ? null : false,
+          ok ? "Settings and start sent, waiting for the hub…" : "Not connected to the broker.",
+        );
+      };
+      $("stop").onclick = () => {
+        if (!confirm("Stop the test now? The data recorded so far is kept.")) return;
+        if (!mqtt.publish("rppg/ctrl/study", { cmd: "stop" }, { qos: 1 }))
+          say(false, "Not connected to the broker.");
+      };
+
+      // ---------------------------------------------------------------- live data
+      mqtt.subscribe("rppg/hub/hr", (_, t) => {
+        hr = { ...JSON.parse(t), at: Date.now() };
+        point("cam", hr.shown?.bpm ?? null);
+      });
+      mqtt.subscribe("rppg/ref/hr", (_, t) => {
+        finger.ref = { bpm: JSON.parse(t).bpm, at: Date.now() };
+        if (typeof finger.ref.bpm === "number") lastRef = finger.ref;
+        point("fin", finger.ref.bpm);
+      });
+      mqtt.subscribe(
+        "rppg/ref/ppg",
+        (_, t) => {
+          const m = JSON.parse(t);
+          finger.ir = m.ir;
+          ppgAt = Date.now();
+          cmp.addPpg(ppg, m);
+        },
+        1,
+      );
+      mqtt.subscribe(
+        "rppg/esp32/status",
+        (_, t) => {
+          finger.online = t === "online";
+        },
+        1,
+      );
+      mqtt.subscribe(
+        "rppg/hub/study",
+        (_, t) => {
+          study = { ...JSON.parse(t), at: Date.now() };
+          if (mine()) {
+            if (run?.session !== study.session)
+              run = { session: study.session, rows: {}, cam: [], fin: [] };
+            const row = cmp.takeRow(
+              before?.session === study.session ? before : null,
+              study,
+              camera(),
+              cmp.freshBpm(lastRef, Date.now()),
+            );
+            if (row) run.rows[row.n] = row;
+            run.state = study.state;
+            run.score = study.scores?.still_lit ?? { windows: 0, good: 0, mean_abs_err: null };
+            before = { session: study.session, due: cmp.windowsDue(study), good: run.score.good };
+            saveRun();
+            showResult();
+          }
+          showTest();
+        },
+        1,
+      );
+      mqtt.subscribe(
+        "rppg/hub/ack",
+        (_, t) => {
+          const a = JSON.parse(t);
+          if (a.cmd?.startsWith("study."))
+            say(a.ok, `${a.cmd}: ${a.ok ? "ok" : "refused"}, ${a.msg}`);
+        },
+        1,
+      );
+
+      setInterval(render, 500);
+      showResult();
+      render();
+    </script>
+  </body>
+</html>

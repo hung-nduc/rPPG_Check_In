@@ -229,7 +229,7 @@ async fn main() -> anyhow::Result<()> {
     app.log(
         Level::Info,
         format!(
-            "hub listening on {} (/ingest from this machine, /picture, /kiosk, /admin, /experiments, /signal, /system, /diagnostics -> /system, /health)",
+            "hub listening on {} (/ingest from this machine, /picture, /kiosk, /admin, /experiments, /compare, /signal, /system, /diagnostics -> /system, /health)",
             listener.local_addr()?
         ),
     );

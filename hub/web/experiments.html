@@ -375,11 +375,11 @@
         connectBroker,
         STUDY_STEPS,
         studySteps,
+        STUDY_CONFIG,
       } from "./common.js";
 
       const { mqtt, config } = await connectBroker();
       const REPLAYS = ["base", "q70", "q50", "l2", "l3", "fps15"];
-      const STUDY_CONFIG = { level: 1, master: true, phone_hr: true, algo: "pos", win_s: 15 };
       const STUDY_LINE = "L1 · master recording on · phone heart rate on · POS · 15 s window";
       const NAME_OK = /^[A-Za-z0-9_-]+$/;
 
