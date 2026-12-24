@@ -6,15 +6,1037 @@
     <title>rPPG Diagnostics</title>
     <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/management.css" />
+    <style>
+      /* under the header and the status bar, which may wrap: the script measures them */
+      .group {
+        grid-column: 1 / -1;
+        margin: var(--sp-4) 0 0;
+        font-size: var(--fs-title);
+        scroll-margin-top: var(--anchor, calc(var(--shell-h) + var(--strip-h) + var(--sp-2)));
+      }
+      .jump {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--sp-2);
+      }
+      .card-num {
+        font-size: var(--fs-stat);
+        font-weight: 600;
+      }
+      .card-num small {
+        font-size: var(--fs-body);
+        color: var(--ink-2);
+        font-weight: 400;
+      }
+      .sub {
+        min-height: 20px;
+        color: var(--ink-3);
+      }
+      .head span {
+        color: var(--ink-2);
+        font-size: var(--fs-small);
+      }
+      .head h3 {
+        margin: 0;
+      }
+      #spec {
+        width: 100%;
+        height: auto;
+      }
+      #wave {
+        width: 100%;
+        height: 240px;
+        display: block;
+      }
+      .proc table td:first-child {
+        color: var(--ink-2);
+        white-space: nowrap;
+      }
+      .proc pre {
+        margin: var(--sp-2) 0;
+      }
+      #regionTable td,
+      #regionTable th {
+        text-align: right;
+        white-space: nowrap;
+      }
+      #regionTable td:first-child,
+      #regionTable th:first-child {
+        text-align: left;
+      }
+      #regionTable i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        margin-right: var(--sp-2);
+      }
+      #regionTable tr.fused {
+        font-weight: 600;
+      }
+      .timing {
+        height: 160px;
+      }
+      #benchTable th,
+      #benchTable td {
+        white-space: nowrap;
+      }
+      #benchFrames {
+        width: 6em;
+      }
+      .pbox {
+        position: relative;
+        max-width: 420px;
+        margin-top: var(--sp-2);
+        aspect-ratio: 4 / 3;
+        border-radius: var(--r-ctl);
+        overflow: hidden;
+        background: var(--page);
+      }
+      .pbox canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .pbox span {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        color: var(--ink-2);
+      }
+      #log {
+        height: 260px;
+        overflow: auto;
+        font: var(--fs-small) / 1.45 var(--mono);
+      }
+      #log .warn {
+        color: var(--fair);
+      }
+      #log .error {
+        color: var(--weak);
+      }
+      .conn {
+        max-width: 720px;
+      }
+    </style>
   </head>
   <body>
     <header class="shell" id="shell"></header>
     <main class="page">
-      <h1 class="page-title">Diagnostics</h1>
+      <h1 class="page-title">Diagnostics <small>for finding faults</small></h1>
+      <nav class="jump" aria-label="Sections of this page">
+        <a class="btn" href="#signal">Signal</a>
+        <a class="btn" href="#speed">Speed</a>
+        <a class="btn" href="#benchmark">Benchmark</a>
+        <a class="btn" href="#standalone">Phone without the hub</a>
+        <a class="btn" href="#preview">Camera on this laptop</a>
+        <a class="btn" href="#logs">Log</a>
+        <a class="btn" href="#connection">Connection</a>
+      </nav>
+
+      <!-- ------------------------------------------------------------ Signal -->
+      <h2 class="group" id="signal">Signal</h2>
+      <section class="w3">
+        <h3>Camera (hub)</h3>
+        <div class="card-num"><span id="hubBpm">–</span> <small>bpm</small></div>
+        <div class="sub" id="hubSub">no reading</div>
+      </section>
+      <section class="w3">
+        <h3>Phone</h3>
+        <div class="card-num"><span id="phBpm">–</span> <small>bpm</small></div>
+        <div class="sub" id="phSub">no reading</div>
+      </section>
+      <section class="w3">
+        <h3>Finger sensor (reference)</h3>
+        <div class="card-num"><span id="refBpm">–</span> <small>bpm</small></div>
+        <div class="sub" id="refSub">no reading</div>
+      </section>
+      <section class="w3">
+        <h3>Shown on the kiosk</h3>
+        <div class="card-num"><span id="shBpm">–</span> <small>bpm</small></div>
+        <div class="sub" id="shSub">no reading</div>
+      </section>
+
+      <section class="w7">
+        <div class="head">
+          <h3 id="specTitle">Spectrum of the fused pulse (Welch, last 15 s)</h3>
+          <span>Shaded: what SNR counts as signal (±0.1 Hz at the peak and its harmonic)</span>
+        </div>
+        <svg
+          id="spec"
+          viewBox="0 0 760 260"
+          role="img"
+          aria-label="Power spectrum of the fused pulse from 0.7 to 4 Hz"
+        ></svg>
+        <p class="note" id="halfNote">Waiting for an estimate.</p>
+      </section>
+      <section class="w5 proc">
+        <h3>Processing</h3>
+        <table>
+          <tr>
+            <td>Method and window</td>
+            <td><span id="methodNow">–</span> <a href="/settings#heart">Change in Settings</a></td>
+          </tr>
+          <tr>
+            <td>Band-pass</td>
+            <td>0.7 to 4 Hz, Butterworth</td>
+          </tr>
+          <tr>
+            <td>Region fusion</td>
+            <td>weighted by SNR</td>
+          </tr>
+          <tr>
+            <td>Quality</td>
+            <td>good from 3 dB, fair from 0 dB</td>
+          </tr>
+          <tr>
+            <td>New estimate</td>
+            <td>every 1 s, 2.1 s behind</td>
+          </tr>
+        </table>
+        <p class="note">
+          This page cannot run programs. To replay a stored session with the method in use, run this
+          on the hub PC (the replay tool has no window option yet):
+        </p>
+        <pre id="replayCmd"></pre>
+        <button id="copyCmd">Copy the command</button>
+      </section>
+
+      <section class="w5">
+        <h3>Face regions</h3>
+        <div class="scroll">
+          <table id="regionTable">
+            <thead>
+              <tr>
+                <th>Region</th>
+                <th>bpm</th>
+                <th>SNR, dB</th>
+                <th>Weight</th>
+              </tr>
+            </thead>
+            <tbody id="regionRows">
+              <tr>
+                <td colspan="4" class="muted">No estimate yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note" id="regionNote">Weight follows each region's SNR.</p>
+      </section>
+      <section class="w7">
+        <div class="head">
+          <h3>Fused pulse, last 10 s (filtered)</h3>
+          <span>The hub sends only the fused wave, not one per region</span>
+        </div>
+        <canvas id="wave" aria-label="Fused pulse over the last 10 seconds"></canvas>
+      </section>
+      <section class="w12">
+        <div class="head">
+          <h3>SNR, last 5 minutes</h3>
+          <div class="legend">
+            <span><i style="background: var(--s1)"></i>Hub</span>
+            <span><i style="background: var(--s3)"></i>Phone</span>
+            <span>Dashed lines: good 3 dB, fair 0 dB</span>
+          </div>
+        </div>
+        <div class="chart" id="snrChart" style="height: 200px"></div>
+      </section>
+
+      <!-- ------------------------------------------------------------ Speed -->
+      <h2 class="group" id="speed">Speed</h2>
+      <section class="w4">
+        <h3>Phone face points, ms</h3>
+        <div class="chart timing" id="cDetect"></div>
+      </section>
+      <section class="w4">
+        <h3>Phone JPEG encode, ms</h3>
+        <div class="chart timing" id="cEncode"></div>
+      </section>
+      <section class="w4">
+        <h3>Phone-only chain CPU, ms per second</h3>
+        <div class="chart timing" id="cCpu"></div>
+      </section>
+      <section class="w4">
+        <h3>Phone region means, ms per frame</h3>
+        <div class="chart timing" id="cMeans"></div>
+      </section>
+      <section class="w4">
+        <div class="head">
+          <h3>Network delay, ms</h3>
+          <div class="legend">
+            <span><i style="background: var(--s1)"></i>p50</span>
+            <span><i style="background: var(--s2)"></i>p95</span>
+          </div>
+        </div>
+        <div class="chart timing" id="cDelay"></div>
+      </section>
+      <section class="w4">
+        <h3>Hub decode per frame, ms</h3>
+        <div class="chart timing" id="cDecode"></div>
+      </section>
+      <section class="w12">
+        <h3>Now</h3>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th></th>
+                <th>Hub</th>
+                <th>Phone</th>
+              </tr>
+            </thead>
+            <tbody id="nowRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ Benchmark -->
+      <h2 class="group" id="benchmark">Benchmark</h2>
+      <section class="w12">
+        <p class="note">
+          Times every face detector on the phone. It takes about a minute for all of them, and face
+          detection pauses meanwhile.
+        </p>
+        <p class="warn" id="benchLock" role="status" hidden>
+          Not possible while a recording is running.
+        </p>
+        <p><span class="state" id="benchState">idle</span></p>
+        <progress id="benchBar" max="1" value="0" aria-label="Benchmark progress"></progress>
+        <div class="row">
+          <label
+            >Frames to collect
+            <input id="benchFrames" type="number" min="1" max="120" placeholder="60" />
+          </label>
+          <button class="primary" id="bench">Run benchmark</button>
+        </div>
+        <p class="ack muted" id="benchAck" role="status"></p>
+        <h3>Result <small class="muted" id="benchWhen"></small></h3>
+        <p class="muted" id="benchDevice"></p>
+        <div class="scroll">
+          <table id="benchTable">
+            <thead>
+              <tr>
+                <th>Backend / model</th>
+                <th>Init ms</th>
+                <th>Detect ms</th>
+                <th>Landmark ms</th>
+                <th>Total mean ms</th>
+                <th>Total p95 ms</th>
+                <th>Mean dist px vs MediaPipe-GPU</th>
+                <th>Battery mA</th>
+                <th>Face frames</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody id="benchRows">
+              <tr>
+                <td colspan="10" class="muted">No result yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ Phone without the hub -->
+      <h2 class="group" id="standalone">Phone without the hub</h2>
+      <section class="w12">
+        <p class="note">
+          The phone measures on its own screen, without the hub. For finding faults; not for medical
+          use.
+        </p>
+        <p class="warn" id="standLock" role="status" hidden>
+          Not possible while a recording is running.
+        </p>
+        <p>Phone: <b id="standState">unknown</b></p>
+        <button id="standBtn">Force standalone</button>
+        <p class="ack muted" id="standAck" role="status"></p>
+      </section>
+
+      <!-- ------------------------------------------------------------ Camera on this laptop -->
+      <h2 class="group" id="preview">Camera on this laptop</h2>
+      <section class="w12">
+        <p class="note">
+          The volunteer agreed to being recorded and analysed, not to being watched from another
+          computer. By default only the kiosk screen shows the picture. Switch this on to see it
+          here for tuning: it ends by itself after 10 minutes and every management page shows a red
+          badge meanwhile.
+        </p>
+        <div id="previewRow"></div>
+        <div class="pbox">
+          <canvas id="previewCv"></canvas><span id="previewOff">Preview off</span>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------ Log -->
+      <h2 class="group" id="logs">Log</h2>
+      <section class="w12">
+        <p class="note">The last 500 lines. Scroll up to stop following new ones.</p>
+        <div id="log" tabindex="0" role="log" aria-label="Log lines"></div>
+      </section>
+
+      <!-- ------------------------------------------------------------ Connection -->
+      <h2 class="group" id="connection">Connection</h2>
+      <section class="w12 conn">
+        <h3>Message broker</h3>
+        <p id="brokerState" class="muted" role="status">connecting</p>
+        <p class="note">
+          The hub normally hands out the address and login itself. What you type here is only used
+          when it does not.
+        </p>
+        <div class="row">
+          <label>WebSocket URL <input id="url" size="28" /></label>
+          <label>User <input id="user" size="10" autocomplete="off" /></label>
+          <label
+            >Password <input id="password" type="password" size="12" autocomplete="off"
+          /></label>
+          <button id="saveBroker">Save and reload</button>
+        </div>
+        <h3 style="margin-top: 16px">Who is connected</h3>
+        <table>
+          <tbody id="statusRows"></tbody>
+        </table>
+      </section>
     </main>
+
     <script type="module">
-      import { openPage } from "./shell.js";
+      import { $, css, fmt, time, LineChart, Picture, REGIONS } from "./common.js";
+      import { phoneHealth } from "./live.js";
+      import { saveBrokerSettings } from "./mqtt-lite.js";
+      import { el, NO_BROKER, openPage, row, toast, toggle } from "./shell.js";
+
       const page = await openPage();
+      const { mqtt, config } = page;
+      const on = (topic, fn, qos = 0) => mqtt.subscribe(topic, (_, t) => fn(JSON.parse(t)), qos);
+      const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      /** Sends a command to the phone; says when it could not. */
+      const phoneCmd = (msg) =>
+        mqtt.publish("rppg/ctrl/phone", msg, { qos: 1 }) || (toast(NO_BROKER, false), false);
+      const say = (id, cls, text) => {
+        $(id).className = `ack ${cls}`;
+        $(id).textContent = text;
+      };
+
+      // ================================================================ Signal
+      const NAMES = { good: "Good", fair: "Fair", weak: "Weak" };
+      const CLASS = { good: "ok", fair: "warn", weak: "bad" };
+      const quality = (q, snr) => [
+        el("span", { className: CLASS[q] ?? "bad" }, NAMES[q] ?? "Weak"),
+        snr != null ? `, SNR ${fmt(snr)} dB` : "",
+      ];
+      const usable = (v) => (v && v.bpm != null && v.quality !== "weak" ? v.bpm : null);
+      let lastHr = null;
+      function cards() {
+        const hr = lastHr;
+        const ref = page.live.finger.ref;
+        const finger = ref && Date.now() - ref.at < 5000 ? ref.bpm : null;
+        const hub = usable(hr);
+        $("refBpm").textContent = finger != null ? fmt(finger, 0) : "–";
+        $("refSub").textContent =
+          finger != null && hub != null
+            ? `Hub minus finger: ${hub - finger >= 0 ? "+" : "−"}${fmt(Math.abs(hub - finger))} bpm`
+            : finger != null
+              ? "reference"
+              : "no reading";
+        if (!hr) return;
+        $("hubBpm").textContent = hub != null ? fmt(hub) : "–";
+        $("hubSub").replaceChildren(
+          ...(hr.bpm == null
+            ? [`measuring, ${Math.round((hr.progress ?? 0) * 100)} %`]
+            : quality(hr.quality, hr.snr_db)),
+        );
+        const p = hr.phone;
+        const ph = usable(p);
+        $("phBpm").textContent = ph != null ? fmt(ph) : "–";
+        $("phSub").replaceChildren(
+          ...(p ? quality(p.quality, p.snr_db) : ["no reading (computed on the phone too: off?)"]),
+        );
+        const sh = hr.shown;
+        $("shBpm").textContent = sh && sh.bpm != null ? fmt(sh.bpm) : "–";
+        const SRC = { hub: "Hub", phone: "Phone", quality: "By signal quality", custom: "Custom" };
+        $("shSub").textContent = sh
+          ? `${SRC[sh.source] ?? sh.source}${sh.hub_share != null ? `: ${Math.round(sh.hub_share * 100)} % hub, ${Math.round((1 - sh.hub_share) * 100)} % phone` : ""}`
+          : "no reading";
+      }
+
+      const snrChart = new LineChart(
+        $("snrChart"),
+        [
+          { name: "Hub", color: "--s1" },
+          { name: "Phone", color: "--s3" },
+        ],
+        {
+          spanMs: 300000,
+          yMin: -3,
+          yMax: 9,
+          unit: "dB",
+          refs: [
+            { v: 3, color: "--good" },
+            { v: 0, color: "--fair" },
+          ],
+        },
+      );
+
+      const X0 = 40;
+      const X1 = 740;
+      const F0 = 0.7;
+      const F1 = 4;
+      const SY0 = 220; // power 0
+      const SY1 = 32; // power 1
+      const fx = (f) => X0 + ((f - F0) / (F1 - F0)) * (X1 - X0);
+      function node(name, attrs, text) {
+        const e = document.createElementNS("http://www.w3.org/2000/svg", name);
+        for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+        if (text != null) e.textContent = text;
+        return e;
+      }
+      const label = (x, y, text, size = 11, anchor = "middle", fill = "--ink-2") =>
+        node("text", { x, y, fill: css(fill), "font-size": size, "text-anchor": anchor }, text);
+      function drawSpectrum(hr) {
+        const svg = $("spec");
+        svg.textContent = "";
+        const sp = hr?.spectrum;
+        for (const y of [220, 160, 100, 40])
+          svg.append(node("line", { x1: X0, x2: X1, y1: y, y2: y, stroke: css("--grid") }));
+        for (const f of [0.7, 1, 1.5, 2, 2.5, 3, 3.5, 4])
+          svg.append(label(fx(f), 240, f === 4 ? "4.0 Hz" : f === 0.7 ? "0.7 Hz" : f.toFixed(1)));
+        if (!sp || !Array.isArray(sp.power))
+          return svg.append(label(390, 130, "No estimate yet", 13));
+        const peak = hr.peak_hz;
+        const s1 = css("--s1");
+        if (peak != null) {
+          for (const f of [peak, 2 * peak]) {
+            const a = Math.max(F0, f - 0.1);
+            const b = Math.min(F1, f + 0.1);
+            if (b <= a) continue;
+            svg.append(
+              node("rect", {
+                x: fx(a),
+                y: 20,
+                width: fx(b) - fx(a),
+                height: 200,
+                fill: s1,
+                "fill-opacity": 0.14,
+              }),
+            );
+          }
+        }
+        const fy = (v) => SY0 + (SY1 - SY0) * Math.min(1, Math.max(0, v));
+        const pts = sp.power.map(
+          (v, i) => `${fx(sp.f0_hz + i * sp.df_hz).toFixed(1)} ${fy(v).toFixed(1)}`,
+        );
+        svg.append(
+          node("path", { d: `M${pts.join(" L")}`, fill: "none", stroke: s1, "stroke-width": 2.5 }),
+        );
+        if (peak == null) return;
+        const i = Math.round((peak - sp.f0_hz) / sp.df_hz);
+        const v = sp.power[Math.min(sp.power.length - 1, Math.max(0, i))] ?? 1;
+        svg.append(
+          node("circle", {
+            cx: fx(peak),
+            cy: fy(v),
+            r: 5,
+            fill: s1,
+            stroke: css("--surface"),
+            "stroke-width": 2,
+          }),
+        );
+        const right = fx(peak) < 560;
+        svg.append(
+          label(
+            fx(peak) + (right ? 10 : -10),
+            fy(v) + 4,
+            `peak ${peak.toFixed(2)} Hz, ${Math.round(peak * 60)} bpm`,
+            12,
+            right ? "start" : "end",
+            "--ink",
+          ),
+        );
+        for (const f of [peak, 2 * peak])
+          if (f <= F1) svg.append(label(fx(f), 256, `${Math.round(f * 60)} bpm`));
+      }
+      function halfNote(hr) {
+        const note = $("halfNote");
+        if (hr.peak_hz == null) return (note.textContent = "Waiting for an estimate.");
+        const half = hr.peak_hz / 2;
+        note.textContent = hr.halved
+          ? `Half-frequency check: a peak at ${half.toFixed(2)} Hz is above 30 % of the main one, so the reading was moved down to ${Math.round(half * 60)} bpm.`
+          : `Half-frequency check: no peak at ${half.toFixed(2)} Hz above 30 % of the main peak, so ${Math.round(hr.peak_hz * 60)} bpm is kept.`;
+      }
+
+      function regions(hr) {
+        const rs = hr.region_stats;
+        if (!rs) return;
+        const rows = [];
+        const line = (first, ...rest) =>
+          el("tr", {}, el("td", {}, ...first), ...rest.map((v) => el("td", {}, v)));
+        let low = null;
+        for (const r of REGIONS) {
+          const v = rs[r.key];
+          if (!v) continue;
+          if (!low || v.snr_db < low.v.snr_db) low = { r, v };
+          const mark = el("i");
+          mark.style.background = r.color;
+          rows.push(
+            line(
+              [mark, r.label],
+              fmt(v.bpm),
+              fmt(v.snr_db),
+              `${Math.round((v.weight ?? 0) * 100)} %`,
+            ),
+          );
+        }
+        const fused = line(["Fused"], fmt(hr.bpm), fmt(hr.snr_db), "–");
+        fused.className = "fused";
+        $("regionRows").replaceChildren(...rows, fused);
+        $("regionNote").textContent = low
+          ? `${low.r.label} has the lowest SNR (${fmt(low.v.snr_db)} dB). Weight follows each region's SNR.`
+          : "Weight follows each region's SNR.";
+      }
+
+      let wave = [];
+      function drawWave() {
+        const cv = $("wave");
+        const dpr = devicePixelRatio || 1;
+        const w = cv.clientWidth;
+        const h = cv.clientHeight;
+        cv.width = w * dpr;
+        cv.height = h * dpr;
+        const g = cv.getContext("2d");
+        g.scale(dpr, dpr);
+        g.strokeStyle = css("--grid");
+        g.lineWidth = 1;
+        for (const y of [0.2, 0.5, 0.8]) {
+          g.beginPath();
+          g.moveTo(0, y * h);
+          g.lineTo(w, y * h);
+          g.stroke();
+        }
+        g.fillStyle = css("--ink-2");
+        g.font = "11px system-ui, sans-serif";
+        for (const s of [0, 5, 10]) {
+          g.textAlign = s === 0 ? "left" : s === 10 ? "right" : "center";
+          g.fillText(
+            s === 10 ? "now" : `-${10 - s} s`,
+            (s / 10) * (w - 4) + (s === 0 ? 2 : 0),
+            h - 4,
+          );
+        }
+        if (wave.length < 2) return;
+        const peak = Math.max(...wave.map(Math.abs)) || 1;
+        g.strokeStyle = css("--s1");
+        g.lineWidth = 2;
+        g.lineJoin = "round";
+        g.beginPath();
+        wave.forEach((v, i) => {
+          const x = (i / (wave.length - 1)) * w;
+          const y = h * 0.5 - (v / peak) * h * 0.36;
+          i ? g.lineTo(x, y) : g.moveTo(x, y);
+        });
+        g.stroke();
+      }
+      new ResizeObserver(drawWave).observe($("wave"));
+
+      on("rppg/hub/hr", (hr) => {
+        lastHr = hr;
+        cards();
+        if (hr.snr_db != null) snrChart.add(0, Date.now(), hr.snr_db);
+        if (hr.phone?.snr_db != null) snrChart.add(1, Date.now(), hr.phone.snr_db);
+        if (num(hr.proc_ms) != null) cDecode.add(0, Date.now(), hr.proc_ms);
+        if (hr.bpm == null) return;
+        $("specTitle").textContent =
+          `Spectrum of the fused pulse (Welch, last ${hr.win_s ?? 15} s)`;
+        drawSpectrum(hr);
+        halfNote(hr);
+        regions(hr);
+        if (Array.isArray(hr.wave)) {
+          wave = hr.wave;
+          drawWave();
+        }
+      });
+      drawSpectrum(null);
+
+      const command = () =>
+        `cargo run --release --bin replay -- data\\sessions\\<name> --settings base --algo ${config.value.algo ?? "pos"}`;
+      $("replayCmd").textContent = command();
+      config.on((c) => {
+        $("methodNow").textContent =
+          `${(c.algo ?? "pos").toUpperCase()}, ${c.win_s ?? 15} s window.`;
+        $("replayCmd").textContent = command();
+      });
+      $("copyCmd").onclick = async () => {
+        const text = $("replayCmd").textContent;
+        let ok = false;
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch {
+          // plain http from another computer has no clipboard API
+          const t = el("textarea", { value: text });
+          document.body.append(t);
+          t.select();
+          ok = document.execCommand("copy");
+          t.remove();
+          $("copyCmd").focus();
+        }
+        if (ok) toast("Command copied.");
+        else toast("Could not copy. Select the command and copy it.", false);
+      };
+
+      // ================================================================ Speed
+      const chart = (id, series) =>
+        new LineChart($(id), series, { spanMs: 120000, yMin: 0, yMax: 5, unit: "ms" });
+      const one = (name) => [{ name, color: "--s1", digits: 1 }];
+      const cDetect = chart("cDetect", one("face points"));
+      const cEncode = chart("cEncode", one("encode"));
+      const cCpu = chart("cCpu", one("chain CPU"));
+      const cMeans = chart("cMeans", one("means"));
+      const cDelay = chart("cDelay", [
+        { name: "p50", color: "--s1", digits: 0 },
+        { name: "p95", color: "--s2", digits: 0 },
+      ]);
+      const cDecode = chart("cDecode", one("decode"));
+      const charts = [cDetect, cEncode, cCpu, cMeans, cDelay, cDecode, snrChart];
+      setInterval(() => {
+        charts.forEach((c) => c.draw());
+        cards();
+      }, 1000);
+
+      let phoneChain = null; // newest rppg/phone/hr, with .at
+      on("rppg/phone/hr", (v) => {
+        phoneChain = { ...v, at: Date.now() };
+        if (num(v.cpu_ms) != null) cCpu.add(0, Date.now(), v.cpu_ms);
+        if (num(v.means_ms) != null) cMeans.add(0, Date.now(), v.means_ms);
+      });
+      on("rppg/phone/health", (v) => {
+        if (num(v.detect_ms) != null) cDetect.add(0, Date.now(), v.detect_ms);
+        if (num(v.encode_ms) != null) cEncode.add(0, Date.now(), v.encode_ms);
+      });
+      on("rppg/hub/stats", (v) => {
+        if (num(v.delay_ms_p50) != null) cDelay.add(0, Date.now(), v.delay_ms_p50);
+        if (num(v.delay_ms_p95) != null) cDelay.add(1, Date.now(), v.delay_ms_p95);
+      });
+
+      const deviceLabel = (d) =>
+        d?.device
+          ? [d.device, d.soc, d.android != null ? `Android ${d.android}` : null]
+              .filter(Boolean)
+              .join(", ")
+          : "";
+      const unit = (v, u, d = 1) => (num(v) == null ? "–" : `${fmt(v, d)}${u ? ` ${u}` : ""}`);
+      const onOff = (v) => (v == null ? "not supported by this hub" : v ? "on" : "off");
+      // [name, hub(stats, hr), phone(health, chain)]
+      const NOW = [
+        ["Frames per second", (s) => unit(s.fps_in), (h) => unit(h.fps)],
+        ["Mbit/s", (s) => unit((s.bytes_per_s * 8) / 1e6, "", 2)],
+        [
+          "Frames, gaps, late; dropped",
+          (s) => `${s.frames}, ${s.gaps}, ${s.late}`,
+          (h) => `dropped ${h.dropped ?? "–"}`,
+        ],
+        ["Parse errors", (s) => s.parse_errors ?? "–"],
+        [
+          "Clock offset, round trip",
+          (s) => `${unit(s.clock_offset_ms, "ms")}, ${unit(s.rtt_ms, "ms")}`,
+          (h) => `${unit(h.clock_offset_ms, "ms")}, ${unit(h.rtt_ms, "ms")}`,
+        ],
+        [
+          "Network delay p50, p95",
+          (s) => `${unit(s.delay_ms_p50, "ms", 0)}, ${unit(s.delay_ms_p95, "ms", 0)}`,
+        ],
+        ["CPU, memory", (s) => `${unit(s.cpu_pct, "%")}, ${unit(s.rss_mb, "MB", 0)}`],
+        ["Decode per frame", (_, r) => unit(r?.proc_ms, "ms")],
+        ["Tracking", (_, r) => (r ? onOff(r.track) : "–")],
+        ["Agreement check", (_, r) => (r ? onOff(r.agree_check) : "–")],
+        [
+          "Face points, encode",
+          null,
+          (h) => `${unit(h.detect_ms, "ms")}, ${unit(h.encode_ms, "ms")}`,
+        ],
+        ["Phone-only chain CPU", null, (_, c) => unit(c?.cpu_ms, "ms")],
+        ["Phone region means", null, (_, c) => unit(c?.means_ms, "ms", 2)],
+        ["Temperature", null, (h) => unit(h.temp_c, "°C")],
+        [
+          "Battery",
+          null,
+          (h) =>
+            h.battery_pct == null ? "–" : `${h.battery_pct} %${h.charging ? ", charging" : ""}`,
+        ],
+        [
+          "Battery current",
+          null,
+          (h) => (num(h.current_ua) == null ? "–" : unit(h.current_ua / 1000, "mA", 0)),
+        ],
+        ["Level, locked", null, (h) => `L${h.level}, ${h.locked ? "locked" : "not locked"}`],
+        ["Phone model", null, (h) => deviceLabel(h) || "–"],
+      ];
+      const cells = NOW.map(([name, hub, phone]) => {
+        const h = el("td");
+        const p = el("td");
+        $("nowRows").append(el("tr", {}, el("th", { scope: "row" }, name), h, p));
+        return [h, p, hub, phone];
+      });
+
+      // ================================================================ Benchmark
+      let benchBusy = false;
+      let benchWait = null;
+      let phone = null; // device, soc and android of the phone that sends health
+      on("rppg/phone/health", (v) => {
+        if (v.device) phone = { device: v.device, soc: v.soc, android: v.android };
+      });
+      const col =
+        (k, d = 1) =>
+        (r) =>
+          r[k] == null ? "–" : fmt(r[k], d);
+      const columns = [
+        (r) => `${r.backend}${r.model ? ` / ${r.model}` : ""}`,
+        col("init_ms", 0),
+        col("detector_mean_ms"),
+        col("landmark_mean_ms"),
+        col("total_mean_ms"),
+        col("total_p95_ms"),
+        col("mean_dist_px_vs_mediapipe_gpu"),
+        col("current_mean_ma", 0),
+        col("face_frames", 0),
+        (r) => r.note ?? "",
+      ];
+      function showRows(rows, when, dev) {
+        const first = rows.find((r) => r.device) ?? {};
+        const d = dev ?? { device: first.device, soc: first.soc };
+        $("benchDevice").textContent = deviceLabel(d) || "phone model not recorded";
+        $("benchRows").replaceChildren(
+          ...rows.map((r) =>
+            el(
+              "tr",
+              {},
+              ...columns.map((f, i) => {
+                const text = String(f(r));
+                const cls = i > 0 && i < 9 ? "n" : /^FAILED/.test(text) ? "bad" : "";
+                return el("td", { className: cls }, text);
+              }),
+            ),
+          ),
+        );
+        $("benchWhen").textContent = when ? `(${new Date(when).toLocaleString()})` : "";
+      }
+      try {
+        const saved = JSON.parse(localStorage.getItem("rppg-bench") || "null");
+        if (saved) showRows(saved.rows, saved.t, saved.phone);
+      } catch {}
+      on(
+        "rppg/phone/bench",
+        (b) => {
+          const LABEL = {
+            collecting: "Collecting frames",
+            running: "Running",
+            done: "Done",
+            failed: "Failed",
+          };
+          $("benchState").textContent =
+            `${LABEL[b.state] ?? b.state}${b.state === "done" ? "" : ` ${Math.round((b.progress ?? 0) * 100)} %`}`;
+          $("benchState").className =
+            `state ${b.state === "done" ? "ok" : b.state === "failed" ? "bad" : ""}`;
+          $("benchBar").value = b.progress ?? 0;
+          benchBusy = b.state === "collecting" || b.state === "running";
+          if (b.state === "failed") say("benchAck", "bad", b.msg ?? "benchmark failed");
+          if (b.state === "done" && Array.isArray(b.rows)) {
+            const first = b.rows.find((r) => r.device) ?? {};
+            // The Android version comes from health, only if it is the same phone.
+            const dev = {
+              device: first.device,
+              soc: first.soc,
+              android: phone && phone.device === first.device ? phone.android : null,
+            };
+            showRows(b.rows, b.t, dev);
+            localStorage.setItem(
+              "rppg-bench",
+              JSON.stringify({ t: b.t, rows: b.rows, phone: dev }),
+            );
+          }
+          showRecordingLock();
+        },
+        1,
+      );
+      $("bench").onclick = () => {
+        const n = Number($("benchFrames").value);
+        if (!phoneCmd({ cmd: "bench", ...(n >= 1 ? { frames: n } : {}) })) return;
+        say("benchAck", "muted", "bench sent, waiting for the phone…");
+        clearTimeout(benchWait);
+        benchWait = setTimeout(
+          () =>
+            say(
+              "benchAck",
+              "warn",
+              "bench: no answer after 5 s (phone offline or app not connected?)",
+            ),
+          5000,
+        );
+      };
+
+      // ================================================================ Phone without the hub
+      const STAND = {
+        forced: "forced standalone",
+        auto: "standalone (hub lost)",
+        off: "off (normal)",
+      };
+      let standalone = null;
+      on("rppg/phone/health", (v) => {
+        standalone = v.standalone;
+        $("standState").textContent = STAND[standalone] ?? "unknown";
+        $("standBtn").textContent = standalone === "forced" ? "Stop forcing" : "Force standalone";
+      });
+      $("standBtn").onclick = () => {
+        const want = standalone !== "forced";
+        if (phoneCmd({ cmd: "standalone", on: want }))
+          say("standAck", "muted", `standalone ${want ? "on" : "off"} sent at ${time(Date.now())}`);
+      };
+      on(
+        "rppg/phone/ack",
+        (a) => {
+          if (a.cmd === "standalone")
+            say(
+              "standAck",
+              a.ok ? "ok" : "bad",
+              `standalone: ${a.ok ? "ok" : "refused"}, ${a.msg} (${time(Date.now())})`,
+            );
+          if (a.cmd === "bench") {
+            clearTimeout(benchWait);
+            say(
+              "benchAck",
+              a.ok ? "ok" : "bad",
+              `bench: ${a.ok ? "ok" : "refused"}, ${a.msg} (${time(Date.now())})`,
+            );
+          }
+        },
+        1,
+      );
+      function showRecordingLock() {
+        const rec = !!page.recording();
+        $("bench").disabled = rec || benchBusy;
+        $("benchFrames").disabled = $("standBtn").disabled = rec;
+        for (const id of ["benchLock", "standLock"]) $(id).hidden = !rec;
+      }
+
+      // ================================================================ Camera on this laptop
+      const picture = new Picture($("previewCv"));
+      const previewSw = toggle("Show the camera here for 10 minutes", (want) => {
+        const ok = config.publish({ preview_until: want ? Date.now() + 10 * 60 * 1000 : null });
+        if (ok) queueMicrotask(showPreview);
+        return ok;
+      });
+      const previewLeft = el("span", { className: "muted tabular" });
+      $("previewRow").append(
+        row("Show the camera here for 10 minutes", "", previewLeft, previewSw),
+      );
+      function showPreview() {
+        const until = config.value.preview_until;
+        const asked = typeof until === "number" && until > Date.now();
+        previewSw.set(config.got ? asked : null, !config.got);
+        const left = asked ? Math.max(0, Math.round((until - Date.now()) / 1000)) : 0;
+        previewLeft.textContent = asked
+          ? `ends in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`
+          : "";
+        const show = asked && page.live.stats?.preview === true;
+        $("previewOff").hidden = show;
+        $("previewOff").textContent = asked ? "Waiting for the hub…" : "Preview off";
+        if (show) picture.open();
+        else if (picture.wanted) picture.close();
+      }
+
+      // ================================================================ Log
+      function addLog(v) {
+        const log = $("log");
+        const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+        log.append(
+          el("div", { className: v.level }, `${time(v.t)}  ${v.src ?? ""}  ${v.level}  ${v.msg}`),
+        );
+        while (log.childElementCount > 500) log.firstChild.remove();
+        if (atEnd) log.scrollTop = log.scrollHeight;
+      }
+      on("rppg/log", addLog);
+      let linkText = null;
+
+      // ================================================================ Connection
+      $("url").value = page.settings.url;
+      $("user").value = page.settings.user;
+      $("password").value = page.settings.password;
+      $("saveBroker").onclick = () => {
+        saveBrokerSettings({
+          url: $("url").value,
+          user: $("user").value,
+          password: $("password").value,
+        });
+        location.reload();
+      };
+      const status = {};
+      let phoneModel = "";
+      for (const [key, name] of [
+        ["hub", "Hub"],
+        ["phone", "Phone"],
+        ["esp32", "Finger sensor (esp32)"],
+        ["laptop", "Laptop"],
+      ]) {
+        const dot = el("i", { className: "dot" });
+        const word = el("span", { className: "muted" }, "unknown");
+        const more = el("span", { className: "muted" });
+        $("statusRows").append(
+          el(
+            "tr",
+            {},
+            el("th", { scope: "row" }, name),
+            el("td", {}, el("span", { className: "chip" }, dot, word)),
+            el("td", {}, more),
+          ),
+        );
+        status[key] = { dot, word, more };
+      }
+      mqtt.subscribe(
+        "rppg/+/status",
+        (topic, text) => {
+          const s = status[topic.split("/")[1]];
+          if (!s) return;
+          s.dot.className = `dot ${text === "online" ? "on" : "off"}`;
+          s.word.textContent = text;
+        },
+        1,
+      );
+      on("rppg/phone/health", (v) => {
+        if (v.device) phoneModel = `${v.device}${v.soc ? `, ${v.soc}` : ""}`;
+        status.phone.more.textContent = phoneModel;
+      });
+
+      // ================================================================ every tick
+      page.on((live, now) => {
+        const { up, text } = live.broker;
+        if (text !== linkText) {
+          if (linkText != null && !up) addLog({ t: now, src: "page", level: "warn", msg: text });
+          linkText = text;
+          $("brokerState").textContent = text;
+          $("brokerState").className = up ? "ok" : "warn";
+        }
+        const stats = live.stats && now - live.stats.at <= 5000 ? live.stats : null;
+        const hr = live.hr && now - live.hr.at <= 5000 ? live.hr : null;
+        const health = phoneHealth(live, now);
+        const chain = phoneChain && now - phoneChain.at <= 5000 ? phoneChain : null;
+        for (const [h, p, hub, ph] of cells) {
+          h.textContent = hub ? (stats ? hub(stats, hr) : "–") : "";
+          p.textContent = ph ? (health ? ph(health, chain) : "–") : "";
+        }
+        showRecordingLock();
+        showPreview();
+      });
+
+      // ---------------------------------------------------------------- links to sections
+      const anchor = () => {
+        const h = $("shell").offsetHeight + ($("strip")?.offsetHeight ?? 0);
+        document.documentElement.style.setProperty("--anchor", `${h + 8}px`);
+      };
+      new ResizeObserver(anchor).observe($("strip"));
+      anchor();
+      addEventListener("resize", anchor);
+      if (location.hash) requestAnimationFrame(() => $(location.hash.slice(1))?.scrollIntoView());
     </script>
   </body>
 </html>

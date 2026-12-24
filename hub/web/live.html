@@ -6,15 +6,287 @@
     <title>rPPG Live</title>
     <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/management.css" />
+    <style>
+      .read .big {
+        font-size: 44px;
+      }
+      .read p {
+        margin: var(--sp-1) 0 0;
+      }
+      .waves {
+        display: flex;
+        flex-direction: column;
+      }
+      /* the canvases fill what the row leaves, and must not set its height themselves */
+      .waves .chart {
+        flex: 1 1 0;
+        height: auto;
+        min-height: 90px;
+      }
+      .waves .chart canvas {
+        position: absolute;
+        inset: 0;
+      }
+      .strip-name {
+        display: flex;
+        gap: var(--sp-3);
+        color: var(--ink-2);
+        font-size: var(--fs-small);
+      }
+      .strip-name .legend {
+        margin: 0;
+      }
+      .preview-box {
+        width: 100%;
+        min-width: 0;
+      }
+      #hrChart {
+        height: 150px;
+      }
+      .legend i.cam {
+        background: var(--s1);
+      }
+      .legend i.fin {
+        background: var(--s2);
+      }
+      .legend i.pho {
+        background: var(--s3);
+      }
+      .head h2 {
+        margin: 0;
+      }
+    </style>
   </head>
   <body>
     <header class="shell" id="shell"></header>
     <main class="page">
       <h1 class="page-title">Live</h1>
+
+      <div class="notice" id="camNotice" role="status" hidden>
+        <span id="camNoticeText"></span>
+        <a class="btn" href="/devices#phone">Open phone</a>
+      </div>
+      <div class="notice" id="finNotice" role="status" hidden>
+        <span id="finNoticeText"></span>
+        <a class="btn" href="/devices#finger">Open finger sensor</a>
+      </div>
+
+      <section class="w4 read">
+        <h2>Camera</h2>
+        <div><span class="big" id="camBpm">–</span> <span class="muted">bpm</span></div>
+        <p>
+          <span id="camState" class="muted">No signal</span> <span class="muted" id="camSnr"></span>
+        </p>
+      </section>
+      <section class="w4 read">
+        <h2>Finger sensor</h2>
+        <div><span class="big" id="finBpm">–</span> <span class="muted">bpm</span></div>
+        <p id="finState" class="muted">Unknown</p>
+      </section>
+      <section class="w4 read">
+        <h2>Difference</h2>
+        <div><span class="big muted" id="diff">–</span> <span class="muted">bpm</span></div>
+        <p class="muted">Camera minus finger</p>
+      </section>
+
+      <section class="w8 waves">
+        <h2>
+          Pulse waves, last 10 seconds
+          <small>each scaled to itself; the camera ends about 2 s earlier</small>
+        </h2>
+        <div class="strip-name">
+          <span class="legend"
+            ><span><i class="cam"></i>Camera</span></span
+          >
+          <span id="camWaveNote"></span>
+        </div>
+        <div class="chart" id="camWave"></div>
+        <div class="strip-name">
+          <span class="legend"
+            ><span><i class="fin"></i>Finger sensor</span></span
+          >
+          <span id="finWaveNote"></span>
+        </div>
+        <div class="chart" id="finWave"></div>
+      </section>
+      <section class="w4">
+        <div class="head">
+          <h2>Kiosk screen now</h2>
+          <a class="small" href="/display-preview">Open large</a>
+        </div>
+        <div class="preview-box" id="box" style="margin-top: 8px">
+          <iframe
+            id="frame"
+            src="/kiosk"
+            title="Kiosk screen preview"
+            tabindex="-1"
+            scrolling="no"
+          ></iframe>
+        </div>
+        <p class="note">A live view only. The controller and touch work on the screen itself.</p>
+      </section>
+
+      <section class="w12">
+        <div class="head">
+          <h2>Heart rate, last 5 minutes</h2>
+          <div class="legend">
+            <span><i class="cam"></i>Camera (good or fair)</span>
+            <span><i class="fin"></i>Finger sensor</span>
+            <span><i class="pho"></i>Phone only (good or fair)</span>
+          </div>
+        </div>
+        <div class="chart" id="hrChart"></div>
+      </section>
     </main>
     <script type="module">
+      import { $, fmt, LineChart } from "./common.js";
+      import * as cmp from "./compare.js";
+      import { fingerNow, hubUp, phoneUp } from "./live.js";
       import { openPage } from "./shell.js";
+
+      const WAVE_MS = 10000;
       const page = await openPage();
+      const ppg = []; // [t_ms, ir]
+
+      // ---------------------------------------------------------------- the kiosk, scaled down
+      const box = $("box");
+      const fit = () => {
+        $("frame").style.transform = `scale(${box.clientWidth / 1024})`;
+      };
+      new ResizeObserver(fit).observe(box);
+      fit();
+
+      // ---------------------------------------------------------------- charts
+      const wave = (id, color, gapMs) =>
+        new LineChart($(id), [{ name: "wave", color, gapMs, digits: 2 }], {
+          spanMs: WAVE_MS,
+          unit: "",
+          from: 0,
+          yLabels: false,
+        });
+      const camWave = wave("camWave", "--s1", 200);
+      const finWave = wave("finWave", "--s2", cmp.GAP_MS);
+      const hrChart = new LineChart(
+        $("hrChart"),
+        [
+          { name: "Camera", color: "--s1" },
+          { name: "Finger", color: "--s2", digits: 0 },
+          { name: "Phone", color: "--s3" },
+        ],
+        { spanMs: 300000, yMin: 50, yMax: 110, unit: "bpm" },
+      );
+
+      function drawWaves() {
+        const now = Date.now();
+        const hr = page.live.hr;
+        const finger = page.live.finger;
+        const camPts =
+          hr?.wave && now - hr.at <= cmp.MAX_AGE_MS ? cmp.cameraWave(hr.t, hr.wave) : [];
+        const fingerUp = now - finger.ppgAt <= cmp.MAX_AGE_MS && finger.online;
+        const noFinger = fingerUp && cmp.median(finger.ir) < cmp.NO_FINGER;
+        // drift is taken over the whole buffer, so the left edge of the 10 s has neighbours
+        const finPts = fingerUp && !noFinger ? cmp.removeDrift(ppg, 1200, -1) : [];
+        // one time axis for both, from the hub's times; it ends at the newest sample of either
+        const end = Math.max(camPts.at(-1)?.[0] ?? 0, finPts.at(-1)?.[0] ?? 0) || now;
+        for (const [chart, pts] of [
+          [camWave, camPts],
+          [finWave, finPts],
+        ]) {
+          chart.data[0] = pts.filter(([t]) => t >= end - WAVE_MS);
+          chart.from = end - WAVE_MS;
+          chart.label = (t) => (end - t < 100 ? "0 s" : `-${+((end - t) / 1000).toFixed(1)} s`);
+          chart.draw();
+        }
+        $("camWaveNote").textContent = camPts.length ? "" : "No camera wave";
+        $("finWaveNote").textContent = noFinger
+          ? "No finger"
+          : finPts.length
+            ? ""
+            : "No finger signal";
+      }
+
+      // ---------------------------------------------------------------- readings and notices
+      const QUALITY = {
+        good: ["Signal good", "ok"],
+        fair: ["Signal fair", "warn"],
+        weak: ["Signal weak", "bad"],
+      };
+      const FINGER = {
+        "Not connected": ["bad", "The finger sensor is not connected, so there is no reference."],
+        "No data": ["warn", "The finger sensor is connected but sends no data."],
+        "No finger": ["warn", "No finger on the sensor. Rest a fingertip on it, without pressing."],
+        Measuring: ["muted"],
+        Reading: ["ok"],
+      };
+      const word = (id, text, cls) => {
+        $(id).textContent = text;
+        $(id).className = cls;
+      };
+      /** A notice appears after its reason has lasted 2 s, so a passing gap does not flash it. */
+      const since = {};
+      function notice(id, text, red, now) {
+        if (!text) delete since[id];
+        else since[id] ??= now;
+        $(id).hidden = !text || now - since[id] < 2000;
+        if (!text) return;
+        $(id).className = red ? "notice red" : "notice";
+        $(`${id}Text`).textContent = text;
+      }
+
+      page.on((live, now) => {
+        const hr = live.hr;
+        const fresh = hr && now - hr.at <= cmp.MAX_AGE_MS;
+        const cam = hr ? cmp.freshBpm({ bpm: hr.shown?.bpm, at: hr.at }, now) : null;
+        $("camBpm").textContent = fmt(cam, 1);
+        if (!fresh || (hubUp(live, now) && !phoneUp(live, now)))
+          word("camState", "No signal", "muted");
+        else if (cam == null && hr.bpm == null && hr.progress < 1)
+          word("camState", `Measuring, ${Math.round(hr.progress * 100)} %`, "muted");
+        else word("camState", ...(QUALITY[hr.shown?.quality] ?? QUALITY.weak));
+        $("camSnr").textContent = fresh && hr.snr_db != null ? `(SNR ${fmt(hr.snr_db)} dB)` : "";
+
+        const f = fingerNow(live, now);
+        $("finBpm").textContent = fmt(f.bpm, 1);
+        word("finState", f.state, FINGER[f.state]?.[0] ?? "muted");
+        const d = cmp.difference(cam, f.bpm);
+        $("diff").textContent = cmp.signed(d);
+        $("diff").className = d == null ? "big muted" : "big";
+
+        const up = hubUp(live, now);
+        const noPhone = up && !phoneUp(live, now);
+        // the hub's progress is the share of the window with a face in it
+        const noFace = up && !noPhone && fresh && hr.bpm == null && !(hr.progress >= 0.1);
+        notice(
+          "camNotice",
+          noPhone
+            ? "The phone is not connected, so there is no camera heart rate."
+            : noFace
+              ? "The camera sees no face. Check that the person faces the phone."
+              : "",
+          noPhone,
+          now,
+        );
+        notice("finNotice", up ? (FINGER[f.state]?.[1] ?? "") : "", false, now);
+      });
+
+      // ---------------------------------------------------------------- live data
+      const usable = (v) => (v.bpm != null && v.quality !== "weak" ? v.bpm : null);
+      page.mqtt.subscribe("rppg/hub/hr", (_, t) => {
+        const v = JSON.parse(t);
+        if (v.regions) hrChart.add(0, v.t, usable(v));
+      });
+      page.mqtt.subscribe("rppg/phone/hr", (_, t) => {
+        const v = JSON.parse(t);
+        if (v.regions) hrChart.add(2, v.t, usable(v));
+      });
+      page.mqtt.subscribe("rppg/ref/hr", (_, t) => {
+        const v = JSON.parse(t);
+        hrChart.add(1, v.t, v.bpm);
+      });
+      page.mqtt.subscribe("rppg/ref/ppg", (_, t) => cmp.addPpg(ppg, JSON.parse(t)), 1);
+      setInterval(drawWaves, 500);
+      setInterval(() => hrChart.draw(), 1000);
+      drawWaves();
     </script>
   </body>
 </html>

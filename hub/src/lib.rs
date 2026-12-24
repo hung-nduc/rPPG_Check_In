@@ -329,7 +329,10 @@ pub fn router(app: Arc<App>) -> Router {
 pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
     // Management pages: a visitor without a login goes to /login (loopback is exempt).
     let mut pages = Router::new()
-        .route("/live", get(|| async { page(include_str!("../web/live.html")) }))
+        .route(
+            "/live",
+            get(|| async { page(include_str!("../web/live.html")) }),
+        )
         .route(
             "/record",
             get(|| async { page(include_str!("../web/record.html")) }),
@@ -357,11 +360,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             get(move || async move { axum::response::Redirect::temporary(new) }),
         );
     }
-    let pages = pages
-        .route_layer(axum::middleware::from_fn_with_state(
-            app.clone(),
-            api::require_admin_page,
-        ));
+    let pages = pages.route_layer(axum::middleware::from_fn_with_state(
+        app.clone(),
+        api::require_admin_page,
+    ));
     Router::new()
         .route("/ingest", get(ingest::route))
         .route("/health", get(|| async { "ok" }))
@@ -393,6 +395,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
         .route(
             "/record.js",
             get(|| async { asset("text/javascript", include_str!("../web/record.js")) }),
+        )
+        .route(
+            "/devices.js",
+            get(|| async { asset("text/javascript", include_str!("../web/devices.js")) }),
         )
         .route(
             "/live.js",

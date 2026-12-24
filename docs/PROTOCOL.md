@@ -715,7 +715,7 @@ except where the table says loopback.
 
 | Endpoint | Who may call it |
 | --- | --- |
-| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/shell.js`, `/live.js`, `/record.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
+| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/shell.js`, `/live.js`, `/record.js`, `/devices.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
 | `/kiosk` | Display, Management; anyone else is redirected (307) to `/display-setup` |
 | `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | local (an unpaired Display sets itself up): loopback, or the TLS port; 403 from other addresses on the plain port |
 | `GET /api/display/status` | local, or Management; 401 otherwise |

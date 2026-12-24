@@ -6,15 +6,2260 @@
     <title>rPPG Record</title>
     <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/management.css" />
+    <style>
+      .rec-grid {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 380px;
+        gap: var(--sp-4);
+        align-items: start;
+      }
+      .col {
+        display: flex;
+        flex-direction: column;
+        gap: var(--sp-4);
+        min-width: 0;
+      }
+      .side {
+        position: sticky;
+        top: calc(var(--shell-h) + var(--strip-h) + var(--sp-4));
+        max-height: calc(100vh - var(--shell-h) - var(--strip-h) - 2 * var(--sp-4));
+        overflow-y: auto;
+      }
+      .card h2 {
+        margin: 0 0 var(--sp-3);
+        font-size: 16px;
+      }
+      .card:focus {
+        outline: none;
+      }
+      .kinds {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: var(--sp-2);
+      }
+      .kind {
+        display: grid;
+        gap: 4px;
+        align-content: start;
+        text-align: left;
+        padding: var(--sp-3);
+      }
+      .kind small {
+        color: var(--ink-2);
+        font-size: var(--fs-small);
+        line-height: 1.4;
+      }
+      .kind[aria-pressed="true"] {
+        border-color: var(--s1);
+        background: var(--info-bg);
+        box-shadow: inset 0 0 0 1px var(--s1);
+      }
+      .planbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--sp-3);
+        align-items: end;
+        margin-top: var(--sp-3);
+      }
+      .estep {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr);
+        gap: var(--sp-2);
+        padding: var(--sp-3) 0;
+        border-top: 1px solid var(--line);
+      }
+      .estep > .wide {
+        grid-column: 1 / -1;
+      }
+      .estep input:not([type="checkbox"]) {
+        width: 100%;
+        min-width: 0;
+      }
+      .estep .btns {
+        gap: var(--sp-4);
+      }
+      .estep .btns .end,
+      .end {
+        margin-left: auto;
+      }
+      details > summary {
+        cursor: pointer;
+        min-height: 28px;
+        display: list-item;
+      }
+      details.card > summary {
+        font-weight: 600;
+        font-size: 16px;
+      }
+      .fields input,
+      .fields select {
+        width: 100%;
+        min-width: 0;
+      }
+      .fields label {
+        align-content: start;
+      }
+      .fields .used {
+        color: var(--fair);
+      }
+      .tick {
+        display: flex;
+        gap: var(--sp-3);
+        align-items: center;
+        padding: var(--sp-2) 0;
+        color: var(--ink);
+        font-size: var(--fs-body);
+      }
+      .chk {
+        display: flex;
+        align-items: center;
+        gap: var(--sp-3);
+        min-height: 44px;
+        padding: var(--sp-1) 0;
+        border-top: 1px solid var(--line);
+      }
+      .chk p {
+        margin: 0;
+        flex: 1;
+      }
+      .chk small {
+        display: block;
+        color: var(--ink-2);
+        font-size: var(--fs-small);
+      }
+      .chk .mark {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        font-weight: 700;
+        flex: none;
+        background: var(--good-bg);
+        color: #7fdc8d;
+      }
+      .chk .mark.no {
+        background: var(--fair-bg);
+        color: var(--fair);
+      }
+      .chk .mark.info {
+        background: var(--raised);
+        color: var(--ink-3);
+      }
+      .bar {
+        display: flex;
+        gap: 2px;
+        height: 10px;
+        margin-top: var(--sp-2);
+      }
+      .bar span {
+        background: var(--btn-grey);
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      .bar span.measured {
+        background: #24466b;
+      }
+      .bar em {
+        display: block;
+        height: 100%;
+        width: 0;
+        background: var(--ink-3);
+      }
+      .bar span.measured em {
+        background: var(--s1);
+      }
+      .steps {
+        margin: var(--sp-3) 0;
+        padding: 0;
+        list-style: none;
+      }
+      .steps li {
+        display: flex;
+        justify-content: space-between;
+        gap: var(--sp-3);
+        padding: 6px 0;
+        border-top: 1px solid var(--line);
+      }
+      .steps li > span:last-child {
+        text-align: right;
+      }
+      .steps li.now {
+        font-weight: 600;
+        background: var(--info-bg);
+      }
+      .steps li.done > span:first-child {
+        color: var(--ink-2);
+      }
+      .steps small {
+        display: block;
+        color: var(--ink-2);
+        font-weight: 400;
+      }
+      .start {
+        width: 100%;
+        height: 48px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .need {
+        margin: var(--sp-1) 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .need button {
+        background: none;
+        border: 0;
+        padding: 2px 0;
+        min-height: 28px;
+        text-align: left;
+        color: var(--fair);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .clock {
+        font-size: 72px;
+        font-weight: 600;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+      }
+      .stepname {
+        font-size: 24px;
+        font-weight: 600;
+      }
+      .now-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: var(--sp-3);
+      }
+      .passage {
+        max-width: 60ch;
+        line-height: 1.6;
+        color: var(--ink-3);
+      }
+      .row.gap {
+        margin-top: var(--sp-4);
+      }
+      .now-values .set small {
+        display: block;
+      }
+      .chartbox {
+        height: 240px;
+      }
+      .chartbox canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .legend i.cam {
+        background: var(--s1);
+      }
+      .legend i.fin {
+        background: var(--s2);
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .chips span {
+        background: var(--raised);
+        border-radius: var(--r-pill);
+        padding: 3px 10px;
+        font-size: var(--fs-small);
+        color: var(--ink-2);
+      }
+      .chips span.fin {
+        background: var(--good-bg);
+        color: var(--ink);
+      }
+      .part {
+        display: grid;
+        gap: var(--sp-2);
+        justify-items: start;
+        padding: var(--sp-3) 0;
+        border-top: 1px solid var(--line);
+      }
+      .part > pre,
+      .part > .jobs {
+        width: 100%;
+      }
+      .jobs {
+        display: grid;
+        gap: var(--sp-3);
+      }
+      .jobs > div {
+        display: grid;
+        gap: 6px;
+      }
+      th.n {
+        text-align: right;
+      }
+      @media (max-width: 1000px) {
+        .rec-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .side {
+          position: static;
+          max-height: none;
+        }
+      }
+      @media (max-width: 800px) {
+        .kinds {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .fields {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .estep {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+        .clock {
+          font-size: 48px;
+        }
+      }
+    </style>
   </head>
   <body>
     <header class="shell" id="shell"></header>
-    <main class="page">
+    <main class="page" id="main">
       <h1 class="page-title">Record</h1>
+      <p class="muted w12">Connecting to the hub…</p>
     </main>
     <script type="module">
-      import { openPage } from "./shell.js";
+      import { $, css, fmt, time, clock, STUDY_CONFIG } from "./common.js";
+      import * as cmp from "./compare.js";
+      import * as L from "./live.js";
+      import * as P from "./plans.js";
+      import * as R from "./record.js";
+      import { PASSAGES } from "./reading.js";
+      import { openPage, el, row, ask, toast, NO_BROKER } from "./shell.js";
+
       const page = await openPage();
+      const { mqtt, config, live } = page;
+      const born = Date.now();
+      const FORM_KEY = "rppg-experiments";
+      const RUN_KEY = "rppg-compare-run";
+      const TRACE_KEY = "rppg-experiments-trace";
+
+      // ---------------------------------------------------------------- what the browser keeps
+      const load = (key) => {
+        try {
+          return localStorage.getItem(key);
+        } catch {
+          return null;
+        }
+      };
+      const store = (key, text) => {
+        try {
+          localStorage.setItem(key, text);
+        } catch {}
+      };
+      const loadJson = (key) => {
+        try {
+          return JSON.parse(load(key) ?? "null");
+        } catch {
+          return null;
+        }
+      };
+      const form = loadJson(FORM_KEY) ?? {};
+      form.manual ??= {};
+      form.used ??= [];
+      const save = () => store(FORM_KEY, JSON.stringify(form));
+      let plans = P.parseStore(load(P.KEY));
+      let kind = R.firstKind(
+        new URLSearchParams(location.search).get("kind"),
+        load(R.KIND_KEY),
+        plans,
+      );
+
+      // ---------------------------------------------------------------- what lives until a reload
+      let consent = false;
+      let quickLight = "";
+      let readChoice = ""; // "" = the next one for this person
+      let editing = false;
+      let pending = null; // the start waiting for the hub
+      let startError = "";
+      let asking = false;
+      let seen = null; // the study this page saw running
+      let learned = { session: null, seen: {} };
+      let lock = null; // {at, text, ok}
+      let runNote = ""; // the hub's last answer about the study
+      const marks = new Map(); // session -> [{t, text}]
+      const jobs = {}; // session -> replay progress
+
+      // ---------------------------------------------------------------- the form
+      const code = () => form.code ?? "";
+      const sessionName = () =>
+        form.sessionEdited ? (form.session ?? "") : R.autoName(new Date(), code(), form.used);
+      const planSteps = () =>
+        kind === "quick"
+          ? P.view(cmp.STEPS)
+          : kind === "free"
+            ? []
+            : P.view(
+                kind === "full" ? P.BUILT_IN[0].steps : P.current(plans).steps,
+                passage().text,
+              );
+      const passageIndex = () =>
+        readChoice === ""
+          ? P.nextRead(P.parseReads(load(P.READS_KEY)), code())
+          : Number(readChoice);
+      const passage = () => PASSAGES[passageIndex()];
+      const needsRead = () =>
+        (kind === "full" || kind === "own") && P.hasRead(P.current(plans).steps);
+      const light = () =>
+        kind === "quick" ? quickLight : (form.light ?? P.lightDefault(planSteps()));
+      const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+      // ---------------------------------------------------------------- what is true now
+      function checksNow(now) {
+        const health = L.phoneHealth(live, now);
+        const finger = L.fingerNow(live, now);
+        const hr = live.hr;
+        return R.autoChecks({
+          hubUp: L.hubUp(live, now),
+          phone: L.phoneUp(live, now),
+          fps: live.stats?.fps_in,
+          face: !!hr && now - hr.at < 5000 && (hr.progress > 0 || hr.bpm != null),
+          health,
+          lamp: P.hasLamp(planSteps()),
+          finger: finger.state,
+          bpm: finger.bpm,
+          cfg: live.cfg,
+          target: kind === "free" ? null : kind === "quick" ? R.CONFIG_A : STUDY_CONFIG,
+          quick: kind === "quick",
+        });
+      }
+      const manualNow = () =>
+        kind === "full" || kind === "own" ? R.manualChecks(planSteps(), clock) : [];
+      const missingNow = (now) =>
+        R.missing({
+          kind,
+          hubUp: L.hubUp(live, now),
+          recording: !!page.recording(),
+          code: code(),
+          light: light(),
+          consent,
+          session: sessionName(),
+          problem: kind === "own" ? P.problem(P.current(plans).steps) : null,
+        });
+
+      // ---------------------------------------------------------------- small pieces
+      const setText = (node, text) => {
+        if (node.textContent !== text) node.textContent = text;
+      };
+      const setValue = (control, value) => {
+        if (document.activeElement !== control && control.value !== value) control.value = value;
+      };
+      /** Rebuilds a list only when its data changed. */
+      function rebuild(node, data, make) {
+        const sig = JSON.stringify(data);
+        if (node.dataset.sig === sig) return;
+        node.dataset.sig = sig;
+        node.replaceChildren(...make());
+      }
+      const card = (title, ...kids) =>
+        el("section", { className: "card" }, el("h2", {}, title), ...kids);
+      const field = (label, control, ...more) => el("label", {}, label, control, ...more);
+      const input = (props = {}) => el("input", { autocomplete: "off", ...props });
+      const options = (list) => list.map(([value, text]) => el("option", { value }, text));
+      function jump(node) {
+        const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        node.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+        node.focus({ preventScroll: true });
+      }
+      function bar(steps) {
+        const root = el("div", { className: "bar", "aria-hidden": "true" });
+        for (const s of steps) {
+          const span = el("span", { className: s.scored ? "measured" : "" }, el("em"));
+          span.style.flex = `${s.s ?? 60} 1 0`;
+          span.title = s.name;
+          root.append(span);
+        }
+        /** Fills up to `seconds` of the whole plan. */
+        root.fill = (seconds) => {
+          let t = seconds;
+          steps.forEach((s, i) => {
+            const len = s.s ?? 60;
+            root.children[i].firstChild.style.width = `${Math.max(0, Math.min(1, t / len)) * 100}%`;
+            t -= len;
+          });
+        };
+        return root;
+      }
+      const passageBox = (summary, text) =>
+        el(
+          "details",
+          {},
+          el("summary", { className: "muted" }, summary),
+          el("div", { className: "passage" }, text),
+        );
+
+      // ---------------------------------------------------------------- replays and what comes next
+      function jobNodes() {
+        return Object.entries(jobs).map(([session, j]) => {
+          const names = [...R.REPLAYS];
+          for (const f of j.finished) if (!names.includes(f)) names.push(f);
+          return el(
+            "div",
+            {},
+            el(
+              "div",
+              { className: j.state === "failed" ? "bad" : j.state === "done" ? "ok" : "" },
+              `${session}: ${j.state}, ${j.done ?? 0} of ${j.total} finished${j.msg ? ` (${j.msg})` : ""}`,
+            ),
+            el("progress", {
+              max: j.total || 1,
+              value: j.state === "done" ? j.total : (j.done ?? 0),
+              "aria-label": `Replays of ${session}`,
+            }),
+            el(
+              "div",
+              { className: "chips" },
+              ...names.map((n) =>
+                el(
+                  "span",
+                  { className: j.finished.includes(n) ? "fin" : "" },
+                  j.finished.includes(n) ? `✓ ${n}` : n,
+                ),
+              ),
+            ),
+          );
+        });
+      }
+      let replayNote = { text: "", ok: null };
+      async function copy(node) {
+        const text = node.textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          return toast("Command copied.");
+        } catch {}
+        // a page served over plain http has no clipboard object: select the text
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        let done = false;
+        try {
+          done = document.execCommand("copy");
+        } catch {}
+        toast(done ? "Command copied." : "Selected. Press Ctrl+C to copy.");
+      }
+      /** The three things after a recording, for the session `session()`. */
+      function nextParts(session, who) {
+        const cmd = el("pre", { "aria-label": "Python check command" });
+        const queue = el("button", {}, "Queue 6 replays");
+        queue.onclick = () => {
+          const s = session();
+          if (!R.nameOk(s)) return;
+          const ok = mqtt.publish(
+            "rppg/ctrl/hub",
+            { cmd: "replay", session: s, settings: R.REPLAYS },
+            { qos: 1 },
+          );
+          if (!ok) toast(NO_BROKER, false);
+          replayNote = ok
+            ? { text: "Sent, waiting for the hub…", ok: null }
+            : { text: NO_BROKER, ok: false };
+          update();
+        };
+        const target = el("b");
+        const note = el("div", { role: "status" });
+        const list = el("div", { className: "jobs" });
+        const fit = el("code");
+        const done = el("input", { type: "checkbox", checked: form.manual.backup === true });
+        done.onchange = () => {
+          form.manual.backup = done.checked;
+          save();
+        };
+        const root = el(
+          "div",
+          {},
+          el(
+            "div",
+            { className: "part" },
+            el("b", {}, "Python check"),
+            el(
+              "small",
+              { className: "muted" },
+              "The figures for the report. Run it on the laptop, in the project folder.",
+            ),
+            cmd,
+            el("button", { onclick: () => copy(cmd) }, "Copy command"),
+          ),
+          el(
+            "div",
+            { className: "part" },
+            el("b", {}, "Replay at other settings"),
+            el(
+              "small",
+              { className: "muted" },
+              "The same heartbeats at other settings: base, q70, q50, l2, l3, fps15. Session: ",
+              target,
+            ),
+            queue,
+            note,
+            list,
+          ),
+          el(
+            "div",
+            { className: "part" },
+            el("b", {}, "Watch data and backup"),
+            el(
+              "small",
+              { className: "muted" },
+              "End the workout, sync, put its data in ",
+              fit,
+              ", copy the session folder to the backup drive.",
+            ),
+            el("label", { className: "tick" }, done, "Watch data and backup done"),
+          ),
+        );
+        root.update = () => {
+          const s = session();
+          setText(cmd, R.refCommand(R.nameOk(s) ? s : ""));
+          setText(target, R.nameOk(s) ? s : "none yet");
+          setText(fit, `data/fit3/${who().trim() || "V03"}/`);
+          queue.disabled = !R.nameOk(s) || !!page.recording();
+          setText(note, replayNote.text);
+          note.className = replayNote.ok === false ? "bad" : replayNote.ok ? "ok" : "muted";
+          rebuild(list, jobs, jobNodes);
+        };
+        return root;
+      }
+
+      // ---------------------------------------------------------------- setup
+      const KIND_TEXT = {
+        quick: ["Quick comparison", "Settle 30 s, then 2 minutes still. Camera against finger."],
+        full: ["Full study", "Lamp on, lamp off, squats, recovery, reading aloud."],
+        own: ["Own plan", "No lamp, Basic, or a plan you made. Edit the steps here."],
+        free: ["Free recording", "No steps. Change the condition and add marks by hand."],
+      };
+      const DRAFT = "\u0000draft";
+
+      /** Unsaved edits are dropped only after a yes. */
+      const mayDrop = async () =>
+        !P.current(plans).dirty ||
+        ask({
+          title: "Drop the unsaved edits of this plan?",
+          body: "They are not saved anywhere else.",
+          yes: "Drop the edits",
+          danger: true,
+        });
+      /** A new state of the saved plans. The light goes back to the plan's own on another plan. */
+      function setPlans(next) {
+        if (next.selected !== plans.selected) {
+          delete form.light;
+          save();
+        }
+        plans = next;
+        store(P.KEY, JSON.stringify(plans));
+        if (plans.selected !== P.FULL) {
+          form.ownPlan = plans.selected;
+          save();
+        }
+      }
+      function setKind(k) {
+        kind = k;
+        startError = "";
+        store(R.KIND_KEY, k);
+      }
+      async function chooseKind(k) {
+        if (k === "full" && !R.isFullPlan(plans)) {
+          if (!(await mayDrop())) return;
+          setPlans(P.select(plans, P.FULL));
+        } else if (k === "own" && R.isFullPlan(plans)) {
+          const name = [form.ownPlan, plans.plans[0]?.name, P.BUILT_IN[1].name].find(
+            (n) => n && (P.isBuiltIn(n) || plans.plans.some((p) => p.name === n)),
+          );
+          setPlans(P.select(plans, name));
+        }
+        if (k !== "own") editing = false;
+        setKind(k);
+        update();
+      }
+
+      function planEditor() {
+        const planSelect = el("select");
+        const editButton = el("button", {}, "Edit steps");
+        const state = el("span", { className: "small muted" });
+        const problem = el("p", { className: "bad", role: "status" });
+        const warn = el("p", { className: "small warn" });
+        const rows = el("div");
+        const totals = el("span", { className: "muted" });
+        const name = input();
+        const ack = el("p", { className: "ack", role: "status" });
+        const tags = el("datalist", { id: "tags" }, ...P.CONDITIONS.map((c) => new Option(c)));
+        const rename = el("button", {}, "Rename");
+        const reset = el("button", {}, "Reset unsaved edits");
+        const remove = el("button", { className: "danger" }, "Delete plan");
+        const say = (ok, text) => {
+          ack.className = `ack ${ok ? "ok" : "bad"}`;
+          ack.textContent = text;
+        };
+        /** redraw false: the row stays, so the cursor does not jump. */
+        const change = (next, redraw = true) => {
+          const before = P.current(plans).name;
+          setPlans(next);
+          // a first edit of a built-in plan names the copy; a name typed by hand is left alone
+          if (P.current(plans).name !== before) name.value = P.current(plans).name;
+          if (redraw) draw();
+          update();
+        };
+        const setSteps = (steps, redraw) => change(P.edit(plans, steps), redraw);
+        function stepRow(s, i, count) {
+          const control = (key, label, extra = {}) => {
+            const e = input(extra);
+            e.setAttribute("aria-label", `Step ${i + 1} ${label.toLowerCase()}`);
+            if (extra.type === "checkbox") e.checked = s[key];
+            else e.value = s[key] ?? "";
+            e.oninput = () => {
+              const v =
+                e.type === "checkbox"
+                  ? e.checked
+                  : e.type === "number"
+                    ? e.value === ""
+                      ? null
+                      : Number(e.value)
+                    : e.value;
+              setSteps(P.setField(P.current(plans).steps, i, key, v), false);
+            };
+            return e;
+          };
+          const button = (text, title, make, disabled = false) => {
+            const b = el("button", { title, disabled }, text);
+            b.setAttribute("aria-label", `${title}, step ${i + 1}`);
+            b.onclick = () => {
+              setSteps(make(P.current(plans).steps), true);
+              // keep the keyboard in the list
+              const at = rows.querySelector(`[aria-label="${b.getAttribute("aria-label")}"]`);
+              (at && !at.disabled ? at : addStep).focus();
+            };
+            return b;
+          };
+          const tag = control("condition", "Condition tag");
+          tag.setAttribute("list", "tags");
+          return el(
+            "div",
+            { className: "estep" },
+            field(`Step ${i + 1} name`, control("name", "Name")),
+            field("Condition tag", tag),
+            field("Length, s", control("s", "Length in seconds", { type: "number", min: 1 })),
+            el("label", { className: "wide" }, "Shown on the kiosk", control("text", "Kiosk text")),
+            el(
+              "div",
+              { className: "wide btns" },
+              el("label", { className: "check" }, control("scored", "Scored", box()), "Measured"),
+              el(
+                "label",
+                { className: "check" },
+                control("read", "Read passage", box()),
+                "Read passage",
+              ),
+              el(
+                "div",
+                { className: "btns end" },
+                button("↑", "Move up", (x) => P.moveStep(x, i, -1), i === 0),
+                button("↓", "Move down", (x) => P.moveStep(x, i, 1), i === count - 1),
+                button("Remove", "Remove", (x) => P.removeStep(x, i)),
+              ),
+            ),
+          );
+        }
+        const box = () => ({ type: "checkbox" });
+        let drawn = null; // the selected plan the rows belong to
+        function draw() {
+          drawn = plans.selected;
+          const { steps } = P.current(plans);
+          rows.replaceChildren(...steps.map((s, i) => stepRow(s, i, steps.length)));
+        }
+        const addStep = el("button", {}, "Add step");
+        addStep.onclick = () => setSteps(P.addStep(P.current(plans).steps), true);
+        function named(make, done) {
+          const r = make(plans, name.value);
+          if (r.error) return say(false, r.error);
+          change(r.store);
+          say(true, done);
+        }
+        const saveAs = el("button", { className: "primary" }, "Save as");
+        saveAs.onclick = async () => {
+          const n = name.value.trim();
+          const replaces = n !== plans.selected && plans.plans.some((p) => p.name === n);
+          if (
+            replaces &&
+            !(await ask({
+              title: `Replace the saved plan "${n}"?`,
+              body: "Its steps are overwritten.",
+              yes: "Replace it",
+              danger: true,
+            }))
+          )
+            return;
+          named(P.saveAs, "Saved in this browser.");
+        };
+        rename.onclick = () => named(P.rename, "Renamed.");
+        reset.onclick = () => change(P.reset(plans));
+        remove.onclick = async () => {
+          const yes = await ask({
+            title: `Delete the saved plan "${plans.selected}"?`,
+            body: "This cannot be undone.",
+            yes: "Delete plan",
+            danger: true,
+          });
+          if (yes) change(P.remove(plans));
+          if (R.isFullPlan(plans)) setKind("full");
+          update();
+        };
+        const editor = el(
+          "div",
+          {},
+          rows,
+          tags,
+          el("div", { className: "btns" }, addStep, totals),
+          el(
+            "div",
+            { className: "row gap" },
+            field("Plan name", name),
+            saveAs,
+            rename,
+            reset,
+            remove,
+          ),
+          ack,
+        );
+        planSelect.onchange = async () => {
+          const n = planSelect.value;
+          if (n === DRAFT) return;
+          if (!(await mayDrop())) {
+            planSelect.value = DRAFT;
+            return;
+          }
+          change(P.select(plans, n));
+          name.value = P.current(plans).name;
+          ack.textContent = "";
+          if (R.isFullPlan(plans)) setKind("full");
+          update();
+        };
+        const openEditor = (on) => {
+          editing = on;
+          if (on) {
+            name.value = P.current(plans).name;
+            ack.textContent = "";
+            draw();
+          }
+          update();
+        };
+        editButton.onclick = () => openEditor(!editing);
+        const root = el(
+          "div",
+          {},
+          el("div", { className: "planbar" }, field("Plan", planSelect), editButton, state),
+          problem,
+          warn,
+          editor,
+        );
+        root.openEditor = openEditor;
+        root.update = () => {
+          const p = P.current(plans);
+          if (editing && drawn !== plans.selected) {
+            name.value = p.name;
+            ack.textContent = "";
+            draw();
+          }
+          const list = [
+            ...(R.isFullPlan(plans) ? [P.FULL] : []),
+            ...P.BUILT_IN.slice(1).map((b) => b.name),
+            ...plans.plans.map((s) => s.name),
+          ].map((n) => [n, n]);
+          if (p.dirty) list.push([DRAFT, `${p.name} (unsaved)`]);
+          rebuild(planSelect, list, () => options(list));
+          setValue(planSelect, p.dirty ? DRAFT : plans.selected);
+          setText(editButton, editing ? "Close editor" : "Edit steps");
+          editButton.setAttribute("aria-expanded", String(editing));
+          editor.hidden = !editing;
+          setText(
+            state,
+            p.dirty
+              ? "Unsaved edits"
+              : p.builtIn
+                ? "Built-in: editing makes a copy"
+                : "Saved in this browser",
+          );
+          setText(problem, P.problem(p.steps) ?? "");
+          problem.hidden = !problem.textContent;
+          setText(warn, P.warnings(p.steps, passage().text).join(" "));
+          warn.hidden = !warn.textContent;
+          const sum = P.totals(p.steps);
+          setText(
+            totals,
+            `Total ${clock(sum.s)}, ${sum.windows} measured windows of ${P.WINDOW_S} s`,
+          );
+          rename.disabled = !p.saved;
+          remove.disabled = !p.saved;
+          reset.disabled = !p.dirty;
+        };
+        return root;
+      }
+
+      /** Every step with its tag, windows and kiosk text. */
+      function stepTable() {
+        const body = el("tbody");
+        const note = el("p", { className: "note" });
+        const root = el(
+          "details",
+          {},
+          el("summary", {}, "Show every step"),
+          el(
+            "div",
+            { className: "scroll" },
+            el(
+              "table",
+              {},
+              el(
+                "thead",
+                {},
+                el(
+                  "tr",
+                  {},
+                  ...["#", "Step", "Length", "15 s windows", "Shown on the kiosk"].map((h) =>
+                    el("th", {}, h),
+                  ),
+                ),
+              ),
+              body,
+            ),
+          ),
+          note,
+        );
+        root.update = (steps) => {
+          rebuild(body, steps, () =>
+            steps.map((s, i) =>
+              el(
+                "tr",
+                {},
+                el("td", {}, String(i + 1)),
+                el(
+                  "td",
+                  {},
+                  s.name,
+                  el("br"),
+                  el("code", { className: "small muted" }, s.condition),
+                ),
+                el("td", {}, s.s == null ? "?" : clock(s.s)),
+                el("td", {}, s.scored ? String(Math.floor((s.s ?? 0) / 15)) : "not measured"),
+                el(
+                  "td",
+                  {},
+                  s.text,
+                  s.read ? passageBox("Reading text (Vietnamese)", s.read) : null,
+                ),
+              ),
+            ),
+          );
+          const windows = steps.reduce(
+            (a, s) => a + (s.scored ? Math.floor((s.s ?? 0) / 15) : 0),
+            0,
+          );
+          setText(
+            note,
+            `Each step changes the condition tag and the kiosk text at its time; marks are added automatically at the sync tap and around the movement step. The hub runs the timer, so this page can be closed or reloaded during a study. ${windows} measured windows per volunteer.`,
+          );
+        };
+        return root;
+      }
+
+      function setupView() {
+        const kinds = R.KINDS.map((k) => {
+          const length = el("span");
+          const b = el(
+            "button",
+            { type: "button", className: "kind", onclick: () => chooseKind(k) },
+            el("b", {}, KIND_TEXT[k][0]),
+            length,
+            el("small", {}, KIND_TEXT[k][1]),
+          );
+          return { k, b, length };
+        });
+        const editor = planEditor();
+        const table = stepTable();
+        const editFull = el(
+          "button",
+          {
+            type: "button",
+            onclick: async () => {
+              setKind("own");
+              editor.openEditor(true);
+            },
+          },
+          "Edit steps",
+        );
+        const what = card(
+          "What to record",
+          el("div", { className: "kinds" }, ...kinds.map((x) => x.b)),
+          editor,
+          el("div", { className: "planbar" }, editFull),
+          table,
+        );
+        what.tabIndex = -1;
+
+        // who
+        const codeInput = input({ placeholder: "V03" });
+        codeInput.value = code();
+        codeInput.oninput = () => {
+          form.code = codeInput.value.trim();
+          consent = false; // it belongs to the person before
+          readChoice = ""; // a text picked by hand was for the person before
+          save();
+          update();
+        };
+        const lightSelect = el(
+          "select",
+          {},
+          ...options([["", "Choose…"], ...P.LIGHTS.map((l) => [l, capital(l)])]),
+        );
+        lightSelect.onchange = () => {
+          if (kind === "quick") quickLight = lightSelect.value;
+          else {
+            form.light = lightSelect.value;
+            save();
+          }
+          update();
+        };
+        const readSelect = el(
+          "select",
+          {},
+          ...options([["", ""], ...PASSAGES.map((_, i) => [String(i), P.readLabel(i)])]),
+        );
+        readSelect.onchange = () => {
+          readChoice = readSelect.value;
+          update();
+        };
+        const condition = el("select", {}, ...options(R.FREE_CONDITIONS.map((c) => [c, c])));
+        condition.value = form.condition ?? "still_lit";
+        condition.onchange = () => {
+          form.condition = condition.value;
+          save();
+        };
+        const session = input({ maxLength: 64 });
+        session.value = sessionName();
+        session.oninput = () => {
+          form.session = session.value.trim();
+          form.sessionEdited = true;
+          save();
+          update();
+        };
+        const usedNote = el("span", { className: "used" });
+        const sessionField = field("Session name", session, usedNote);
+        const skin = el(
+          "select",
+          {},
+          ...options(["I", "II", "III", "IV", "V", "VI"].map((s) => [s, s])),
+        );
+        skin.value = form.skin ?? "IV";
+        const lux = input({ type: "number", min: 0, placeholder: "312" });
+        lux.value = form.lux ?? "";
+        const fit3 = input({ placeholder: "watch 09:41:05 = laptop 09:41:07" });
+        fit3.value = form.fit3 ?? "";
+        for (const [key, c] of [
+          ["skin", skin],
+          ["lux", lux],
+          ["fit3", fit3],
+        ])
+          c.oninput = () => {
+            form[key] = c.value;
+            save();
+          };
+        const lightField = field("Light used", lightSelect);
+        const readField = field("Reading text", readSelect);
+        const conditionField = field("Condition", condition);
+        const main = el(
+          "div",
+          { className: "fields" },
+          field("Volunteer code", codeInput, el("span", {}, "Use a code, never a name")),
+          lightField,
+          readField,
+          conditionField,
+        );
+        const extra = el(
+          "div",
+          { className: "fields" },
+          field("Skin type (Fitzpatrick, self-chosen)", skin),
+          field("Room light, lux", lux),
+          el("label", { className: "span2" }, "Watch (Fit 3) clock against laptop clock", fit3),
+        );
+        const more = el("details", {}, el("summary", {}, "More about this person"), extra);
+        const autoNote = el(
+          "p",
+          { className: "note" },
+          "Session name: made automatically at Start, from the date, time and code.",
+        );
+        const consentBox = el("input", { type: "checkbox", checked: consent });
+        consentBox.onchange = () => {
+          consent = consentBox.checked;
+          update();
+        };
+        const who = card(
+          "Who",
+          main,
+          el("div", {}, more),
+          autoNote,
+          el(
+            "label",
+            { className: "tick" },
+            consentBox,
+            "This person signed the consent form, kept apart from the data",
+          ),
+        );
+
+        // checks
+        const checkList = el("div");
+        const rows = new Map();
+        const line = el("p", { className: "note" });
+        const checks = card("Ready to record?", checkList, line);
+        checks.tabIndex = -1;
+        const buttons = {
+          lock: () => {
+            const ok = mqtt.publish("rppg/ctrl/phone", { cmd: "lock" }, { qos: 1 });
+            if (!ok) return toast(NO_BROKER, false);
+            lock = { at: Date.now(), text: "Sent, waiting for the phone…", waiting: true };
+            update();
+          },
+          settings: () => {
+            const ok = config.publish(kind === "quick" ? R.CONFIG_A : STUDY_CONFIG);
+            toast(ok ? "Study settings sent." : NO_BROKER, ok);
+          },
+        };
+        function checkRow(c) {
+          const mark = el("span", { className: "mark" });
+          const text = el("span");
+          const note = el("small");
+          const said = el("small", { role: "status" });
+          const fix = c.href
+            ? el("a", { className: "btn", href: c.href }, c.label)
+            : c.action
+              ? el("button", { type: "button", onclick: buttons[c.action] }, c.label)
+              : null;
+          const root = el("div", { className: "chk" }, mark, el("p", {}, text, note, said), fix);
+          const made = { root, mark, text, note, said, fix };
+          rows.set(c.id, made);
+          return made;
+        }
+        function showChecks(list, now) {
+          for (const c of list) {
+            let r = rows.get(c.id);
+            if (!r) {
+              r = checkRow(c);
+              checkList.append(r.root);
+            }
+            r.root.hidden = false;
+            setText(r.mark, c.info ? "i" : c.ok ? "✓" : "!");
+            r.mark.className = `mark ${c.info ? "info" : c.ok ? "" : "no"}`;
+            r.mark.setAttribute("role", "img");
+            r.mark.setAttribute("aria-label", c.info ? "Note" : c.ok ? "OK" : "Not ready");
+            setText(r.text, c.text);
+            setText(r.note, c.ok ? "" : (c.note ?? ""));
+            if (r.fix) {
+              r.fix.hidden = c.ok;
+              if (c.action === "lock") r.fix.disabled = !L.phoneUp(live, now);
+            }
+            if (c.id === "locked") {
+              if (lock?.waiting && now - lock.at > 5000)
+                lock = { at: now, text: "No answer from the phone." };
+              // an old answer must not stand beside a newer state
+              if (lock && !lock.waiting && now - lock.at > 10000) lock = null;
+              setText(r.said, lock?.text ?? "");
+            }
+          }
+          for (const [id, r] of rows) r.root.hidden = !list.some((c) => c.id === id);
+          setText(line, R.settingsLine(live.cfg));
+        }
+
+        // manual ticks
+        const manualList = el("div");
+        const manual = card("Check these yourself", manualList);
+        manual.tabIndex = -1;
+        function showManual(list) {
+          manual.hidden = !list.length;
+          if (!list.length) return;
+          if (!manualList.childElementCount)
+            for (const [id] of list) {
+              const tick = el("input", { type: "checkbox", checked: !!form.manual[id] });
+              tick.onchange = () => {
+                form.manual[id] = tick.checked;
+                save();
+                update();
+              };
+              manualList.append(el("label", { className: "tick" }, tick, el("span")));
+            }
+          for (const [i, [, text]] of list.entries())
+            setText(manualList.children[i].lastChild, text);
+        }
+
+        // last recording
+        let lastSessionTyped = null;
+        const lastInput = input({ maxLength: 64 });
+        lastInput.oninput = () => {
+          lastSessionTyped = lastInput.value.trim();
+          update();
+        };
+        const lastName = () => lastSessionTyped ?? form.lastSession ?? live.study?.session ?? "";
+        const next = nextParts(lastName, () =>
+          live.study?.session === lastName() ? (live.study.code ?? code()) : code(),
+        );
+        const last = el(
+          "details",
+          { className: "card" },
+          el("summary", {}, "Last recording"),
+          field("Session", lastInput),
+          next,
+        );
+
+        // side panel
+        const sideTitle = el("h2");
+        const sideBody = el("div");
+        const start = el("button", { type: "button", className: "good start" });
+        start.onclick = startRecording;
+        const error = el("p", { className: "bad", role: "alert" });
+        const needTitle = el("p", { className: "muted" }, "Before you can start:");
+        const need = el("ul", { className: "need" });
+        const openTitle = el("p", { className: "muted" }, "Still open (Start asks first):");
+        const open = el("ul", { className: "need" });
+        const ready = el(
+          "p",
+          { className: "muted" },
+          "Everything is ready. The kiosk plays three rising tones at the start.",
+        );
+        const side = el(
+          "aside",
+          { className: "card side" },
+          sideTitle,
+          sideBody,
+          start,
+          error,
+          needTitle,
+          need,
+          openTitle,
+          open,
+          ready,
+        );
+        needTitle.style.margin = openTitle.style.margin = "12px 0 0";
+        ready.style.margin = "12px 0 0";
+
+        const targets = {
+          hub: () => checks,
+          recording: () => what,
+          code: () => codeInput,
+          light: () => lightSelect,
+          consent: () => consentBox,
+          session: () => {
+            more.open = true;
+            return session;
+          },
+          plan: () => {
+            if (kind !== "own") setKind("own");
+            editor.openEditor(true);
+            return what;
+          },
+        };
+        const needItems = (list) =>
+          list.map((m) =>
+            el(
+              "li",
+              {},
+              el(
+                "button",
+                {
+                  type: "button",
+                  onclick: () => {
+                    const node =
+                      targets[m.id]?.() ??
+                      (m.id.startsWith("manual-")
+                        ? manualList.querySelectorAll("input")[
+                            manualNow().findIndex(([id]) => `manual-${id}` === m.id)
+                          ]
+                        : (rows.get(m.id)?.fix ?? checks));
+                    jump(node);
+                  },
+                },
+                m.text,
+              ),
+            ),
+          );
+
+        const grid = el(
+          "div",
+          { className: "rec-grid" },
+          el("div", { className: "col" }, what, who, checks, manual, last),
+          side,
+        );
+        $("main").replaceChildren(el("h1", { className: "page-title" }, "Record"), grid);
+
+        return (now) => {
+          const person = kind !== "free";
+          for (const x of kinds) {
+            x.b.setAttribute("aria-pressed", String(x.k === kind));
+            setText(
+              x.length,
+              x.k === "quick"
+                ? "2:30"
+                : x.k === "full"
+                  ? clock(P.totals(P.BUILT_IN[0].steps).s)
+                  : x.k === "free"
+                    ? "until Stop"
+                    : kind === "own"
+                      ? clock(P.totals(P.current(plans).steps).s)
+                      : "varies",
+            );
+          }
+          editor.hidden = kind !== "own";
+          if (kind === "own") editor.update();
+          editFull.parentElement.hidden = kind !== "full";
+          const steps = planSteps();
+          table.hidden = !(kind === "full" || (kind === "own" && !editing));
+          if (!table.hidden) table.update(steps);
+
+          lightField.hidden = !person;
+          lightSelect.options[0].hidden = kind !== "quick";
+          setValue(lightSelect, light());
+          readField.hidden = !needsRead();
+          if (needsRead()) {
+            const n = P.nextRead(P.parseReads(load(P.READS_KEY)), code());
+            setText(readSelect.options[0], `Next one for this person (${P.readLabel(n)})`);
+            setValue(readSelect, readChoice);
+          }
+          conditionField.hidden = person;
+          more.hidden = !(kind === "full" || kind === "own");
+          autoNote.hidden = kind !== "quick";
+          // free recordings show the session name with the other fields
+          const home = kind === "free" ? main : extra;
+          if (sessionField.parentElement !== home) home.append(sessionField);
+          sessionField.hidden = kind === "quick";
+          setValue(session, sessionName());
+          setText(
+            usedNote,
+            form.used.includes(sessionName()) ? "Used before: the hub will refuse it" : "",
+          );
+          setValue(codeInput, code());
+          consentBox.checked = consent;
+
+          const list = checksNow(now);
+          showChecks(list, now);
+          showManual(manualNow());
+          setValue(lastInput, lastName());
+          next.update();
+
+          const [name] = KIND_TEXT[kind];
+          const title =
+            kind === "own"
+              ? P.current(plans).name
+              : kind === "full"
+                ? "Full study"
+                : kind === "quick"
+                  ? "Quick comparison"
+                  : name;
+          const total = steps.reduce((a, s) => a + (s.s ?? 0), 0);
+          setText(
+            sideTitle,
+            kind === "free" ? title : `${title.replace(/, \d+:\d\d$/, "")}, ${clock(total)}`,
+          );
+          rebuild(sideBody, [kind === "free", steps], () =>
+            kind === "free"
+              ? [el("p", { className: "muted" }, "Runs until you stop it.")]
+              : [
+                  bar(steps),
+                  el(
+                    "ol",
+                    { className: "steps" },
+                    ...steps.map((s) =>
+                      el(
+                        "li",
+                        {},
+                        el("span", {}, s.name),
+                        el(
+                          "span",
+                          { className: "muted" },
+                          `${s.s == null ? "?" : clock(s.s)}${s.scored ? ", measured" : ""}`,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+          );
+          const miss = missingNow(now);
+          const left = R.openChecks(list, manualNow(), form.manual);
+          const waiting = !!pending && !pending.late;
+          start.disabled = miss.length > 0 || waiting || asking;
+          setText(start, waiting ? "Starting…" : "Start recording");
+          setText(error, startError);
+          error.hidden = !startError;
+          needTitle.hidden = !miss.length;
+          rebuild(need, miss, () => needItems(miss));
+          openTitle.hidden = !left.length;
+          rebuild(open, left, () => needItems(left));
+          ready.hidden = miss.length > 0 || left.length > 0;
+        };
+      }
+
+      // ---------------------------------------------------------------- start
+      async function startRecording() {
+        if (asking || (pending && !pending.late) || missingNow(Date.now()).length) return;
+        asking = true;
+        update();
+        const left = R.openChecks(checksNow(Date.now()), manualNow(), form.manual);
+        const yes =
+          !left.length ||
+          (await ask({
+            title: "Start with open checks?",
+            body: el("ul", {}, ...left.map((x) => el("li", {}, x.text))),
+            yes: "Start anyway",
+          }));
+        asking = false;
+        // things may have changed while the question was open
+        if (yes && !missingNow(Date.now()).length) send();
+        update();
+      }
+      function send() {
+        startError = "";
+        const fail = () => {
+          startError = NO_BROKER;
+          toast(NO_BROKER, false);
+        };
+        let p;
+        let ok;
+        if (kind === "free") {
+          const msg = R.freeStart({
+            session: sessionName(),
+            condition: form.condition ?? "still_lit",
+          });
+          ok = mqtt.publish("rppg/ctrl/session", msg, { qos: 1 });
+          p = { kind, session: msg.session };
+        } else if (kind === "quick") {
+          // the hub takes the settings as they are at the start, so they go first
+          if (!config.publish(R.CONFIG_A)) return fail();
+          const msg = R.quickStart({ date: new Date(), code: code(), consent, light: quickLight });
+          ok = mqtt.publish("rppg/ctrl/study", msg, { qos: 1 });
+          p = { kind, session: msg.session, light: quickLight };
+        } else {
+          const reading = needsRead();
+          const text = passage();
+          const msg = R.studyStart({
+            session: sessionName(),
+            steps: P.startSteps(plans, text.text),
+            code: code(),
+            skin: form.skin ?? "IV",
+            lux: form.lux ?? "",
+            fit3: form.fit3 ?? "",
+            consent,
+            light: light(),
+            plan: P.planName(plans),
+            readName: reading ? text.name : null,
+          });
+          ok = mqtt.publish("rppg/ctrl/study", msg, { qos: 1 });
+          p = {
+            kind,
+            session: msg.session,
+            code: code(),
+            light: light(),
+            text: reading ? text.text : null,
+          };
+        }
+        if (!ok) return fail();
+        pending = p;
+        setTimeout(() => {
+          if (pending !== p) return;
+          p.late = true;
+          startError =
+            p.kind === "free"
+              ? "The hub did not start it. The session name may be used already."
+              : "The hub did not answer in 5 s. Check the status bar before you try again.";
+          if (!page.recording()) toast(startError, false);
+          update();
+        }, 5000);
+      }
+      /** The hub took the pending start. */
+      function started() {
+        const p = pending;
+        pending = null;
+        startError = "";
+        if (!form.used.includes(p.session)) form.used = [...form.used, p.session].slice(-200);
+        form.manual.backup = false;
+        form.runLight = { session: p.session, light: p.light };
+        if (p.text) {
+          const reads = P.countRead(P.parseReads(load(P.READS_KEY)), p.code);
+          store(P.READS_KEY, P.readsText(reads));
+          // the state leaves the passage out until its step: keep it for the step list
+          form.runRead = { session: p.session, text: p.text };
+          readChoice = "";
+        }
+        save();
+      }
+
+      // ---------------------------------------------------------------- the recording's data
+      const trace = loadJson(TRACE_KEY) ?? { session: null, cam: [], ref: [] };
+      let lastTraceSave = 0;
+      function traceOf(session) {
+        if (trace.session !== session) Object.assign(trace, { session, cam: [], ref: [] });
+        return trace;
+      }
+      /** One point of camera and finger, at the recording's time. */
+      function sample() {
+        const r = page.recording();
+        if (!r || r.paused) return;
+        const now = Date.now();
+        const e = r.kind === "free" ? r.elapsed_s : Math.min(r.total_s, r.elapsed_s);
+        const t = traceOf(r.session);
+        const cam = live.hr?.shown?.bpm;
+        if (typeof cam === "number") t.cam.push([e, cam]);
+        const ref = live.finger.ref;
+        if (typeof ref?.bpm === "number" && now - ref.at < cmp.MAX_AGE_MS) t.ref.push([e, ref.bpm]);
+        if (now - lastTraceSave > 5000) saveTrace();
+      }
+      function saveTrace() {
+        lastTraceSave = Date.now();
+        store(TRACE_KEY, JSON.stringify(trace));
+      }
+      /** The points to draw for a session: the trace, else an older comparison's own record. */
+      function pointsOf(session) {
+        if (trace.session === session) return [trace.cam, trace.ref];
+        const run = loadJson(RUN_KEY);
+        const secs = (a) => (a ?? []).filter((p) => p[1] != null).map(([ms, v]) => [ms / 1000, v]);
+        return run?.session === session ? [secs(run.cam), secs(run.fin)] : [[], []];
+      }
+      function chart(box, { steps, total, session, at }) {
+        let cv = box.firstChild;
+        if (!cv) {
+          cv = el("canvas", { role: "img", "aria-label": "Heart rate, camera and finger sensor" });
+          box.append(cv);
+        }
+        const dpr = devicePixelRatio || 1;
+        const w = box.clientWidth;
+        const h = box.clientHeight;
+        if (!w || !h) return;
+        cv.width = w * dpr;
+        cv.height = h * dpr;
+        const g = cv.getContext("2d");
+        g.scale(dpr, dpr);
+        const left = 40;
+        const right = 16;
+        const top = 8;
+        const bottom = 22;
+        const X = (e) => left + (e / total) * (w - left - right);
+        const [cam, finger] = pointsOf(session);
+        const vals = [...cam, ...finger].map((p) => p[1]);
+        let lo = vals.length ? Math.min(...vals) - 3 : 55;
+        let hi = vals.length ? Math.max(...vals) + 3 : 95;
+        lo = Math.floor(lo / 5) * 5;
+        hi = Math.ceil(hi / 5) * 5;
+        if (hi - lo < 20) hi = lo + 20;
+        const Y = (v) => top + (1 - (v - lo) / (hi - lo)) * (h - top - bottom);
+        const len = (s) => s.s ?? total / steps.length;
+        let acc = 0;
+        steps.forEach((s, i) => {
+          g.fillStyle = i % 2 ? "#1f2a36" : "#1f3a2a";
+          g.globalAlpha = 0.45;
+          g.fillRect(X(acc), top, X(acc + len(s)) - X(acc), h - top - bottom);
+          g.globalAlpha = 1;
+          acc += len(s);
+        });
+        g.font = "11px system-ui, sans-serif";
+        g.textAlign = "right";
+        g.textBaseline = "middle";
+        g.lineWidth = 1;
+        for (let v = lo; v <= hi + 0.1; v += (hi - lo) / 4) {
+          g.strokeStyle = css("--grid");
+          g.beginPath();
+          g.moveTo(left, Y(v));
+          g.lineTo(w - right, Y(v));
+          g.stroke();
+          g.fillStyle = css("--ink-2");
+          g.fillText(String(Math.round(v)), left - 6, Y(v));
+        }
+        g.setLineDash([4, 5]);
+        g.strokeStyle = "#6b6b6b";
+        acc = 0;
+        for (const s of steps.slice(0, -1)) {
+          acc += len(s);
+          g.beginPath();
+          g.moveTo(X(acc), top);
+          g.lineTo(X(acc), h - bottom);
+          g.stroke();
+        }
+        g.setLineDash([]);
+        g.textAlign = "center";
+        g.textBaseline = "top";
+        g.fillStyle = css("--ink-2");
+        const every = total > 600 ? Math.ceil(total / 1800) * 300 : total >= 120 ? 120 : 20;
+        for (let t = 0; t <= total; t += every) g.fillText(clock(t), X(t), h - bottom + 6);
+        const draw = (pts, color) => {
+          g.strokeStyle = css(color);
+          g.lineWidth = 2;
+          g.lineJoin = "round";
+          g.beginPath();
+          let prev = null;
+          for (const [e, v] of pts) {
+            if (prev != null && e - prev < 5) g.lineTo(X(e), Y(v));
+            else g.moveTo(X(e), Y(v));
+            prev = e;
+          }
+          g.stroke();
+        };
+        draw(finger, "--s2");
+        draw(cam, "--s1");
+        if (at != null) {
+          g.strokeStyle = css("--ink");
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.moveTo(X(at), top);
+          g.lineTo(X(at), h - bottom);
+          g.stroke();
+        }
+      }
+      const chartCard = () => {
+        const box = el("div", { className: "chartbox" });
+        const root = card(
+          "Camera and finger, this recording",
+          el(
+            "div",
+            { className: "legend" },
+            el("span", {}, el("i", { className: "cam" }), "Camera (shown on kiosk)"),
+            el("span", {}, el("i", { className: "fin" }), "Finger sensor"),
+          ),
+          box,
+        );
+        return { root, box };
+      };
+      const shownSteps = () => {
+        const st = live.study;
+        if (learned.session !== st.session) learned = { session: st.session, seen: {} };
+        const sent = form.runRead?.session === st.session ? form.runRead.text : undefined;
+        return R.runSteps(st, plans, sent, learned.seen);
+      };
+      /** The light of a study this browser started. */
+      const lightOf = (session) =>
+        form.runLight?.session === session ? form.runLight.light : undefined;
+      /** "Good windows" and "mean error" per condition. */
+      function soRows(steps, scores, ongoing) {
+        const conds = [];
+        for (const s of steps)
+          if (s.scored && !conds.includes(s.condition)) conds.push(s.condition);
+        for (const c of Object.keys(scores ?? {})) if (!conds.includes(c)) conds.push(c);
+        return conds.map((c) => {
+          const sc = scores?.[c];
+          const planned = steps
+            .filter((s) => s.scored && s.condition === c)
+            .reduce((a, s) => a + Math.floor((s.s ?? 0) / 15), 0);
+          return el(
+            "tr",
+            {},
+            el("td", {}, c),
+            el(
+              "td",
+              {},
+              sc
+                ? `${sc.good} of ${sc.windows}${ongoing && planned > sc.windows ? " so far" : ""}`
+                : "–",
+            ),
+            el("td", {}, sc?.mean_abs_err != null ? `${fmt(sc.mean_abs_err)} bpm` : "–"),
+          );
+        });
+      }
+      const table = (heads, body, numbers = []) =>
+        el(
+          "div",
+          { className: "scroll" },
+          el(
+            "table",
+            {},
+            el(
+              "thead",
+              {},
+              el(
+                "tr",
+                {},
+                ...heads.map((h, i) => el("th", { className: numbers.includes(i) ? "n" : "" }, h)),
+              ),
+            ),
+            body,
+          ),
+        );
+
+      // ---------------------------------------------------------------- running
+      const QUALITY = { good: "Signal good", fair: "Signal fair", weak: "Signal weak" };
+      function runningView(rec) {
+        const free = rec.kind === "free";
+        const title = el("h1", { className: "page-title" });
+        const small = el("small");
+        const heading = el("span");
+        title.append(heading, small);
+        const stepName = el("div", { className: "stepname" });
+        const stepText = el("p", { className: "muted" });
+        const big = el("div", { className: "clock end" });
+        const passageText = el("div", { className: "passage" });
+        const passageNode = el(
+          "details",
+          {},
+          el("summary", { className: "muted" }, "Reading text (Vietnamese)"),
+          passageText,
+        );
+        const progress = el("div");
+        const total = el("p", { className: "muted small" });
+        const hint = el("p", { className: "muted small" }, "");
+        const ack = el("p", { className: "small muted", role: "status" });
+        let controls;
+        const condition = el("select", {}, ...options(R.FREE_CONDITIONS.map((c) => [c, c])));
+        const session = rec.session;
+        const sendSession = (msg) => {
+          const ok = mqtt.publish("rppg/ctrl/session", msg, { qos: 1 });
+          if (!ok) toast(NO_BROKER, false);
+          return ok;
+        };
+        if (free) {
+          condition.value = form.condition ?? "still_lit";
+          controls = el(
+            "div",
+            { className: "row gap" },
+            field("Condition", condition),
+            el(
+              "button",
+              {
+                type: "button",
+                onclick: () => {
+                  if (!sendSession({ cmd: "condition", condition: condition.value })) return;
+                  form.condition = condition.value;
+                  save();
+                  runNote = `Condition ${condition.value} sent at ${time(Date.now())}.`;
+                  update();
+                },
+              },
+              "Change condition",
+            ),
+          );
+        } else {
+          controls = el(
+            "div",
+            { className: "row gap" },
+            el("button", { type: "button", onclick: () => page.nextStep() }, "Next step now"),
+          );
+        }
+        const nowCard = el(
+          "section",
+          { className: "card" },
+          el("div", { className: "now-row" }, el("div", {}, stepName, stepText), big),
+          passageNode,
+          progress,
+          total,
+          controls,
+          hint,
+          ack,
+        );
+        const graph = chartCard();
+
+        // marks
+        if (!marks.has(session)) marks.set(session, []);
+        const list = el("ul", { className: "small" });
+        const note = input({ placeholder: "Write a note, then Enter" });
+        note.setAttribute("aria-label", "Mark note");
+        note.style.flex = "1";
+        const mark = (text) => {
+          if (!text || !sendSession({ cmd: "mark", text })) return false;
+          marks.get(session).push({ t: Date.now(), text });
+          update();
+          return true;
+        };
+        const addNote = (empty) => {
+          if (mark(note.value.trim() || empty)) note.value = "";
+        };
+        note.onkeydown = (e) => e.key === "Enter" && addNote("");
+        const markButton = (label, text) =>
+          el("button", { type: "button", onclick: () => mark(text) }, label);
+        const marksCard = card(
+          "Add a mark",
+          el(
+            "div",
+            { className: "row" },
+            markButton("Sneeze", "sneeze"),
+            markButton("Someone behind", "someone behind"),
+            markButton("Lock lost", "lock lost"),
+            markButton("Moved", "moved"),
+            note,
+            el("button", { type: "button", onclick: () => addNote("mark") }, "Add mark"),
+          ),
+          list,
+        );
+
+        // right now
+        const value = (name) => {
+          const n = el("b", { className: "big" }, "–");
+          const more = el("small", { className: "muted" });
+          const node = row(name, null, n, el("span", { className: "muted" }, "bpm"));
+          node.firstChild.append(more);
+          return { node, n, more };
+        };
+        const cam = value("Camera");
+        const fin = value("Finger sensor");
+        const dif = value("Difference");
+        dif.more.textContent = "Camera minus finger";
+        const rightNow = card("Right now", cam.node, fin.node, dif.node);
+        rightNow.classList.add("now-values");
+        const stepList = el("ol", { className: "steps" });
+        const stepsCard = card("Steps", stepList);
+        const soBody = el("tbody");
+        const soCard = card(
+          "So far",
+          table(["Condition", "Good windows", "Mean error"], soBody),
+          el(
+            "p",
+            { className: "note" },
+            "Live figures, for spotting a failed session early. The report's numbers come from the reference check after the session.",
+          ),
+        );
+        stepsCard.hidden = soCard.hidden = free;
+        $("main").replaceChildren(
+          title,
+          el(
+            "div",
+            { className: "rec-grid" },
+            el("div", { className: "col" }, nowCard, graph.root, marksCard),
+            el("div", { className: "col" }, rightNow, stepsCard, soCard),
+          ),
+        );
+
+        let barNode = null;
+        let barSig = "";
+        return (now) => {
+          const r = page.recording();
+          if (!r) return;
+          const st = live.study;
+          const shown = free ? { name: "Free recording", steps: [] } : shownSteps();
+          const run = loadJson(RUN_KEY);
+          setText(heading, r.kind === "quick" ? "Quick comparison" : shown.name);
+          const usedLight = lightOf(session) ?? (run?.session === session ? run.light : "");
+          setText(
+            small,
+            free ? session : [st.code, usedLight ?? "", session].filter(Boolean).join(", "),
+          );
+          const silent = !L.hubUp(live, now) ? "No news from the hub for 5 s." : "";
+          if (free) {
+            setText(stepName, "Recording");
+            setText(stepText, "No steps: the hub records until you press Stop.");
+            setText(big, clock(r.elapsed_s));
+            passageNode.hidden = true;
+            total.hidden = true;
+          } else {
+            setText(stepName, `${st.name}${r.paused ? " (paused)" : ""}`);
+            setText(stepText, `Step ${st.step} of ${st.steps}. On the kiosk: ${st.text}`);
+            setText(big, clock(Math.ceil(r.left_s)));
+            big.title = "Time left in this step";
+            const read = st.read ?? shown.steps[st.step - 1]?.read;
+            passageNode.hidden = !read;
+            setText(passageText, read ?? "");
+            setText(total, `${clock(r.elapsed_s)} of ${clock(r.total_s)} recorded`);
+            const sig = JSON.stringify(shown.steps.map((s) => [s.s, s.scored, s.name]));
+            if (sig !== barSig) {
+              barSig = sig;
+              barNode = bar(shown.steps);
+              progress.replaceChildren(barNode);
+            }
+            barNode.fill(r.elapsed_s);
+            rebuild(stepList, [shown.steps, st.step, st.scores], () =>
+              shown.steps.map((s, i) => {
+                const n = i + 1;
+                const done = n < st.step;
+                const current = n === st.step;
+                const sc = st.scores?.[s.condition];
+                const good =
+                  s.scored && sc && (done || current)
+                    ? `${sc.good} of ${sc.windows} windows good`
+                    : "";
+                const state = done ? "done" : current ? "now" : n === st.step + 1 ? "next" : "";
+                return el(
+                  "li",
+                  { className: state },
+                  el(
+                    "span",
+                    {},
+                    `${done ? "✓ " : ""}${s.name}`,
+                    el("small", {}, [s.condition, good].filter(Boolean).join(", ")),
+                  ),
+                  el(
+                    "span",
+                    { className: "muted" },
+                    s.s == null ? "?" : clock(s.s),
+                    el("small", {}, state),
+                  ),
+                );
+              }),
+            );
+            rebuild(soBody, [shown.steps, st.scores], () => soRows(shown.steps, st.scores, true));
+          }
+          setText(
+            hint,
+            "Pause and Stop stay in the bar at the top of every page. This page can be closed or reloaded: the hub runs the timer.",
+          );
+          hint.hidden = free;
+          setText(ack, silent || runNote);
+          rebuild(list, marks.get(session), () =>
+            marks
+              .get(session)
+              .map((m) => el("li", {}, `${time(m.t)}  ${m.text}`))
+              .reverse(),
+          );
+
+          const fresh = live.hr && now - live.hr.at <= cmp.MAX_AGE_MS;
+          const c = fresh ? cmp.freshBpm({ bpm: live.hr.shown?.bpm, at: live.hr.at }, now) : null;
+          const f = L.fingerNow(live, now);
+          const d = cmp.difference(c, f.bpm);
+          setText(cam.n, fmt(c, 1));
+          const word = !fresh
+            ? "No signal"
+            : c == null && live.hr.bpm == null && live.hr.progress < 1
+              ? `Measuring, ${Math.round(live.hr.progress * 100)} %`
+              : (QUALITY[live.hr.shown?.quality] ?? QUALITY.weak);
+          const snr = fresh && live.hr.snr_db != null ? `, SNR ${fmt(live.hr.snr_db)} dB` : "";
+          setText(cam.more, `${word}${snr}`);
+          setText(fin.n, fmt(f.bpm, 1));
+          setText(fin.more, f.state);
+          setText(dif.n, cmp.signed(d));
+
+          chart(graph.box, {
+            steps: shown.steps,
+            total: free ? Math.max(60, Math.ceil(r.elapsed_s / 60) * 60) : r.total_s || 60,
+            session,
+            at: r.elapsed_s,
+          });
+        };
+      }
+
+      // ---------------------------------------------------------------- result
+      function leave() {
+        form.dismissed = live.study?.session;
+        seen = null;
+        save();
+        update();
+        scrollTo(0, 0);
+      }
+      function again() {
+        if (form.sessionEdited && form.used.includes(form.session)) form.sessionEdited = false;
+        leave();
+      }
+      function newPerson() {
+        for (const k of ["code", "skin", "lux", "fit3", "session", "light"]) delete form[k];
+        form.sessionEdited = false;
+        form.manual = {};
+        consent = false;
+        quickLight = "";
+        readChoice = "";
+        leave();
+      }
+      function resultView(session) {
+        const quick = cmp.isRun(live.study);
+        const stopped = live.study.state === "stopped";
+        const verdict = el("div", { className: "stepname" });
+        const why = el("p", { className: "muted" });
+        const title = el("h1", { className: "page-title" }, "Recording saved");
+        const small = el("small");
+        title.append(small);
+        const head = el(
+          "section",
+          { className: "w12" },
+          el(
+            "div",
+            { className: "now-row" },
+            el("div", {}, verdict, why),
+            el(
+              "div",
+              { className: "btns end" },
+              el(
+                "button",
+                { type: "button", className: "primary", onclick: again },
+                "Record this person again",
+              ),
+              el("button", { type: "button", onclick: newPerson }, "New person"),
+            ),
+          ),
+        );
+        const body = el("tbody");
+        const totals = el("p", { className: "muted" });
+        const seenNote = el("p", { className: "note" });
+        const figures = el(
+          "section",
+          { className: "w8" },
+          el("h2", {}, quick ? "15-second windows" : "Per condition"),
+          quick
+            ? table(
+                ["Window", "Camera, bpm", "Finger, bpm", "Difference, bpm", "Usable"],
+                body,
+                [1, 2, 3],
+              )
+            : table(["Condition", "Good windows", "Mean error"], body),
+          totals,
+          seenNote,
+          el("p", { className: "note" }, "Live figures. The report uses the Python check."),
+        );
+        const next = nextParts(
+          () => session,
+          () => live.study?.code ?? code(),
+        );
+        const graph = chartCard();
+        graph.root.className = "w12";
+        $("main").replaceChildren(
+          title,
+          head,
+          figures,
+          el("section", { className: "w4" }, el("h2", {}, "Next"), next),
+          graph.root,
+        );
+        return () => {
+          const st = live.study;
+          const shown = shownSteps();
+          const saved = loadJson(RUN_KEY);
+          const run = saved?.session === session ? saved : null;
+          setText(
+            small,
+            [
+              st.code,
+              quick ? "quick comparison" : shown.name,
+              (run?.light ?? lightOf(session)) ? `light: ${run?.light ?? lightOf(session)}` : "",
+              session,
+            ]
+              .filter(Boolean)
+              .join(", "),
+          );
+          if (quick) {
+            const rows = run?.rows ?? {};
+            const score = run?.score ??
+              st.scores?.still_lit ?? { windows: 0, good: 0, mean_abs_err: null };
+            const s = cmp.summary(Object.values(rows), score, st.state);
+            setText(
+              verdict,
+              stopped
+                ? "Stopped early: not judged"
+                : s.verdict === "Pass"
+                  ? "Pass"
+                  : `Not passed: ${s.why}`,
+            );
+            verdict.className = `stepname ${stopped ? "warn" : s.verdict === "Pass" ? "ok" : "bad"}`;
+            setText(
+              why,
+              stopped
+                ? "The part you recorded is kept."
+                : `Pass means an error of ${cmp.PASS_MAE} bpm or less and at least ${cmp.PASS_USABLE * 100} % of windows usable.`,
+            );
+            rebuild(body, [rows, score.windows], () =>
+              Array.from({ length: cmp.WINDOWS }, (_, i) => {
+                const n = i + 1;
+                const x = rows[n];
+                const td = (text, className = "") => el("td", { className }, text);
+                return el(
+                  "tr",
+                  {},
+                  td(`${n} (${clock((n - 1) * 15)} to ${clock(n * 15)})`),
+                  td(fmt(x?.cam), "n"),
+                  td(fmt(x?.finger), "n"),
+                  td(cmp.signed(x?.diff ?? null), "n"),
+                  x
+                    ? x.why
+                      ? td(`No: ${x.why}`, "warn")
+                      : td("Yes", "ok")
+                    : td(n <= score.windows ? "Not seen by this page" : "–", "muted"),
+                );
+              }),
+            );
+            setText(
+              totals,
+              `Mean absolute error ${fmt(s.mae)} bpm, bias ${cmp.signed(s.bias)} bpm, usable windows ${s.usable} of ${st.state === "done" ? cmp.WINDOWS : s.windows}.`,
+            );
+            setText(
+              seenNote,
+              s.sawAll
+                ? ""
+                : `This page saw ${s.seen} of ${s.windows} windows. Error and usable count are the hub's (camera quality only); bias is from the windows seen.`,
+            );
+          } else {
+            setText(verdict, stopped ? "Stopped early" : "Study finished");
+            setText(
+              why,
+              stopped
+                ? `Stopped at ${clock(st.elapsed_s)} of ${clock(st.total_s)}. The part you recorded is kept.`
+                : `All ${st.steps} steps recorded, ${clock(st.total_s)}.`,
+            );
+            rebuild(body, [shown.steps, st.scores], () => soRows(shown.steps, st.scores));
+          }
+          next.update();
+          chart(graph.box, {
+            steps: shown.steps,
+            total: st.total_s || 60,
+            session,
+            at: stopped ? st.elapsed_s : null,
+          });
+        };
+      }
+
+      // ---------------------------------------------------------------- which view
+      let viewKey = "";
+      let paint = null;
+      function update() {
+        const now = Date.now();
+        const rec = page.recording();
+        // the retained study state is a moment behind the connection
+        if (!viewKey && !live.study && now - born < (live.stats ? 1200 : 2500)) return;
+        const view = R.viewOf({
+          recording: rec,
+          study: live.study,
+          seen,
+          lastSession: form.lastSession,
+          dismissed: form.dismissed,
+        });
+        const key =
+          view === "running"
+            ? `${view} ${rec.kind} ${rec.session}`
+            : view === "result"
+              ? `${view} ${live.study.session}`
+              : view;
+        if (key !== viewKey) {
+          viewKey = key;
+          paint =
+            view === "running"
+              ? runningView(rec)
+              : view === "result"
+                ? resultView(live.study.session)
+                : setupView();
+        }
+        paint(now);
+      }
+
+      /** A recording that runs is this browser's to show afterwards. */
+      function follow() {
+        const rec = page.recording();
+        if (!rec) return;
+        if (rec.kind === "free") {
+          if (pending?.kind === "free" && pending.session === rec.session) started();
+          if (R.isEnded(live.study)) form.dismissed = live.study.session;
+          seen = null;
+        } else seen = rec.session;
+        if (form.lastSession !== rec.session) {
+          form.lastSession = rec.session;
+          if (!form.used.includes(rec.session)) form.used = [...form.used, rec.session].slice(-200);
+          runNote = "";
+          save();
+        }
+      }
+
+      // ---------------------------------------------------------------- live data
+      // the comparison's rows, exactly while this page is open (compare.js takeRow)
+      let before = null; // {session, due, good} of the last state message
+      let lastRef = null; // newest ref/hr with a number: what the hub scores against
+      const camera = () =>
+        live.hr && cmp.freshBpm({ bpm: live.hr.shown?.bpm, at: live.hr.at }, Date.now());
+      function record(st) {
+        const saved = loadJson(RUN_KEY);
+        const run =
+          saved?.session === st.session
+            ? saved
+            : {
+                session: st.session,
+                light: pending?.session === st.session ? pending.light : undefined,
+                rows: {},
+                cam: [],
+                fin: [],
+              };
+        const taken = cmp.takeRow(
+          before?.session === st.session ? before : null,
+          st,
+          camera(),
+          cmp.freshBpm(lastRef, Date.now()),
+        );
+        if (taken) run.rows[taken.n] = taken;
+        run.state = st.state;
+        run.score = st.scores?.still_lit ?? { windows: 0, good: 0, mean_abs_err: null };
+        before = { session: st.session, due: cmp.windowsDue(st), good: run.score.good };
+        store(RUN_KEY, JSON.stringify(run));
+      }
+      mqtt.subscribe(
+        "rppg/hub/study",
+        (_, t) => {
+          const st = JSON.parse(t);
+          if (cmp.isRun(st)) record(st);
+          follow();
+          if (R.isEnded(st) && trace.session === st.session) saveTrace();
+          update();
+        },
+        1,
+      );
+      mqtt.subscribe("rppg/hub/hr", sample);
+      mqtt.subscribe("rppg/ref/hr", (_, t) => {
+        const bpm = JSON.parse(t).bpm;
+        if (typeof bpm === "number") lastRef = { bpm, at: Date.now() };
+      });
+      mqtt.subscribe(
+        "rppg/hub/ack",
+        (_, t) => {
+          const a = JSON.parse(t);
+          const at = time(a.t ?? Date.now());
+          if (a.cmd === "study.start" && pending && pending.kind !== "free") {
+            if (a.ok) {
+              started();
+              runNote = `The hub started it at ${at}.`;
+            } else {
+              // a name the hub has had before: the automatic one then gets _2
+              if (/used already/.test(a.msg) && !form.used.includes(pending.session)) {
+                form.used = [...form.used, pending.session].slice(-200);
+                save();
+              }
+              pending = null;
+              startError = `The hub refused the start: ${a.msg} (${at})`;
+              toast(startError, false);
+            }
+          } else if (a.cmd?.startsWith("study."))
+            runNote = `Hub, ${a.cmd.slice(6)}: ${a.ok ? "done" : `refused, ${a.msg}`} (${at})`;
+          else if (a.cmd === "replay")
+            replayNote = {
+              text: `Replay: ${a.ok ? "ok" : "refused"}, ${a.msg} (${at})`,
+              ok: a.ok,
+            };
+          update();
+        },
+        1,
+      );
+      mqtt.subscribe(
+        "rppg/phone/ack",
+        (_, t) => {
+          const a = JSON.parse(t);
+          if (a.cmd !== "lock") return;
+          lock = {
+            at: Date.now(),
+            text: `Phone: ${a.ok ? "ok" : "refused"}, ${a.msg ?? ""} (${time(Date.now())})`,
+          };
+          update();
+        },
+        1,
+      );
+      mqtt.subscribe(
+        "rppg/hub/replay",
+        (_, t) => {
+          const m = JSON.parse(t);
+          let j = jobs[m.session];
+          if (
+            !j ||
+            m.state === "queued" ||
+            (j.state === "done" && m.state === "running" && m.done === 0)
+          )
+            j = jobs[m.session] = { finished: [], total: m.total };
+          Object.assign(j, { state: m.state, total: m.total, done: m.done, msg: m.msg });
+          if (m.done > 0 && !j.finished.includes(m.setting)) j.finished.push(m.setting);
+          update();
+        },
+        1,
+      );
+      // an own plan is never the untouched full study: pick another, as its button does
+      if (kind === "own") chooseKind("own");
+      page.on(() => {
+        follow();
+        update();
+      });
     </script>
   </body>
 </html>

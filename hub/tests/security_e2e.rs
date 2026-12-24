@@ -685,6 +685,7 @@ async fn loopback_without_a_session_is_refused() {
         "/shell.js",
         "/live.js",
         "/record.js",
+        "/devices.js",
         "/common.js",
         "/mqtt-lite.js",
         "/base.css",
@@ -756,7 +757,10 @@ async fn login_needs_the_right_user_and_password() {
     }
     let session = cookie.split(';').next().unwrap().to_string();
     let c = [("Cookie", session.as_str())];
-    assert_eq!(plain(LOOP, p, "GET", "/devices", &c, None).await.status, 200);
+    assert_eq!(
+        plain(LOOP, p, "GET", "/devices", &c, None).await.status,
+        200
+    );
     let b = plain(LOOP, p, "GET", "/api/broker", &c, None).await.json();
     assert_eq!(b["user"], "admin", "Management gets the admin MQTT login");
     assert!(b["ws_url"].as_str().unwrap().ends_with(":9001"));

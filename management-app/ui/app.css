@@ -70,6 +70,7 @@
   --content-max: 1280px;
   --ctl-h: 32px;
   --shell-h: 48px;
+  --strip-h: 48px;
 }
 * {
   box-sizing: border-box;

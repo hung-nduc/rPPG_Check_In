@@ -6,15 +6,540 @@
     <title>rPPG Settings</title>
     <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/management.css" />
+    <style>
+      /* the switches stay near the words they belong to */
+      main.page > * {
+        max-width: 860px;
+      }
+      /* under the header and the status bar, which may wrap: the script measures them */
+      main.page > section {
+        scroll-margin-top: var(--anchor, calc(var(--shell-h) + var(--strip-h) + var(--sp-2)));
+      }
+      input[type="number"] {
+        width: 7em;
+      }
+      input[type="range"] {
+        width: 220px;
+      }
+      .sum {
+        margin: var(--sp-2) 0 0;
+        padding: var(--sp-2) var(--sp-3);
+        border-radius: var(--r-ctl);
+        background: var(--page);
+        font-variant-numeric: tabular-nums;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      details pre {
+        margin-top: var(--sp-3);
+      }
+    </style>
   </head>
   <body>
     <header class="shell" id="shell"></header>
     <main class="page">
-      <h1 class="page-title">Settings</h1>
+      <h1 class="page-title">Settings <small>set once, rarely changed</small></h1>
+
+      <div class="notice" id="lockNotice" role="status" hidden>
+        <span
+          >A recording is running. The picture and heart rate settings are locked until it ends, so
+          the recording keeps what it started with. Sounds can still be changed.</span
+        >
+      </div>
+      <div class="notice" id="noConfig" role="status" hidden>
+        <span
+          >Waiting for the settings from the hub. Nothing can be changed until they arrive.</span
+        >
+      </div>
+
+      <section class="w12" id="study">
+        <h2>Study settings</h2>
+        <div id="studyRows"></div>
+      </section>
+      <section class="w12" id="picture">
+        <h2>Picture from the phone</h2>
+        <div id="pictureRows"></div>
+      </section>
+      <section class="w12" id="heart">
+        <h2>Heart rate</h2>
+        <div id="heartRows"></div>
+        <p class="sum" id="sum">no reading yet</p>
+      </section>
+      <section class="w12" id="sounds">
+        <h2>Kiosk sounds</h2>
+        <div id="soundRows"></div>
+        <p class="bad" id="bzSosNow" hidden>Phone not found: SOS sounding</p>
+        <p class="ack muted" id="bzAck" role="status"></p>
+      </section>
+      <section class="w12">
+        <details>
+          <summary>All settings as the hub stores them</summary>
+          <pre id="raw">Waiting for the hub…</pre>
+        </details>
+      </section>
     </main>
     <script type="module">
-      import { openPage } from "./shell.js";
+      import { $, fmt, time, STUDY_CONFIG } from "./common.js";
+      import { el, NO_BROKER, openPage, row, SaveBar, toast, toggle } from "./shell.js";
+
       const page = await openPage();
+      const { mqtt, config } = page;
+      /** True when sent; a message says why when not. */
+      const publish = (patch) => config.publish(patch) || (toast(NO_BROKER, false), false);
+
+      // ---------------------------------------------------------------- picture and heart rate
+      const bar = new SaveBar({
+        read: (key, v) =>
+          key === "hub_share"
+            ? Number(v) / 100
+            : ["level", "jpeg_q", "fps", "win_s"].includes(key)
+              ? Number(v)
+              : v,
+        save: (changes) => config.publish(changes),
+      });
+      bar.ondiscard = () => shareShown();
+      const saveButton = bar.root.querySelector("button.primary");
+      const locked = []; // controls that a running recording blocks
+
+      const select = (key, name, label, options) => {
+        const s = el("select", { "aria-label": label });
+        for (const [value, text] of options) s.append(new Option(text, value));
+        locked.push(s);
+        return bar.bind(key, name, s);
+      };
+      /** A switch that publishes one field as true or false. */
+      const fieldSwitch = (key, label) => {
+        const sw = toggle(label, (on) => config.publish({ [key]: on }));
+        sw.key = key;
+        locked.push(sw.querySelector("input"));
+        return sw;
+      };
+
+      const level = select("level", "Level", "Level", [
+        ["1", "L1: full picture"],
+        ["2", "L2: face only"],
+        ["3", "L3: numbers only, no video"],
+      ]);
+      const jpeg = el("input", {
+        type: "number",
+        min: "1",
+        max: "100",
+        step: "1",
+        required: true,
+        "aria-label": "JPEG quality",
+      });
+      locked.push(jpeg);
+      bar.bind("jpeg_q", "JPEG quality", jpeg);
+      const res = select("res", "Resolution", "Resolution", [
+        ["640x480", "640x480"],
+        ["1280x720", "1280x720"],
+        ["320x240", "320x240"],
+      ]);
+      const fps = select("fps", "Frames per second", "Frames per second", [
+        ["30", "30"],
+        ["15", "15"],
+        ["10", "10"],
+      ]);
+      const master = fieldSwitch("master", "Keep a master recording");
+      $("pictureRows").append(
+        row(
+          "Level",
+          "What the phone sends. L1: the whole camera picture, which the kiosk shows with the face areas outlined. L2: only the face, shown enlarged on the kiosk. L3: colour averages and 30 points, no video; the kiosk draws an outline and the points.",
+          level,
+        ),
+        row("JPEG quality", "1 to 100. Higher keeps more detail and uses more network.", jpeg),
+        row("Resolution", "Size of the picture the phone takes.", res),
+        row("Frames per second", "Pictures sent each second.", fps),
+        row(
+          "Keep a master recording",
+          "Stores what the phone sent. A replay of a recording needs it.",
+          master,
+        ),
+      );
+
+      const algo = select("algo", "Method", "Method", [
+        ["pos", "POS"],
+        ["chrom", "CHROM"],
+      ]);
+      const win = select("win_s", "Window", "Window", [
+        ["10", "10 s"],
+        ["15", "15 s"],
+        ["20", "20 s"],
+      ]);
+      const phoneHr = fieldSwitch("phone_hr", "Computed on the phone too");
+      const track = fieldSwitch("track", "Track the heart rate between windows");
+      const agree = fieldSwitch("agree", "Mark weak when areas or methods disagree");
+      const noTrack = el("span", { className: "warn small" });
+      const noAgree = el("span", { className: "warn small" });
+      const source = select("kiosk_source", "Shown on the kiosk", "Shown on the kiosk", [
+        ["hub", "Hub"],
+        ["phone", "Phone"],
+        ["quality", "By signal quality"],
+        ["custom", "Custom"],
+      ]);
+      const share = el("input", {
+        type: "range",
+        min: "0",
+        max: "100",
+        step: "5",
+        "aria-label": "Hub share, percent",
+      });
+      bar.bind("hub_share", "Hub share, %", share);
+      const shareText = el("b", {}, "50 %");
+      const half = el(
+        "button",
+        {
+          onclick: () => {
+            share.value = "50";
+            share.dispatchEvent(new Event("input", { bubbles: true }));
+          },
+        },
+        "Half and half",
+      );
+      $("heartRows").append(
+        row(
+          "Method",
+          "How the pulse is taken from the colours. Phone-only mode uses it too.",
+          algo,
+        ),
+        row("Window", "How many seconds each estimate looks at.", win),
+        row("Computed on the phone too", "The hub always computes it.", phoneHr),
+        row(
+          "Track the heart rate between windows",
+          "Steadier; may lag a little when the heart rate changes fast. Hub only; a recording keeps what it started with.",
+          noTrack,
+          track,
+        ),
+        row(
+          "Mark weak when areas or methods disagree",
+          "Weak unless POS and CHROM, and two face areas, give about the same rate. Hub only; a recording keeps what it started with.",
+          noAgree,
+          agree,
+        ),
+        row("Shown on the kiosk", "Which heart rate the volunteer sees.", source),
+        row("Hub share", "Only for Custom: the rest comes from the phone.", shareText, share, half),
+      );
+
+      /** The sum for what is chosen now, saved or not, from the newest hub message. */
+      function showSum(hr) {
+        const s = Number(share.value) / 100;
+        const out = $("sum");
+        if (!hr) return (out.textContent = "no reading yet");
+        const usable = (v) => (v && v.bpm != null && v.quality !== "weak" ? v.bpm : null);
+        const hub = usable(hr);
+        const ph = usable(hr.phone);
+        const src = source.value;
+        let w;
+        if (src === "hub") w = 1;
+        else if (src === "phone") w = 0;
+        else if (src === "custom") w = s;
+        else {
+          const lin = (x) => (x?.snr_db == null ? null : 10 ** (x.snr_db / 10));
+          const a = lin(hr);
+          const b = lin(hr.phone);
+          w = a != null && b != null ? a / (a + b) : 0.5;
+        }
+        // a side that does not count is left out, as the hub does
+        if (src === "hub" || src === "phone") {
+          if (src === "hub" ? hub == null : ph == null)
+            return (out.textContent = `${src} has no usable reading: nothing on the kiosk`);
+        } else if (hub == null && ph == null) {
+          return (out.textContent = "no usable reading: nothing on the kiosk");
+        } else if (hub == null) w = 0;
+        else if (ph == null) w = 1;
+        if (w === 1) return (out.textContent = `Hub only: ${fmt(hub)} bpm on the kiosk`);
+        if (w === 0) return (out.textContent = `Phone only: ${fmt(ph)} bpm on the kiosk`);
+        out.textContent = `${+w.toFixed(2)} × ${fmt(hub)} + ${+(1 - w).toFixed(2)} × ${fmt(ph)} = ${fmt(w * hub + (1 - w) * ph)} bpm on the kiosk`;
+      }
+      const freshHr = () =>
+        page.live.hr && Date.now() - page.live.hr.at <= 5000 ? page.live.hr : null;
+      function shareShown() {
+        shareText.textContent = `${share.value} %`;
+        share.disabled = half.disabled =
+          source.value !== "custom" || !config.got || !!page.recording();
+        showSum(freshHr());
+      }
+      source.addEventListener("input", shareShown);
+      share.addEventListener("input", shareShown);
+
+      // ---------------------------------------------------------------- study settings
+      const DEFAULTS = { level: 1, master: true, phone_hr: false, algo: "pos", win_s: 15 };
+      const NAMES = {
+        level: "level",
+        master: "master recording",
+        phone_hr: "computed on the phone too",
+        algo: "method",
+        win_s: "window",
+      };
+      const studyState = el("small");
+      const studyButton = el(
+        "button",
+        {
+          className: "primary",
+          onclick: () => {
+            if (publish(STUDY_CONFIG)) toast("Study settings in use.");
+          },
+        },
+        "Use study settings",
+      );
+      const studyRow = row(
+        "Settings for a study",
+        "L1, master recording on, computed on the phone too, POS, 15 s window.",
+        studyButton,
+      );
+      studyRow.firstElementChild.append(studyState);
+      $("studyRows").append(studyRow);
+
+      // ---------------------------------------------------------------- kiosk sounds
+      const BZ_DEFAULT = {
+        on: true,
+        ready: true,
+        start: true,
+        measure: true,
+        step: true,
+        end: true,
+        sos: true,
+        quiet: "22:00-07:00",
+        mute_until: null,
+      };
+      let bz = { ...BZ_DEFAULT };
+      const soundControls = [];
+      const setBuzzer = (patch) => {
+        const next = { ...bz, ...patch };
+        if (!config.publish({ buzzer: next })) return false;
+        bz = next;
+        showBuzzer();
+        return true;
+      };
+      const say = (cls, text) => {
+        $("bzAck").className = `ack ${cls}`;
+        $("bzAck").textContent = text;
+      };
+      const testButton = (sound, text, label) => {
+        const b = el(
+          "button",
+          {
+            "aria-label": label,
+            onclick: () => {
+              const ok = mqtt.publish("rppg/ctrl/hub", { cmd: "beep", sound }, { qos: 1 });
+              if (ok) say("muted", `${sound} sent, waiting for the hub…`);
+              else say("bad", NO_BROKER);
+            },
+          },
+          text,
+        );
+        soundControls.push(b);
+        return b;
+      };
+      const soundSwitch = (key, label) => {
+        const sw = toggle(label, (on) => setBuzzer({ [key]: on }));
+        sw.key = key;
+        soundControls.push(sw.querySelector("input"));
+        return sw;
+      };
+
+      const SOUNDS = [
+        ["ready", "A reading is ready", "The first good estimate: two rising tones.", "chime"],
+        ["start", "A study or comparison starts", "Three rising tones.", "start"],
+        ["measure", "A measured step starts", "Settling is over: two short beeps.", "measure"],
+        ["step", "Any other step starts", "One short beep.", "step"],
+        [
+          "end",
+          "A study or comparison ends",
+          "Three falling tones; stopped early: one long low tone.",
+          "end",
+        ],
+        [
+          "sos",
+          "Phone not found for 30 s",
+          "SOS in Morse code, again every 2 min until the phone is back.",
+          "sos",
+        ],
+      ];
+      const bzOn = soundSwitch("on", "Kiosk sounds on");
+      const bzOff = el("span", { className: "warn small" });
+      const speaker = el("span", { className: "muted" }, "Waiting for the hub…");
+      const switches = [bzOn];
+      $("soundRows").append(
+        row("Kiosk sounds", "Turns every sound on or off. Test buttons still play.", bzOff, bzOn),
+      );
+      for (const [key, name, note, sound] of SOUNDS) {
+        const sw = soundSwitch(key, `Sound: ${name}`);
+        switches.push(sw);
+        const tests = [testButton(sound, "Play test", `Play test: ${name}`)];
+        if (key === "end")
+          tests.push(testButton("stopped", "Test stopped", "Play test: stopped early"));
+        $("soundRows").append(row(name, note, ...tests, sw));
+      }
+
+      const clockInput = (label, value) => {
+        const i = el("input", { type: "time", value, "aria-label": label });
+        i.onchange = () => {
+          if (from.value && to.value && !setBuzzer({ quiet: `${from.value}-${to.value}` }))
+            toast(NO_BROKER, false);
+        };
+        soundControls.push(i);
+        return i;
+      };
+      const from = clockInput("Quiet from", "22:00");
+      const to = clockInput("Quiet until", "07:00");
+      const quiet = toggle("Quiet hours", (on) =>
+        setBuzzer({ quiet: on ? `${from.value}-${to.value}` : "" }),
+      );
+      soundControls.push(quiet.querySelector("input"));
+
+      const muted = el("span", { className: "warn" });
+      const mute = el(
+        "button",
+        {
+          onclick: () => {
+            if (!setBuzzer({ mute_until: Date.now() + 3600 * 1000 })) toast(NO_BROKER, false);
+          },
+        },
+        "Mute for 1 hour",
+      );
+      const unmute = el(
+        "button",
+        {
+          hidden: true,
+          onclick: () => {
+            if (!setBuzzer({ mute_until: null })) toast(NO_BROKER, false);
+          },
+        },
+        "Unmute",
+      );
+      soundControls.push(mute, unmute);
+      $("soundRows").append(
+        row("Quiet hours", "No sound between these times.", from, "to", to, quiet),
+        row("Mute for a while", "", muted, mute, unmute),
+        row("Speaker", "On the machine the hub runs on.", speaker),
+      );
+
+      const hhmm = (ms) =>
+        new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+      const quietTimes = () =>
+        /^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(typeof bz.quiet === "string" ? bz.quiet : "");
+      function showBuzzer() {
+        const off = !config.got;
+        for (const c of soundControls) c.disabled = off;
+        for (const sw of switches) sw.set(off ? null : bz[sw.key] !== false, off);
+        bzOff.textContent = bz.on === false ? "All sounds are off, except tests" : "";
+        const m = quietTimes();
+        quiet.set(off ? null : !!m, off);
+        from.disabled = to.disabled = off || !m;
+        const isMuted = typeof bz.mute_until === "number" && bz.mute_until > Date.now();
+        muted.textContent = isMuted ? `Muted until ${hhmm(bz.mute_until)}` : "";
+        unmute.hidden = !isMuted;
+        mute.hidden = isMuted;
+      }
+
+      const SPEAKER = {
+        ok: ["Speaker ready", "ok"],
+        none: ["No speaker on this machine (silent)", "muted"],
+        denied: ["Speaker not permitted", "warn"],
+      };
+      mqtt.subscribe(
+        "rppg/hub/ack",
+        (_, text) => {
+          const a = JSON.parse(text);
+          if (a.cmd !== "beep") return;
+          say(
+            a.ok ? "ok" : "warn",
+            `beep: ${a.ok ? "played" : "not played"}, ${a.msg} (${time(Date.now())})`,
+          );
+        },
+        1,
+      );
+
+      // ---------------------------------------------------------------- what is in use
+      const fieldSwitches = [master, phoneHr, track, agree];
+      /** Adds an option for a value set elsewhere, so the list can show it. */
+      const offer = (sel, v) => {
+        if (![...sel.options].some((o) => o.value === String(v)))
+          sel.append(new Option(String(v), String(v)));
+      };
+      function showLock() {
+        const rec = !!page.recording();
+        const off = rec || !config.got;
+        $("lockNotice").hidden = !rec;
+        for (const c of locked) c.disabled = off;
+        for (const sw of fieldSwitches) {
+          // only master is on when the hub has never been told
+          const on = sw === master ? config.value.master !== false : config.value[sw.key] === true;
+          sw.set(config.got ? on : null, off);
+        }
+        studyButton.disabled = off;
+        saveButton.disabled = rec;
+        saveButton.title = rec ? "Not possible while a recording is running" : "";
+        shareShown();
+      }
+      config.on((c) => {
+        offer(res, c.res ?? "640x480");
+        offer(fps, c.fps ?? 30);
+        offer(win, c.win_s ?? 15);
+        bar.load({
+          level: c.level ?? 1,
+          jpeg_q: c.jpeg_q ?? 95,
+          res: c.res ?? "640x480",
+          fps: c.fps ?? 30,
+          algo: c.algo ?? "pos",
+          win_s: c.win_s ?? 15,
+          kiosk_source: c.kiosk_source ?? "hub",
+          hub_share: Math.round((c.hub_share ?? 0.5) * 20) * 5,
+        });
+        const v = { ...DEFAULTS, ...c };
+        const differs = Object.keys(STUDY_CONFIG).filter((k) => v[k] !== STUDY_CONFIG[k]);
+        studyState.className = differs.length ? "warn" : "ok";
+        studyState.textContent = differs.length
+          ? `Not the study's settings now. Different: ${differs.map((k) => NAMES[k] ?? k).join(", ")}.`
+          : "These are the study's settings now.";
+        $("raw").textContent = JSON.stringify(c, null, 2);
+        bz = { ...BZ_DEFAULT, ...(c.buzzer ?? {}) };
+        const m = quietTimes();
+        if (m) {
+          from.value = m[1];
+          to.value = m[2];
+        }
+        showBuzzer();
+        showLock();
+      });
+
+      page.on((live, now) => {
+        $("noConfig").hidden = config.got;
+        showLock();
+        showBuzzer();
+        const hr = live.hr;
+        noTrack.textContent = hr && hr.track == null ? "not supported by this hub" : "";
+        noAgree.textContent = hr && hr.agree_check == null ? "not supported by this hub" : "";
+        const up = live.stats && now - live.stats.at <= 5000;
+        const [text, cls] = up
+          ? (SPEAKER[live.stats.buzzer] ?? ["Speaker state unknown", "muted"])
+          : ["Waiting for the hub…", "muted"];
+        speaker.textContent = text;
+        speaker.className = cls;
+        $("bzSosNow").hidden = !(up && live.stats.sos === true);
+      });
+
+      // ---------------------------------------------------------------- /settings#sounds
+      const anchor = () => {
+        const h = $("shell").offsetHeight + ($("strip")?.offsetHeight ?? 0);
+        document.documentElement.style.setProperty("--anchor", `${h + 8}px`);
+      };
+      new ResizeObserver(anchor).observe($("strip"));
+      anchor();
+      addEventListener("resize", anchor);
+      const jump = () => $(location.hash.slice(1))?.scrollIntoView();
+      if (location.hash) {
+        // again once the settings have filled the rows above
+        jump();
+        let done = false;
+        config.on(() => {
+          if (!done) requestAnimationFrame(jump);
+          done = true;
+        });
+      }
     </script>
   </body>
 </html>

@@ -6,15 +6,1303 @@
     <title>rPPG Devices</title>
     <link rel="stylesheet" href="/base.css" />
     <link rel="stylesheet" href="/management.css" />
+    <style>
+      .dgrid {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: 260px minmax(0, 1fr);
+        gap: var(--sp-5);
+        align-items: start;
+      }
+      .dlist {
+        display: grid;
+        gap: var(--sp-1);
+        position: sticky;
+        top: calc(var(--shell-h) + var(--strip-h) + var(--sp-4));
+      }
+      .ditem {
+        display: flex;
+        gap: var(--sp-3);
+        align-items: center;
+        padding: var(--sp-3);
+        border: 1px solid transparent;
+        border-radius: var(--r-ctl);
+        text-decoration: none;
+      }
+      .ditem:hover {
+        background: var(--surface);
+      }
+      .ditem[aria-current] {
+        background: var(--surface);
+        border-color: var(--axis);
+      }
+      .ditem small {
+        display: block;
+        color: var(--ink-2);
+        font-size: var(--fs-small);
+      }
+      .panel {
+        display: grid;
+        gap: var(--sp-4);
+        min-width: 0;
+      }
+      @media (max-width: 1000px) {
+        .dgrid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .dlist {
+          position: static;
+          grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        }
+      }
+      .say {
+        display: block;
+      }
+      .sub {
+        display: grid;
+        gap: var(--sp-2);
+        padding: 0 0 var(--sp-3);
+        justify-items: start;
+      }
+      .sub p {
+        margin: 0;
+        max-width: 62ch;
+      }
+      .pairbox {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--sp-5);
+        align-items: flex-start;
+      }
+      .pairbox img {
+        background: #fff;
+        padding: 10px;
+        border-radius: 8px;
+      }
+      .code {
+        letter-spacing: 0.12em;
+      }
+      .kbox.preview-box {
+        width: min(100%, 420px);
+        min-width: 0;
+        justify-self: start;
+      }
+      .fwave {
+        height: 170px;
+      }
+      .klinks {
+        margin: var(--sp-3) 0 0;
+      }
+      td button {
+        white-space: nowrap;
+      }
+    </style>
   </head>
   <body>
     <header class="shell" id="shell"></header>
     <main class="page">
       <h1 class="page-title">Devices</h1>
+      <div class="dgrid">
+        <nav class="dlist" id="list" aria-label="Devices"></nav>
+        <div id="panels"></div>
+      </div>
     </main>
     <script type="module">
-      import { openPage } from "./shell.js";
+      import { $, fmt, time, clock, LineChart } from "./common.js";
+      import { addPpg, removeDrift, median, NO_FINGER, GAP_MS, MAX_AGE_MS } from "./compare.js";
+      import * as L from "./live.js";
+      import {
+        openPage,
+        el,
+        row,
+        toggle,
+        SaveBar,
+        ask,
+        toast,
+        goLogin,
+        NO_BROKER,
+      } from "./shell.js";
+      import {
+        FINDERS,
+        finderValue,
+        finderName,
+        androidName,
+        ppgStats,
+        quietAt,
+      } from "./devices.js";
+
       const page = await openPage();
+      const { mqtt, config, live } = page;
+      const born = Date.now();
+
+      // ------------------------------------------------------------ small parts
+      const text = (node, s) => {
+        if (node.textContent !== s) node.textContent = s;
+      };
+      const show = (node, on) => {
+        if (node.hidden === on) node.hidden = !on;
+      };
+      /** A line that is announced when it changes; tone: "ok", "warn", "bad" or "muted". */
+      const line = () => el("span", { className: "say", "aria-live": "polite" });
+      const say = (node, s, tone = "muted") => {
+        node.className = `say ${tone}`;
+        text(node, s);
+      };
+      const card = (title, ...kids) =>
+        el("section", { className: "card" }, el("h2", {}, title), ...kids);
+      const button = (label, onclick, props = {}) =>
+        el("button", { type: "button", onclick, ...props }, label);
+      /** Figures in a line; set({Name: value}) shows these and hides the rest. */
+      function facts(names) {
+        const root = el("dl", { className: "facts" });
+        const items = names.map((name) => {
+          const dd = el("dd");
+          const box = el("div", { hidden: true }, el("dt", {}, name), dd);
+          root.append(box);
+          return [name, box, dd];
+        });
+        root.set = (values) => {
+          for (const [name, box, dd] of items) {
+            show(box, values[name] != null);
+            if (values[name] != null) text(dd, String(values[name]));
+          }
+        };
+        return root;
+      }
+      const notice = () => {
+        const span = el("span");
+        const root = el("div", { className: "notice", role: "status", hidden: true }, span);
+        root.set = (s, red = false) => {
+          show(root, !!s);
+          root.classList.toggle("red", red);
+          if (s) text(span, s);
+        };
+        return root;
+      };
+
+      async function api(method, url, body) {
+        const r = await fetch(url, {
+          method,
+          cache: "no-store",
+          headers: body ? { "Content-Type": "application/json" } : {},
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        // the display calls answer 401 for a wrong code, not for a lost login
+        if (r.status === 401 && !/\/displays\/(lookup|approve)$/.test(url)) {
+          goLogin();
+          throw new Error("login needed");
+        }
+        const data = r.status === 204 ? null : await r.json().catch(() => null);
+        if (!r.ok)
+          throw Object.assign(new Error(data?.error ?? `status ${r.status}`), {
+            status: r.status,
+            data,
+          });
+        return data;
+      }
+      const when = (ms) => (ms ? new Date(ms).toLocaleString() : "–");
+      const ago = (ms) => {
+        if (!ms) return "never";
+        const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+        return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : when(ms);
+      };
+      /** A table that is rebuilt only when its rows come or go; otherwise only its words change. */
+      function listTable(heads, buttons) {
+        const body = el("tbody");
+        const head = el("tr", {}, ...heads.map((h) => el("th", {}, h)), el("td"));
+        const root = el(
+          "div",
+          { className: "scroll", hidden: true },
+          el("table", {}, el("thead", {}, head), body),
+        );
+        let drawn = null;
+        root.set = (list, values) => {
+          show(root, !!list.length);
+          const key = JSON.stringify(list.map((d) => [d.id, !!d.revoked]));
+          if (key !== drawn) {
+            drawn = key;
+            body.replaceChildren(
+              ...list.map((d) => {
+                const cells = heads.map(() => el("td"));
+                const last = el(
+                  "td",
+                  {},
+                  ...(d.revoked ? [] : [el("div", { className: "btns" }, ...buttons(d.id))]),
+                );
+                return el("tr", {}, ...cells, last);
+              }),
+            );
+          }
+          list.forEach((d, i) => {
+            values(d).forEach((v, k) => {
+              text(body.rows[i].cells[k], String(v ?? "–"));
+            });
+          });
+        };
+        return root;
+      }
+
+      // ------------------------------------------------------------ phone commands
+      const lines = {
+        lock: line(),
+        torch: line(),
+        rotation: line(),
+        detector: line(),
+        unlock_s: line(),
+      };
+      lines.unlock = lines.lock;
+      const timers = new Map();
+      // What a switch asked for, shown until the phone's status says the same (or 5 s pass).
+      const hold = {};
+      function command(msg) {
+        const cmd = msg.cmd ?? "unlock_s";
+        const out = lines[cmd];
+        if (!mqtt.publish("rppg/ctrl/phone", msg, { qos: 1 })) {
+          say(out, NO_BROKER, "bad");
+          return false;
+        }
+        say(out, "Waiting for the phone…");
+        clearTimeout(timers.get(out));
+        timers.set(
+          out,
+          setTimeout(() => say(out, "No answer from the phone.", "warn"), 5000),
+        );
+        return true;
+      }
+      mqtt.subscribe(
+        "rppg/phone/ack",
+        (_, t) => {
+          const a = JSON.parse(t);
+          const out = lines[a.cmd];
+          if (!out) return;
+          clearTimeout(timers.get(out));
+          const msg = a.msg || (a.cmd === "torch" && !a.ok ? "no flash on this camera" : "");
+          say(
+            out,
+            `${a.ok ? "Done" : "Refused"}${msg ? `: ${msg}` : ""} (${time(Date.now())})`,
+            a.ok ? "ok" : "bad",
+          );
+          if (!a.ok) delete hold[a.cmd === "torch" ? "torch" : "locked"];
+        },
+        1,
+      );
+      /** The value a switch shows: the asked one while waiting, else what the phone reports. */
+      function held(key, reported) {
+        const h = hold[key];
+        if (h && h.want !== reported && Date.now() < h.until) return h.want;
+        delete hold[key];
+        return reported;
+      }
+      const ask5s = (key, want) => {
+        hold[key] = { want, until: Date.now() + 5000 };
+      };
+
+      // ------------------------------------------------------------ phone panel: facts and camera
+      const phoneNotice = notice();
+      const runNotice = notice();
+      const phoneTitle = el("h2", {}, "Phone");
+      const phoneFacts = facts([
+        "Model",
+        "Frames",
+        "Delay",
+        "Battery",
+        "Temperature",
+        "Face finder running",
+        "Last seen",
+      ]);
+
+      const lockSw = toggle("Lock exposure and white balance", (on) => {
+        if (!command({ cmd: on ? "lock" : "unlock" })) return false;
+        ask5s("locked", on);
+      });
+      const lockNote = line();
+      const lockCancel = button("Unlock", () => command({ cmd: "unlock" }), { hidden: true });
+      const torchSw = toggle("Flash", (on) => {
+        if (!command({ cmd: "torch", on })) return false;
+        ask5s("torch", on);
+      });
+      const select = (label, options) =>
+        el(
+          "select",
+          { "aria-label": label, disabled: true },
+          ...options.map(([value, name]) => el("option", { value }, name)),
+        );
+      const rotSel = select("Orientation", [
+        ["landscape", "Landscape (default)"],
+        ["reverse_landscape", "Landscape, flipped"],
+        ["portrait", "Portrait"],
+        ["reverse_portrait", "Portrait, flipped"],
+        ["auto", "Follow the phone"],
+      ]);
+      const finderSel = select("Face finder", FINDERS);
+      const finderDiffers = line();
+
+      let rotHold = 0; // after a save, the phone needs a moment to report the new orientation
+      const bar = new SaveBar({
+        save: (changes) => {
+          if (changes.rotation) {
+            if (!command({ cmd: "rotation", value: changes.rotation })) return false;
+            rotHold = Date.now() + 3000;
+          }
+          if (changes.detector) {
+            // The command first: it is answered and saved on the phone. The config then holds the
+            // same value, or a reconnect would bring the old face finder back.
+            if (!command({ cmd: "detector", value: changes.detector })) return false;
+            if (!config.publish({ detector: changes.detector })) return false;
+          }
+        },
+      });
+      bar.bind("rotation", "Orientation", rotSel);
+      bar.bind("detector", "Face finder", finderSel);
+
+      // ------------------------------------------------------------ phone panel: pairing and access
+      const unlockBtn = button("Unlock for 5 minutes", () => command({ unlock_s: 300 }));
+      const relockBtn = button("Lock now", () => command({ unlock_s: 0 }));
+      const phLock = line();
+
+      const pinState = line();
+      const pinMsgLine = line();
+      const pinMsg = (s, bad = false) => say(pinMsgLine, s, bad ? "bad" : "muted");
+      const pinInput = (label) =>
+        el("input", {
+          type: "password",
+          inputMode: "numeric",
+          autocomplete: "off",
+          maxLength: 8,
+          size: 10,
+          "aria-label": label,
+          placeholder: label,
+        });
+      /** The two-field PIN form; done(pin) once both are 4 to 8 digits and equal. */
+      function pinForm(yes, intro, done, fail) {
+        const a = pinInput("New PIN");
+        const b = pinInput("Again");
+        const reset = () => {
+          a.value = b.value = "";
+          root.hidden = true;
+        };
+        const root = el(
+          "form",
+          { className: "sub", hidden: true },
+          el("p", { className: "muted" }, intro),
+          el(
+            "div",
+            { className: "btns" },
+            a,
+            b,
+            el("button", { type: "submit", className: "primary" }, yes),
+            button("Cancel", () => {
+              reset();
+              fail("");
+            }),
+          ),
+        );
+        root.onsubmit = async (e) => {
+          e.preventDefault();
+          if (!/^\d{4,8}$/.test(a.value)) return fail("The PIN must be 4 to 8 digits.");
+          if (a.value !== b.value) return fail("The two entries differ.");
+          try {
+            await api("POST", "/api/tech-pin", { pin: a.value });
+          } catch (err) {
+            return fail(`Could not save the PIN (${err.message}).`);
+          }
+          reset();
+          done();
+        };
+        root.open = () => {
+          root.hidden = false;
+          a.focus();
+        };
+        return root;
+      }
+
+      const changePinBtn = button("Change PIN", () => {
+        pinMsg("");
+        changeForm.open();
+      });
+      const clearPinBtn = button("Clear PIN", clearPin, {
+        title: "Not possible while phones are paired; remove them first",
+      });
+      const changeForm = pinForm(
+        "Save PIN",
+        "4 to 8 digits, typed twice. Longer is harder to guess.",
+        () => {
+          pinMsg("PIN saved. Phones get it the next time they are connected.");
+          loadPin();
+        },
+        (s) => pinMsg(s, true),
+      );
+      async function loadPin() {
+        try {
+          const set = (await api("GET", "/api/tech-pin"))?.set === true;
+          say(pinState, set ? "PIN: set" : "PIN: not set", set ? "ok" : "warn");
+          text(changePinBtn, set ? "Change PIN" : "Set PIN");
+          clearPinBtn.disabled = !set;
+        } catch (e) {
+          if (e.status !== 404) pinMsg(`Could not read the PIN state (${e.message}).`, true);
+        }
+      }
+      async function clearPin() {
+        const yes = await ask({
+          title: "Clear the technician PIN?",
+          body: "Phones can then only be unlocked from this page.",
+          yes: "Clear PIN",
+          danger: true,
+        });
+        if (!yes) return;
+        try {
+          await api("DELETE", "/api/tech-pin");
+          pinMsg("PIN cleared.");
+        } catch (e) {
+          pinMsg(`Could not clear the PIN (${e.message}).`, true);
+        }
+        loadPin();
+      }
+
+      // pairing (PROTOCOL 15.4)
+      const pairErrLine = line();
+      const pairErr = (s) => say(pairErrLine, s, "bad");
+      const pairTitle = el("b", {}, "Pair a phone");
+      const pairStart = button("Show QR code", startPairing, { className: "primary" });
+      const pairForm = pinForm(
+        "Set PIN and pair",
+        "A phone can only be paired once a technician PIN exists: it is the way to unlock the phone with the hub down. Choose 4 to 8 digits and type them twice.",
+        () => {
+          pairErr("");
+          pinMsg("PIN saved.");
+          loadPin();
+          openPairing();
+        },
+        pairErr,
+      );
+      const pairQr = el("img", { alt: "Pairing QR code", width: 220, height: 220 });
+      const pairCode = el("span", { className: "big code" }, "------");
+      const pairFp = el("b", {}, "----");
+      const pairLeft = el("span", {}, "2:00");
+      const pairKiosk = el("input", { type: "checkbox" });
+      const pairBox = el(
+        "div",
+        { className: "sub", hidden: true },
+        el(
+          "div",
+          { className: "pairbox" },
+          pairQr,
+          el(
+            "div",
+            { className: "sub" },
+            el(
+              "p",
+              {},
+              "In the phone app open Setup, tap Scan a pairing QR and point the phone at this code. Or tap Enter a code and type the 6 digits below.",
+            ),
+            pairCode,
+            el("p", {}, "Hub fingerprint ", pairFp),
+            el("p", { className: "muted" }, "Closes in ", pairLeft),
+            el("label", { className: "check" }, pairKiosk, "Also show on the kiosk screen"),
+            el(
+              "p",
+              { className: "muted small" },
+              "Off by default: anyone standing at the kiosk could scan it while pairing is open.",
+            ),
+            button("Close pairing", closePairing),
+          ),
+        ),
+      );
+
+      let pairTimer = null;
+      let pairUntil = 0;
+      function showPair(p) {
+        const open = !!p?.open;
+        const wasOpen = !pairBox.hidden;
+        if (open) {
+          // absolute, or ms left
+          pairUntil = p.expires_ms < 1e12 ? Date.now() + p.expires_ms : p.expires_ms;
+          if (p.code) text(pairCode, p.code);
+          if (p.short_fp) text(pairFp, p.short_fp);
+          pairKiosk.checked = p.kiosk === true;
+          if (!wasOpen) pairQr.src = `/api/pair/qr.svg?t=${Date.now()}`;
+        } else pairQr.removeAttribute("src");
+        pairBox.hidden = !open;
+        pairStart.hidden = open;
+        if (open && !pairTimer) pairTimer = setInterval(pairPoll, 2000);
+        if (!open && pairTimer) {
+          clearInterval(pairTimer);
+          pairTimer = null;
+        }
+        if (!open && wasOpen) loadPhones();
+        tickLeft();
+      }
+      const tickLeft = () => text(pairLeft, clock((pairUntil - Date.now()) / 1000));
+      async function pairPoll() {
+        try {
+          showPair(await api("GET", "/api/pair"));
+        } catch (e) {
+          if (e.status !== 404) pairErr(`Could not read the pairing state (${e.message}).`);
+        }
+      }
+      async function openPairing() {
+        try {
+          const p = await api("POST", "/api/pair/open");
+          pairForm.hidden = true;
+          showPair({ open: true, ...p });
+        } catch (e) {
+          pairErr(`Could not open pairing (${e.message}).`);
+        }
+      }
+      async function startPairing() {
+        pairErr("");
+        let set = true;
+        try {
+          set = (await api("GET", "/api/tech-pin"))?.set !== false;
+        } catch {} // an older hub without the PIN: try to open anyway
+        if (!set) return pairForm.open(); // the PIN first, then pairing
+        openPairing();
+      }
+      pairKiosk.onchange = async () => {
+        try {
+          const r = await api("POST", `/api/pair/kiosk?on=${pairKiosk.checked ? 1 : 0}`);
+          pairKiosk.checked = r?.kiosk === true;
+        } catch (e) {
+          pairErr(`Could not change the kiosk display (${e.message}).`);
+        }
+      };
+      async function closePairing() {
+        try {
+          await api("POST", "/api/pair/close");
+        } catch (e) {
+          return pairErr(`Could not close pairing (${e.message}).`);
+        }
+        showPair({ open: false });
+      }
+
+      // paired phones
+      let phones = [];
+      const phoneEmpty = el("p", { className: "muted" }, "No paired phones.");
+      const phoneTable = listTable(["Name", "Model", "Paired", "Last seen", "Status"], (id) => [
+        button("Remove…", () => removePhone(id), { className: "rmPhone" }),
+      ]);
+      const phoneStateWord = (d) =>
+        d.revoked
+          ? "removed"
+          : (d.connected ?? Date.now() - d.last_seen_ms < 30000)
+            ? "online"
+            : "offline";
+      async function loadPhones() {
+        try {
+          const r = await api("GET", "/api/devices");
+          phones = Array.isArray(r) ? r : (r?.devices ?? []);
+        } catch (e) {
+          if (e.status !== 404) pairErr(`Could not load the phone list (${e.message}).`);
+          else text(phoneEmpty, "This hub has no pairing support yet.");
+          return;
+        }
+        phoneTable.set(phones, (d) => [
+          d.name,
+          d.model,
+          when(d.created_ms),
+          ago(d.last_seen_ms),
+          phoneStateWord(d),
+        ]);
+        phoneEmpty.hidden = !!phones.length;
+        text(pairTitle, phones.some((d) => !d.revoked) ? "Pair another phone" : "Pair a phone");
+        lockRemove();
+      }
+      function lockRemove() {
+        const busy = !!page.recording();
+        for (const b of phoneTable.querySelectorAll(".rmPhone")) b.disabled = busy;
+      }
+      async function removePhone(id) {
+        const d = phones.find((x) => x.id === id);
+        const yes = await ask({
+          title: `Remove ${d?.name || "this phone"}?`,
+          body: "It loses its connection now and must be paired again before it can be used.",
+          yes: "Remove phone",
+          danger: true,
+        });
+        if (!yes) return;
+        if (page.recording()) return toast("Not removed: a recording is running.", false);
+        try {
+          await api("DELETE", `/api/devices/${encodeURIComponent(id)}`);
+          pairErr("");
+        } catch (e) {
+          pairErr(`Could not remove the phone (${e.message}).`);
+        }
+        loadPhones();
+      }
+
+      const pairRow = row("", "Shows a QR code to scan with the rPPG app.", pairStart);
+      pairRow.querySelector("b").replaceWith(pairTitle);
+      const phonePanel = el(
+        "div",
+        { className: "panel" },
+        phoneNotice,
+        el("section", { className: "card" }, phoneTitle, phoneFacts),
+        card(
+          "Camera",
+          row(
+            "Lock exposure and white balance",
+            el("span", {}, "Set the light first, then lock. ", lockNote, lines.lock),
+            lockCancel,
+            lockSw,
+          ),
+          row(
+            "Flash",
+            el(
+              "span",
+              {},
+              "Changes the light on the face. Leave it off unless the plan uses it.",
+              lines.torch,
+            ),
+            torchSw,
+          ),
+          row(
+            "Orientation",
+            el("span", {}, "Do not change it during a recording.", lines.rotation),
+            rotSel,
+          ),
+          row(
+            "Face finder",
+            el(
+              "span",
+              {},
+              "Standard suits every phone. The others are for tests.",
+              finderDiffers,
+              lines.detector,
+            ),
+            finderSel,
+          ),
+        ),
+        card(
+          "Pairing and access",
+          row(
+            "Settings on the phone",
+            el(
+              "span",
+              {},
+              "A paired phone shows only the Camera screen. Unlock it to use its Setup and Heart rate screens; it locks itself again when the time runs out.",
+              phLock,
+              lines.unlock_s,
+            ),
+            unlockBtn,
+            relockBtn,
+          ),
+          row(
+            "Technician PIN",
+            el(
+              "span",
+              {},
+              "Needed to pair a phone, and it cannot be cleared while phones are paired. To unlock on the phone, press and hold the lock icon on its Camera screen for 15 s, then type the PIN. The hub keeps only a hash of it.",
+              pinState,
+              pinMsgLine,
+            ),
+            changePinBtn,
+            clearPinBtn,
+          ),
+          changeForm,
+          pairRow,
+          pairForm,
+          pairBox,
+          pairErrLine,
+          el("h3", {}, "Paired phones"),
+          phoneTable,
+          phoneEmpty,
+        ),
+      );
+
+      function phoneTick(now) {
+        const up = L.hubUp(live, now);
+        const connected = L.phoneUp(live, now);
+        const h = L.phoneHealth(live, now);
+        const rec = !!page.recording();
+        const seen = Math.max(
+          0,
+          live.health?.at ?? 0,
+          ...phones.filter((d) => !d.revoked).map((d) => d.last_seen_ms ?? 0),
+        );
+        if (connected)
+          phoneNotice.set(
+            h || now - born < 6000 ? "" : "The phone is connected but sends no status.",
+          );
+        else if (up)
+          phoneNotice.set(
+            `The phone is not connected. ${seen ? `It was last heard ${ago(seen)}.` : "It has not been heard yet."} Open the rPPG app and check its Wi-Fi or cable.`,
+            true,
+          );
+        else
+          phoneNotice.set(
+            now - born < 4000
+              ? ""
+              : "No connection to the hub, so the state of the phone is not known.",
+            true,
+          );
+
+        const paired = phones.filter((d) => !d.revoked);
+        const named = paired.find((d) => phoneStateWord(d) === "online") ?? paired[0];
+        text(phoneTitle, named?.name || "Phone");
+        const delay = live.stats?.delay_ms_p50;
+        phoneFacts.set(
+          connected
+            ? {
+                Model: h?.device
+                  ? [
+                      `${h.device}${h.soc ? ` (${h.soc})` : ""}`,
+                      h.android != null ? androidName(h.android) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")
+                  : null,
+                Frames: `${fmt(live.stats.fps_in, 0)} per second`,
+                Delay: delay == null ? "–" : `${fmt(delay, 0)} ms`,
+                Battery:
+                  h?.battery_pct == null
+                    ? "–"
+                    : `${h.battery_pct} %${h.charging ? ", charging" : ""}`,
+                Temperature: h?.temp_c == null ? "–" : `${fmt(h.temp_c)} °C`,
+                "Face finder running": h?.detector ? finderName(h.detector) : "–",
+              }
+            : { "Last seen": up ? ago(seen) : "unknown" },
+        );
+
+        // camera
+        const off = !connected || rec;
+        const locked = typeof h?.locked === "boolean" ? h.locked : null;
+        const asked = typeof h?.lock_requested === "boolean" ? h.lock_requested : null;
+        const lockShown = locked == null ? null : held("locked", locked);
+        lockSw.set(lockShown, off || locked == null);
+        const settling = locked != null && asked != null && asked !== locked;
+        say(lockNote, settling ? "Waiting for the camera to settle." : "", "warn");
+        // The switch shows the camera, so a lock that was asked for and not reached needs its own way out.
+        show(lockCancel, settling && asked);
+        lockCancel.disabled = off;
+        const torch = h ? held("torch", h.torch === true) : null;
+        torchSw.set(torch, off || torch == null);
+
+        if (off && bar.changed().length) {
+          bar.discard();
+          toast(
+            `Camera changes were not saved: ${rec ? "a recording is running" : "the phone is not connected"}.`,
+            false,
+          );
+        }
+        const rotation = h?.rotation;
+        if (rotation && now > rotHold) {
+          if (bar.used.rotation !== rotation) bar.load({ rotation });
+          else if (!bar.isChanged("rotation") && rotSel.value !== rotation) bar.load({ rotation });
+        }
+        rotSel.disabled = off || bar.used.rotation == null;
+        const wanted = config.got ? (config.value.detector ?? "gpu") : null;
+        if (wanted && bar.used.detector !== wanted) bar.load({ detector: wanted });
+        finderSel.disabled = off || bar.used.detector == null;
+        const running = finderValue(h?.detector);
+        say(
+          finderDiffers,
+          wanted && running && running !== wanted
+            ? `Asked for ${finderName(wanted)}, running ${finderName(running)} (it fell back, or is still switching).`
+            : "",
+          "warn",
+        );
+
+        // settings lock
+        if (typeof h?.paired === "boolean" && typeof h.settings_locked === "boolean") {
+          say(
+            phLock,
+            !h.paired
+              ? "Phone: not paired, never locked."
+              : h.settings_locked
+                ? "Phone: settings locked."
+                : `Phone: unlocked${h.unlocked_until ? `, locks at ${time(h.unlocked_until)}` : ""}.`,
+          );
+          const unlocked = h.paired && !h.settings_locked;
+          text(unlockBtn, unlocked ? "5 more minutes" : "Unlock for 5 minutes");
+          show(relockBtn, unlocked);
+        } else {
+          say(phLock, "Phone: no data.");
+          text(unlockBtn, "Unlock for 5 minutes");
+          show(relockBtn, true);
+        }
+        lockRemove();
+      }
+
+      // ------------------------------------------------------------ finger sensor
+      const ppg = []; // [t_ms, ir]
+      let ppgMsgs = []; // {t_first, fs, n}
+      let ppgAt = 0;
+      mqtt.subscribe("rppg/ref/ppg", (_, t) => {
+        const m = JSON.parse(t);
+        if (!m.ir?.length) return;
+        ppgAt = Date.now();
+        addPpg(ppg, m, 12000);
+        if (ppgMsgs.length && m.t_first < ppgMsgs.at(-1).t_first) ppgMsgs = [];
+        ppgMsgs.push({ t_first: m.t_first, fs: m.fs, n: m.ir.length });
+        while (ppgMsgs[0].t_first < m.t_first - 10000) ppgMsgs.shift();
+      });
+      const WAVE_MS = 10000;
+      const fingerNotice = notice();
+      const fingerFacts = facts(["State", "Heart rate", "Samples", "Lost samples, last 10 s"]);
+      const waveNote = el("p", { className: "muted" }, "");
+      const waveBox = el("div", {
+        className: "chart fwave",
+        role: "img",
+        "aria-label": "Finger pulse signal of the last 10 seconds",
+      });
+      const fingerPanel = el(
+        "div",
+        { className: "panel" },
+        fingerNotice,
+        card("Finger sensor", fingerFacts),
+        card(
+          "Signal, last 10 seconds",
+          waveNote,
+          waveBox,
+          el(
+            "p",
+            { className: "note" },
+            "There is nothing to set up: plug it into the hub and it is found.",
+          ),
+        ),
+      );
+      const wave = new LineChart(
+        waveBox,
+        [{ name: "wave", color: "--s2", gapMs: GAP_MS, digits: 2 }],
+        {
+          spanMs: WAVE_MS,
+          unit: "",
+          from: 0,
+          yLabels: false,
+          label: (t) => (t >= WAVE_MS ? "now" : `-${Math.round((WAVE_MS - t) / 1000)} s`),
+        },
+      );
+      function drawWave() {
+        const now = Date.now();
+        const fresh = L.hubUp(live, now) && live.finger.online && now - ppgAt <= MAX_AGE_MS;
+        const noFinger = fresh && live.finger.ir?.length > 0 && median(live.finger.ir) < NO_FINGER;
+        // drift is taken over the whole buffer, so the left edge of the 10 s has neighbours
+        const points = fresh && !noFinger ? removeDrift(ppg, 1200, -1) : [];
+        const end = points.at(-1)?.[0] ?? 0;
+        wave.data[0] = points
+          .filter(([t]) => t >= end - WAVE_MS)
+          .map(([t, v]) => [t - (end - WAVE_MS), v]);
+        text(waveNote, points.length ? "" : noFinger ? "No finger on the sensor." : "No signal.");
+        show(waveNote, !points.length);
+        wave.draw();
+      }
+      function fingerTick(now) {
+        const up = L.hubUp(live, now);
+        const s = up ? L.fingerNow(live, now) : { state: "Unknown", bpm: null };
+        fingerNotice.set(
+          {
+            "Not connected":
+              "The finger sensor is not connected. Check that its USB cable is plugged into the hub computer.",
+            "No data": "The sensor is connected but sends nothing. Unplug it and plug it in again.",
+            "No finger":
+              "The sensor works but sees no finger. Rest a fingertip on it, without pressing.",
+          }[s.state] ?? "",
+          s.state === "Not connected",
+        );
+        const stats =
+          up && live.finger.online && now - ppgAt <= MAX_AGE_MS ? ppgStats(ppgMsgs) : null;
+        fingerFacts.set({
+          State: s.state,
+          "Heart rate": s.bpm == null ? "–" : `${fmt(s.bpm, 0)} bpm`,
+          Samples: stats ? `${fmt(stats.rate)} per second` : null,
+          "Lost samples, last 10 s": stats ? stats.lost : null,
+        });
+      }
+
+      // ------------------------------------------------------------ kiosk screen
+      const kioskBox = el("div", { className: "preview-box kbox" });
+      const fit = new ResizeObserver(() => {
+        const f = kioskBox.firstChild;
+        if (f) f.style.transform = `scale(${kioskBox.clientWidth / 1024})`;
+      });
+      fit.observe(kioskBox);
+      function kioskFrame(on) {
+        if (!on) return kioskBox.replaceChildren();
+        if (kioskBox.firstChild) return;
+        const f = el("iframe", {
+          src: "/kiosk",
+          title: "The kiosk screen now (1024 x 768)",
+          tabIndex: -1,
+          scrolling: "no",
+        });
+        kioskBox.append(f);
+        f.style.transform = `scale(${kioskBox.clientWidth / 1024})`;
+      }
+
+      const soundSw = toggle("Kiosk sounds", (on) =>
+        config.publish({ buzzer: { ...(config.value.buzzer ?? {}), on } }),
+      );
+      const soundWhy = line();
+      const beepLine = line();
+      let beepTimer = null;
+      const beepBtn = button("Play a sound", () => {
+        if (!mqtt.publish("rppg/ctrl/hub", { cmd: "beep", sound: "chime" }, { qos: 1 }))
+          return say(beepLine, NO_BROKER, "bad");
+        say(beepLine, "Waiting for the hub…");
+        clearTimeout(beepTimer);
+        beepTimer = setTimeout(() => say(beepLine, "No answer from the hub.", "warn"), 5000);
+      });
+      mqtt.subscribe(
+        "rppg/hub/ack",
+        (_, t) => {
+          const a = JSON.parse(t);
+          if (a.cmd !== "beep") return;
+          clearTimeout(beepTimer);
+          say(
+            beepLine,
+            `${a.ok ? "Played" : "Not played"}${a.msg ? `: ${a.msg}` : ""} (${time(Date.now())})`,
+            a.ok ? "ok" : "warn",
+          );
+        },
+        1,
+      );
+
+      // paired screens (PROTOCOL 15.8)
+      const dispMsg = line();
+      let dispTimer = null;
+      const dispSay = (s, tone = "bad") => {
+        clearTimeout(dispTimer);
+        say(dispMsg, s, tone);
+      };
+      const screenEmpty = el("p", { className: "muted" }, "No paired displays.");
+      const screenTable = listTable(["Name", "Address", "Paired", "Last seen", "Status"], (id) => [
+        button("Return to setup", () => toSetup(id)),
+        button("Remove…", () => removeScreen(id)),
+      ]);
+      const clearBtn = button("Clear all…", clearScreens, { hidden: true });
+      async function reloadScreens() {
+        const list = await page.loadDisplays();
+        if (list) screensTick();
+      }
+      function screensTick() {
+        const list = live.displays;
+        if (!list) return;
+        screenTable.set(list, (d) => [
+          d.name,
+          d.address,
+          when(d.created_ms),
+          ago(d.last_seen_ms),
+          d.revoked
+            ? "removed"
+            : d.setup_pending
+              ? "going back to setup"
+              : d.online
+                ? "online"
+                : "offline",
+        ]);
+        show(screenEmpty, !list.length);
+        show(clearBtn, !!list.length);
+      }
+      async function toSetup(id) {
+        try {
+          await api("POST", `/api/displays/${encodeURIComponent(id)}/setup`);
+          dispSay("");
+        } catch (e) {
+          dispSay(`Could not ask the display (${e.message}).`);
+        }
+        reloadScreens();
+      }
+      async function removeScreen(id) {
+        const d = live.displays?.find((x) => x.id === id);
+        const yes = await ask({
+          title: `Remove ${d?.name || "this screen"}?`,
+          body: "Its screen then shows a new pairing code.",
+          yes: "Remove screen",
+          danger: true,
+        });
+        if (!yes) return;
+        try {
+          await api("DELETE", `/api/displays/${encodeURIComponent(id)}`);
+          dispSay("");
+        } catch (e) {
+          dispSay(`Could not remove the display (${e.message}).`);
+        }
+        reloadScreens();
+      }
+      async function clearScreens() {
+        const yes = await ask({
+          title: "Unpair every screen?",
+          body: "The list is emptied. Each screen then shows a new pairing code.",
+          yes: "Unpair all",
+          danger: true,
+        });
+        if (!yes) return;
+        try {
+          await api("DELETE", "/api/displays");
+          dispSay("");
+        } catch (e) {
+          dispSay(`Could not clear the displays (${e.message}).`);
+        }
+        reloadScreens();
+      }
+
+      const dispFp = el("b", {}, "----");
+      const dispCode = el("input", {
+        inputMode: "numeric",
+        autocomplete: "off",
+        maxLength: 6,
+        size: 8,
+        placeholder: "000000",
+      });
+      const dispWho = el("p");
+      const dispFp2 = el("b", {}, "----");
+      const dispFound = el(
+        "div",
+        { className: "sub", hidden: true },
+        dispWho,
+        el("p", {}, "The display must show the fingerprint ", dispFp2, "."),
+        button("Approve", approve, { className: "primary" }),
+      );
+      const dispForm = el(
+        "form",
+        { className: "sub", hidden: true },
+        el(
+          "p",
+          { className: "muted" },
+          "The new screen shows a 6-digit code and the hub fingerprint (",
+          dispFp,
+          "). It has no keyboard, so type the code here and check that the fingerprint on it is the same.",
+        ),
+        el(
+          "div",
+          { className: "row" },
+          el("label", {}, "Code on the display", dispCode),
+          el("button", { type: "submit" }, "Look up"),
+          button("Cancel", () => {
+            dispSay("");
+            dispReset();
+          }),
+        ),
+        dispFound,
+      );
+      const addBtn = button("Add a screen", async () => {
+        dispSay("");
+        addBtn.hidden = true;
+        dispForm.hidden = false;
+        dispCode.focus();
+        try {
+          const fp = (await api("GET", "/api/pair"))?.short_fp ?? "----";
+          dispFp.textContent = dispFp2.textContent = fp;
+        } catch {}
+      });
+      function dispReset() {
+        dispForm.hidden = true;
+        addBtn.hidden = false;
+        dispFound.hidden = true;
+        dispCode.value = "";
+      }
+      // a changed code is not the one that was looked up
+      dispCode.oninput = () => {
+        dispFound.hidden = true;
+      };
+      dispForm.onsubmit = async (e) => {
+        e.preventDefault();
+        dispSay("");
+        dispFound.hidden = true;
+        const code = dispCode.value.trim();
+        if (!/^\d{6}$/.test(code)) return dispSay("The code is 6 digits.");
+        try {
+          const w = await api("POST", "/api/displays/lookup", { code });
+          dispWho.textContent = `${w.name} at ${w.address}, asked ${ago(w.requested_ms)}.`;
+          dispFp2.textContent = w.short_fp;
+          dispFound.hidden = false;
+        } catch (err) {
+          dispSay(
+            err.data?.left != null ? `${err.message} (${err.data.left} tries left).` : err.message,
+          );
+        }
+      };
+      async function approve() {
+        try {
+          const r = await api("POST", "/api/displays/approve", { code: dispCode.value.trim() });
+          dispReset();
+          dispSay(`Paired ${r.name}. Its screen opens the kiosk in a moment.`, "ok");
+          dispTimer = setTimeout(() => say(dispMsg, ""), 6000);
+        } catch (e) {
+          dispSay(`Could not approve (${e.message}).`);
+        }
+        reloadScreens();
+      }
+
+      const sosNotice = notice();
+      const kioskPanel = el(
+        "div",
+        { className: "panel" },
+        sosNotice,
+        card(
+          "On the screen now",
+          kioskBox,
+          el(
+            "p",
+            { className: "btns klinks" },
+            el("a", { className: "btn", href: "/display-preview" }, "Open large"),
+            el(
+              "a",
+              { className: "btn", href: "/display-preview?detached=1", target: "_blank" },
+              "Open in its own window",
+            ),
+          ),
+        ),
+        card(
+          "Sounds",
+          row(
+            "Kiosk sounds",
+            el(
+              "span",
+              {},
+              "Start, measuring, next step, end, and a warning when the phone is lost.",
+              soundWhy,
+            ),
+            soundSw,
+          ),
+          row("Try the speaker", el("span", {}, "Plays even in quiet hours.", beepLine), beepBtn),
+          row(
+            "Which sounds, and quiet hours",
+            "",
+            el(
+              "a",
+              { className: "btn", href: "/settings#sounds" },
+              "Choose sounds and quiet hours",
+            ),
+          ),
+        ),
+        card(
+          "Paired screens",
+          screenTable,
+          screenEmpty,
+          row("Add another screen", "Type the code that the new screen shows.", addBtn, clearBtn),
+          dispForm,
+          dispMsg,
+        ),
+      );
+
+      function kioskTick(now) {
+        const bz = config.value.buzzer ?? {};
+        soundSw.set(config.got ? bz.on !== false : null, !config.got);
+        const why = [];
+        if (bz.on === false) why.push("All sounds are off, except tests.");
+        else {
+          if (typeof bz.mute_until === "number" && bz.mute_until > now)
+            why.push(`Silent now: muted until ${time(bz.mute_until)}.`);
+          if (quietAt(bz.quiet ?? "22:00-07:00", new Date(now)))
+            why.push("Silent now: quiet hours.");
+        }
+        const speaker = L.hubUp(live, now) ? live.stats.buzzer : null;
+        if (speaker === "none") why.push("Silent: the hub computer has no speaker.");
+        if (speaker === "denied") why.push("Silent: the hub is not allowed to use the speaker.");
+        say(soundWhy, why.join(" "), "warn");
+        sosNotice.set(
+          L.hubUp(live, now) && live.stats.sos === true
+            ? "Phone not found: the SOS warning is active."
+            : "",
+          true,
+        );
+        screensTick();
+      }
+
+      // ------------------------------------------------------------ hub
+      let hubName = "–";
+      let hubFp = "–";
+      const hubFacts = facts(["Name", "Fingerprint", "Processor used", "Memory used", "Receiving"]);
+      const hubPanel = el(
+        "div",
+        { className: "panel" },
+        card("Hub", hubFacts),
+        card(
+          "Connection",
+          row(
+            "Message broker",
+            el("span", {}, "Address: ", el("code", {}, page.settings.url)),
+            el("a", { className: "btn", href: "/diagnostics" }, "Open in Diagnostics"),
+          ),
+        ),
+      );
+      fetch("/api/pair", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (j?.name) hubName = j.name;
+          if (j?.short_fp) hubFp = j.short_fp;
+        })
+        .catch(() => {});
+      function hubTick(now) {
+        const v = L.hubUp(live, now) ? live.stats : null;
+        hubFacts.set({
+          Name: hubName,
+          Fingerprint: hubFp,
+          "Processor used": v?.cpu_pct == null ? "–" : `${fmt(v.cpu_pct, 0)} %`,
+          "Memory used": v?.rss_mb == null ? "–" : `${fmt(v.rss_mb, 0)} MB`,
+          Receiving: v?.bytes_per_s == null ? "–" : `${fmt((v.bytes_per_s * 8) / 1e6, 2)} Mbit/s`,
+        });
+      }
+
+      // ------------------------------------------------------------ list, hash, clock
+      const DEVICES = [
+        ["phone", "Phone", L.phoneStatus, phonePanel, phoneTick],
+        ["finger", "Finger sensor", L.fingerStatus, fingerPanel, fingerTick],
+        ["kiosk", "Kiosk screen", L.kioskStatus, kioskPanel, kioskTick],
+        ["hub", "Hub", L.hubStatus, hubPanel, hubTick],
+      ];
+      const DOT = { on: "dot on", warn: "dot fair", bad: "dot off", idle: "dot" };
+      const entries = DEVICES.map(([key, name, status, panel]) => {
+        const dot = el("i", { className: "dot" });
+        const state = el("small", {}, "…");
+        const a = el(
+          "a",
+          { className: "ditem", href: `#${key}` },
+          dot,
+          el("span", {}, el("b", {}, name), state),
+        );
+        $("list").append(a);
+        $("panels").append(panel);
+        return { key, a, dot, state, status };
+      });
+      let current = null;
+      function open() {
+        const key = location.hash.slice(1);
+        current = DEVICES.find((d) => d[0] === key) ?? DEVICES[0];
+        for (const [k, , , panel] of DEVICES) panel.hidden = k !== current[0];
+        for (const e of entries) {
+          if (e.key === current[0]) e.a.setAttribute("aria-current", "true");
+          else e.a.removeAttribute("aria-current");
+        }
+        kioskFrame(current[0] === "kiosk");
+        if (current[0] === "phone") {
+          loadPhones();
+          loadPin();
+        }
+        if (current[0] === "finger") drawWave();
+        tick(live, Date.now());
+      }
+      function tick(_, now) {
+        if (!current) return;
+        for (const e of entries) {
+          const s = e.status(live, now);
+          e.dot.className = DOT[s.cls];
+          text(e.state, s.text.charAt(0).toUpperCase() + s.text.slice(1));
+        }
+        const rec = !!page.recording();
+        runNotice.set(
+          rec
+            ? "A recording is running. Camera controls are locked until it ends, so the recording keeps the settings it started with."
+            : "",
+        );
+        // The phone's figures also guard unsaved changes, so they are kept up on every panel.
+        phoneTick(now);
+        if (current[0] !== "phone") current[4](now);
+        tickLeft();
+      }
+      $("panels").prepend(runNotice);
+      runNotice.style.marginBottom = "var(--sp-4)";
+      addEventListener("hashchange", open);
+      open();
+      page.on(tick);
+      pairPoll();
+      setInterval(() => {
+        if (current[0] === "phone") loadPhones();
+      }, 5000);
+      setInterval(() => {
+        if (current[0] === "finger") drawWave();
+      }, 250);
     </script>
   </body>
 </html>

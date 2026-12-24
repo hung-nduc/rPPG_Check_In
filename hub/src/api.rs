@@ -5,7 +5,7 @@
 //!
 //! | Endpoint | Access |
 //! | --- | --- |
-//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/record.js`, `/live.js`, `/shell.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
+//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/record.js`, `/devices.js`, `/live.js`, `/shell.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
 //! | `/kiosk` | `Display` (a Management session counts); without it a redirect to `/display-setup` |
 //! | `GET /api/pair` (open, kiosk, expires, short_fp) | `Open`; the `code` field only with `PairingDisplay` |
 //! | `GET /api/pair/qr.svg` | `PairingDisplay`: admin, or a paired Display while pairing is shown on the kiosk |
