@@ -62,6 +62,9 @@ data class Settings(
     }
 }
 
+/** Shown when the hub refuses this build (HTTP 426); the same words as R.string.app_too_old. */
+const val OUTDATED_TEXT = "This app is too old for the hub. Update it."
+
 /** The accepted config values for `detector`: MediaPipe Tasks (gpu, cpu) or the Qualcomm models on LiteRT (see Trackers). */
 val DETECTORS = listOf("gpu", "cpu", "npu", "npu-w8a8", "qnn-gpu", "qnn-cpu")
 
@@ -96,6 +99,8 @@ class FrameLink(
     private val token: String? = null,
     /** The certificate did not match the pin: the link has stopped and will not retry. */
     private val onPinMismatch: () -> Unit = {},
+    /** The `X-Rppg-Build` envelope sent with the handshake (PROTOCOL.md section 16). */
+    private val buildHeader: String? = null,
 ) {
     private val client = OkHttpClient.Builder().pingInterval(10, TimeUnit.SECONDS).apply {
         if (tls != null) sslSocketFactory(tls.socketFactory, tls.trustManager).hostnameVerifier { _, _ -> true }
@@ -120,6 +125,10 @@ class FrameLink(
 
     val connected: Boolean get() = open
 
+    /** The hub's last answer was 426: this build is older than it accepts. Retried every [OUTDATED_RETRY_MS]. */
+    @Volatile var outdated = false
+        private set
+
     fun start() {
         connect()
         timer.scheduleWithFixedDelay(::ping, 1, 5, TimeUnit.SECONDS)
@@ -128,13 +137,17 @@ class FrameLink(
     private fun connect() {
         if (closed) return
         onState("connecting")
-        val request = Request.Builder().url(url).apply { if (token != null) header("Authorization", "Bearer $token") }.build()
+        val request = Request.Builder().url(url).apply {
+            if (token != null) header("Authorization", "Bearer $token")
+            if (buildHeader != null) header(BUILD_HEADER, buildHeader)
+        }.build()
         socket = client.newWebSocket(request, listener)
     }
 
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             open = true
+            outdated = false
             backoffMs = 500
             onState("connected")
         }
@@ -151,11 +164,14 @@ class FrameLink(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = lost("closed ($code)")
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            outdated = response?.code == 426
             if (isPinMismatch(t)) {
                 open = false
                 closed = true // never retry, never fall back to plain
                 onState("disconnected: $PIN_MISMATCH_TEXT")
                 onPinMismatch()
+            } else if (outdated) {
+                lost(OUTDATED_TEXT, OUTDATED_RETRY_MS)
             } else if (response?.code == 401) {
                 lost("hub refused the token (401): pair again")
             } else {
@@ -164,12 +180,13 @@ class FrameLink(
         }
     }
 
-    private fun lost(why: String) {
+    /** [retryMs] replaces the back-off where trying again soon cannot help. */
+    private fun lost(why: String, retryMs: Long? = null) {
         open = false
         if (closed) return
         onState("disconnected: $why")
-        timer.schedule(::connect, backoffMs, TimeUnit.MILLISECONDS)
-        backoffMs = minOf(backoffMs * 2, 5_000)
+        timer.schedule(::connect, retryMs ?: backoffMs, TimeUnit.MILLISECONDS)
+        if (retryMs == null) backoffMs = minOf(backoffMs * 2, 5_000)
     }
 
     /** Sends one frame; returns false if it was dropped. */
@@ -199,6 +216,10 @@ class FrameLink(
         timer.shutdownNow()
         socket?.close(1000, "app closed")
         client.dispatcher.executorService.shutdown()
+    }
+
+    companion object {
+        const val OUTDATED_RETRY_MS = 30_000L
     }
 }
 

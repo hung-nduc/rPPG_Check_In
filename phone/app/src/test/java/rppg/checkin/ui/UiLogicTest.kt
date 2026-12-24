@@ -17,6 +17,7 @@ class UiLogicTest {
         assertEquals(ChipSpec("Hub not found", ChipStyle.AMBER), StatusChips.hub(base.copy(frameConnected = false)))
         assertEquals("kiosk · connecting", StatusChips.hub(base.copy(frameConnected = false, hubFound = true)).text)
         assertEquals(ChipSpec("Not paired · 10.0.0.2", ChipStyle.GREY), StatusChips.hub(base.copy(paired = false, frameConnected = false)))
+        assertEquals(ChipSpec("App too old", ChipStyle.AMBER), StatusChips.hub(base.copy(frameConnected = false, outdated = true)))
     }
 
     @Test

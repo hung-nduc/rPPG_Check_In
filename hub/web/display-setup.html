@@ -271,8 +271,26 @@
         render();
       }
 
+      /** The hub refuses this screen's build (PROTOCOL 16): say so, and look again now and then. */
+      function showOutdated() {
+        stop();
+        $("info").hidden = true;
+        $("title").textContent = "Update needed";
+        $("lead").textContent = "This screen's app is too old for the hub. Ask the staff to update it.";
+        note("");
+        items = self ? [{ label: "Back to the choice of hub", run: toApp }] : [];
+        onBack = self ? toApp : null;
+        index = 0;
+        render();
+        every(async () => {
+          const r = await json("GET", "/api/display/status");
+          if (r.ok && r.data.state !== "outdated") location.reload();
+        }, 10000);
+      }
+
       const st = await json("GET", "/api/display/status");
-      if (self) {
+      if (st.ok && st.data.state === "outdated") showOutdated();
+      else if (self) {
         // the app's own flow: paired goes straight to the kiosk page, otherwise ask for a code
         if (st.ok && st.data.state === "paired") location.href = "/kiosk";
         else if (st.ok && st.data.state === "waiting") showCode(st.data);

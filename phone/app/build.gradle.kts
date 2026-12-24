@@ -1,9 +1,16 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import java.net.URI
 import java.util.zip.ZipInputStream
 
 plugins {
     id("com.android.application")
 }
+
+/** release.json at the repo root: the version, wire protocol and rollback number all parts share. */
+val releaseInfo = JsonSlurper().parseText(
+    providers.fileContents(rootProject.layout.projectDirectory.file("../release.json")).asText.get(),
+) as Map<*, *>
 
 android {
     namespace = "rppg.checkin"
@@ -13,8 +20,9 @@ android {
         applicationId = "rppg.checkin"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        // Must rise with each release: Android refuses to install a lower one over a higher one.
+        versionCode = 2
+        versionName = releaseInfo["version"] as String
     }
 
     buildTypes {
@@ -128,10 +136,99 @@ val qnnModels = tasks.register<QnnModels>("qnnModels") {
     cacheDir.set(project.file("models-cache"))
 }
 
+/**
+ * The signed build card (docs/PROTOCOL.md section 16) as the asset build-card.json. It is made by
+ * `node tools/stamp.mjs` before a build. Without a card for the commit being built, an unsigned
+ * card is embedded and a warning printed; the build never fails over it.
+ */
+abstract class BuildCard : DefaultTask() {
+    @get:InputFiles
+    abstract val card: ConfigurableFileCollection
+
+    /** Empty when git is not there. */
+    @get:Input
+    abstract val head: Property<String>
+
+    @get:Input
+    abstract val dirty: Property<Boolean>
+
+    @get:Input
+    abstract val version: Property<String>
+
+    @get:Input
+    abstract val proto: Property<Int>
+
+    @get:Input
+    abstract val release: Property<Int>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        val out = File(outputDir.get().asFile.apply { mkdirs() }, "build-card.json")
+        val file = card.singleFile
+        val commit = head.get()
+        var why = "there is no ${file.name}"
+        if (file.isFile) {
+            val signed = runCatching {
+                val json = JsonSlurper().parseText(file.readText()) as Map<*, *>
+                val text = json["card"] as String
+                Triple(text, json["sig"] as String, JsonSlurper().parseText(text) as Map<*, *>)
+            }.getOrNull()
+            if (signed == null) {
+                why = "${file.name} cannot be read"
+            } else if (commit.isNotEmpty() && signed.third["commit"] != commit) {
+                why = "${file.name} is for another commit"
+            } else if (commit.isNotEmpty() && signed.third["dirty"] != dirty.get()) {
+                why = "files changed since ${file.name} was made"
+            } else {
+                out.writeText(JsonOutput.toJson(mapOf("card" to signed.first, "sig" to signed.second)))
+                return
+            }
+        }
+        logger.warn("WARNING: unsigned build card, $why (run node tools/stamp.mjs before the build)")
+        val text = JsonOutput.toJson(
+            linkedMapOf(
+                "v" to 1, "role" to "phone", "arch" to "any", "version" to version.get(),
+                "commit" to commit.ifEmpty { "unknown" }, "dirty" to dirty.get(),
+                "built_ms" to System.currentTimeMillis(), "proto" to proto.get(), "release" to release.get(),
+            ),
+        )
+        out.writeText(JsonOutput.toJson(mapOf("card" to text, "sig" to "")))
+    }
+}
+
+/** The output of a git command in the repo, or an empty string when git or the repo is missing. */
+fun git(vararg args: String): Provider<String> {
+    val repo = rootProject.file("..")
+    return providers.provider {
+        runCatching {
+            val run = providers.exec {
+                commandLine("git", "-C", repo.absolutePath, *args)
+                isIgnoreExitValue = true
+            }
+            if (run.result.get().exitValue == 0) run.standardOutput.asText.get().trim() else ""
+        }.getOrDefault("")
+    }
+}
+
+val buildCard = tasks.register<BuildCard>("buildCard") {
+    card.from(rootProject.file("../build-card/phone-any.json"))
+    head.set(git("rev-parse", "HEAD"))
+    dirty.set(git("status", "--porcelain", "--", "phone", "release.json", "docs/regions.json").map { it.isNotEmpty() })
+    version.set(releaseInfo["version"] as String)
+    proto.set((releaseInfo["proto"] as Number).toInt())
+    release.set((releaseInfo["release"] as Number).toInt())
+    // Always run: the warning about an unsigned card must show on every build.
+    outputs.upToDateWhen { false }
+}
+
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(sharedAssets, SharedAssets::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(qnnModels, QnnModels::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(buildCard, BuildCard::outputDir)
     }
 }
 

@@ -2642,8 +2642,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rppg-build-info"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rppg-client-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2654,6 +2664,7 @@ dependencies = [
  "hyper-util",
  "mdns-sd",
  "rcgen",
+ "rppg-build-info",
  "rustls",
  "serde",
  "serde_json",
@@ -2666,8 +2677,9 @@ dependencies = [
 
 [[package]]
 name = "rppg-display"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "rppg-build-info",
  "rppg-client-core",
  "serde",
  "serde_json",
@@ -2678,8 +2690,9 @@ dependencies = [
 
 [[package]]
 name = "rppg-management"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "rppg-build-info",
  "rppg-client-core",
  "serde",
  "serde_json",

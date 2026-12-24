@@ -5,7 +5,7 @@
 //!
 //! | Endpoint | Access |
 //! | --- | --- |
-//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/record.js`, `/devices.js`, `/live.js`, `/shell.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
+//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/record.js`, `/devices.js`, `/versions.js`, `/live.js`, `/shell.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
 //! | `/kiosk` | `Display` (a Management session counts); without it a redirect to `/display-setup` |
 //! | `GET /api/pair` (open, kiosk, expires, short_fp) | `Open`; the `code` field only with `PairingDisplay` |
 //! | `GET /api/pair/qr.svg` | `PairingDisplay`: admin, or a paired Display while pairing is shown on the kiosk |
@@ -15,6 +15,7 @@
 //! | `POST /api/display/leave` | `Display` |
 //! | `GET /api/displays`, `POST /api/displays/lookup`, `/approve`, `/{id}/setup`, `DELETE /api/displays/{id}`, `DELETE /api/displays` (all) | `Admin` |
 //! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/live`, `/record`, `/devices`, `/settings`, `/diagnostics`, `/display-preview` (and the older page addresses, which redirect) | `Admin` |
+//! | `GET /api/versions`, `POST /api/versions/min` | `Admin` |
 //! | `POST /api/pair` | the phone, with the pairing code, on the TLS port only |
 //! | `/ingest` | paired phone token; loopback on the plain port (fake phone, tests) |
 //! | `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (PROTOCOL 11); a Display on another machine only when Management switched it on for that one, over TLS, else points only |
@@ -87,6 +88,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/devices", get(devices))
         .route("/api/devices/{id}", delete(revoke_device))
         .merge(crate::display_api::routes())
+        .merge(crate::versions::routes())
         .route(
             "/api/tech-pin",
             get(tech_pin_state)
@@ -418,6 +420,11 @@ async fn broker(
     let Some(cfg) = app.sec.cfg() else {
         return err(StatusCode::SERVICE_UNAVAILABLE, "security is not set up");
     };
+    if role == "display"
+        && let (_, Some(min)) = crate::versions::gate_display(&app, &headers)
+    {
+        return crate::versions::outdated(min);
+    }
     if let Some((id, _, _)) = display {
         cfg.devices.display_touch(id, now_ms());
     }

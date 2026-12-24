@@ -24,6 +24,10 @@ pub struct HubConfig {
     pub http_port: u16,
     #[serde(default = "wss_default")]
     pub wss_port: u16,
+    /// The highest release of a validly signed build this pinned hub has shown (docs/PROTOCOL.md
+    /// section 16): a lower one later is reported as a rollback.
+    #[serde(default)]
+    pub highest_release: u32,
 }
 
 fn http_default() -> u16 {
@@ -148,6 +152,7 @@ mod tests {
             fingerprint: "f7ed46fc".repeat(8),
             http_port: 8080,
             wss_port: 9443,
+            highest_release: 0,
         };
         c.save(&dir).unwrap();
         assert_eq!(HubConfig::load(&dir), Some(c.clone()));

@@ -1,6 +1,6 @@
 [package]
 name = "rppg-client-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "What the Management and Display apps share: certificate pinning, the pinned-TLS local proxy, mDNS discovery, the stored hub choice"
 edition = "2024"
 
@@ -16,6 +16,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 mdns-sd = "0.23.1"
+rppg-build-info = { path = "../build-info" }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,4 +27,5 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tokio-tungstenite = "0.30"
 
 [dev-dependencies]
+rppg-build-info = { path = "../build-info", features = ["testing"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }

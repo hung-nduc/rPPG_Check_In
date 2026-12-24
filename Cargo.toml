@@ -2,7 +2,7 @@
 # prototypes have their own, separate Cargo projects and are not part of it.
 [workspace]
 resolver = "3"
-members = ["client-core", "management-app/src-tauri", "display-app"]
+members = ["build-info", "client-core", "management-app/src-tauri", "display-app"]
 exclude = ["hub", "home-server", "code"]
 
 [profile.release]

@@ -31,6 +31,10 @@ struct Args {
     /// many, and exit. Safe while the hub runs: tokens are checked on every request.
     #[arg(long)]
     forget_displays: bool,
+    /// Set the oldest release the hub accepts from phones and Displays (0: all), also
+    /// downwards, and exit. Safe while the hub runs.
+    #[arg(long, value_name = "N")]
+    min_release: Option<u32>,
     /// Folder for the database, session folders, `tls/`, `mqtt.secrets` and `admin.json`.
     #[arg(long, default_value = "data")]
     data: std::path::PathBuf,
@@ -118,6 +122,12 @@ async fn main() -> anyhow::Result<()> {
         let devices = rppg_hub::security::Devices::open(&args.data.join("rppg.sqlite"))?;
         let n = devices.displays_revoke_all()?;
         println!("forgot {n} display(s): each must pair again");
+        return Ok(());
+    }
+    if let Some(n) = args.min_release {
+        let devices = Devices::open(&args.data.join("rppg.sqlite"))?;
+        devices.set_min_release(n)?;
+        println!("the oldest release accepted is now {n}");
         return Ok(());
     }
     if let Some(user) = &args.set_admin {

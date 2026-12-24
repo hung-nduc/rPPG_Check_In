@@ -2158,8 +2158,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rppg-build-info"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rppg-hub"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum 0.8.9",
@@ -2176,6 +2186,7 @@ dependencies = [
  "pbkdf2",
  "qrcode",
  "rcgen",
+ "rppg-build-info",
  "rumqttc",
  "rumqttd",
  "rusqlite",

@@ -1139,7 +1139,9 @@
           if (r.status === 401 || r.status === 403) return toSetup(false);
           if (!r.ok) return;
           const st = await r.json();
-          if (st.state === "paired" && st.return_to_setup) toSetup(true);
+          // too old for the hub: /kiosk now answers with the page that says so
+          if (st.state === "outdated") location.href = "/kiosk";
+          else if (st.state === "paired" && st.return_to_setup) toSetup(true);
           else if (st.state !== "paired" && !st.admin) askAgain();
         } catch {}
       }

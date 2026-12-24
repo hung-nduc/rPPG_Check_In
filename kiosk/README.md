@@ -120,6 +120,22 @@ If the controller is not seen: WebKitGTK reads it through libmanette, which need
   from Windows, for example with `cross`, `cargo-zigbuild`, or WSL), copy the binary over
   and install it the same way.
 
+## Signed build cards
+
+Before building anything for the kiosk, make the cards **on the laptop** (the private key never
+leaves it), from the same commit as the kiosk's checkout and with no uncommitted changes:
+
+```sh
+node tools/stamp.mjs hub-x86_64 display-x86_64     # add management-x86_64 for its .deb
+scp build-card/*.json <kiosk>:<checkout>/build-card/
+```
+
+The builds (`cargo build` in `hub/`, `build-on-kiosk.sh`, `packaging/build-debs.sh`) pick them up
+together with `release.json` and `build-info/`, which are part of the checkout. Without a card, or
+with one for another commit, a build still works but prints a warning and is unsigned: the hub
+then refuses it once a minimum release is set (Management, Devices, Hub, Versions; lower it again
+with `rppg-hub --data <dir> --min-release 0`). See docs/PROTOCOL.md section 16.
+
 ## Undo
 
 `sudo sh uninstall.sh`: removes everything above, stops the hub, starts MagicMirror and

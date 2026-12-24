@@ -13,6 +13,8 @@ data class CameraStatus(
     val hubName: String = "",
     /** The development host (hub address field) shown when not paired. */
     val host: String = "",
+    /** The hub refused this build as too old (HTTP 426). */
+    val outdated: Boolean = false,
     /** Frame link open. */
     val frameConnected: Boolean = false,
     /** mDNS currently lists the paired hub. */
@@ -35,6 +37,7 @@ data class CameraStatus(
 object StatusChips {
     /** The hub chip: green with a lock when paired and connected over TLS; amber when the paired hub is not there; grey when not paired. */
     fun hub(s: CameraStatus): ChipSpec = when {
+        s.outdated -> ChipSpec("App too old", ChipStyle.AMBER)
         s.paired && s.frameConnected -> ChipSpec(s.hubName.ifEmpty { "Hub" }, ChipStyle.GREEN, ChipIcon.LOCK)
         s.paired && s.hubFound -> ChipSpec("${s.hubName.ifEmpty { "Hub" }} · connecting", ChipStyle.AMBER)
         s.paired -> ChipSpec("Hub not found", ChipStyle.AMBER)

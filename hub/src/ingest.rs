@@ -7,12 +7,14 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use rppg_build_info::Checked;
 use serde_json::{Value, json};
 use tokio::time::{Duration, timeout};
 
 use crate::proto;
-use crate::security::{IngestDecision, Via, ingest_rule};
+use crate::security::{IngestDecision, Via, device_label, ingest_rule};
 use crate::shown::is_loopback;
+use crate::versions::{self, Part};
 use crate::{App, Level, Received, now_ns};
 
 /// Frames arriving more than this long after capture count as late.
@@ -57,11 +59,35 @@ pub async fn route(
     if let (Some(id), Some(cfg)) = (device, app.sec.cfg()) {
         cfg.devices.touch(id, now_ns() / 1_000_000);
     }
+    // Too old a build is refused (PROTOCOL 16), except for tools on this machine's plain port.
+    let mut build = None;
+    if !(loopback && via == Via::Plain) {
+        let label = device
+            .or_else(|| app.sec.device_for(&headers))
+            .map(device_label);
+        let (checked, refused) = versions::gate(&app, Part::Phone, label.as_deref(), &headers);
+        if let Some(min) = refused {
+            app.log(
+                Level::Warn,
+                format!("/ingest from {addr} refused: build older than release {min}"),
+            );
+            return versions::outdated(min);
+        }
+        build = Some((label, checked));
+    }
     ws.max_message_size(MAX_MESSAGE)
-        .on_upgrade(move |socket| handle(socket, app, addr, device))
+        .on_upgrade(move |socket| handle(socket, app, addr, device, build))
 }
 
-async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr, device: Option<i64>) {
+async fn handle(
+    mut socket: WebSocket,
+    app: Arc<App>,
+    addr: SocketAddr,
+    device: Option<i64>,
+    // the label and judged build of a caller that can be refused
+    build: Option<(Option<String>, Checked)>,
+) {
+    let mut too_old = tokio::time::interval(versions::RECHECK);
     let mut revoked = app.sec.revoked.subscribe();
     // One phone at a time: a new connection takes over and the older one closes.
     let generation = app
@@ -78,6 +104,13 @@ async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr, device: 
             Ok(id) = revoked.recv() => {
                 if Some(id) == device {
                     app.log(Level::Warn, format!("phone {addr}: device revoked, closing"));
+                    let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
+                    break;
+                }
+            }
+            _ = too_old.tick() => {
+                if build.as_ref().is_some_and(|(_, c)| c.below(app.min_release())) {
+                    app.log(Level::Warn, format!("phone {addr}: build too old, closing"));
                     let _ = timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
                     break;
                 }
@@ -99,6 +132,9 @@ async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr, device: 
                             // A ping every 5 s: the phone list goes by the last time it was seen.
                             if let (Some(id), Some(cfg)) = (device, app.sec.cfg()) {
                                 cfg.devices.touch(id, t_hub_recv / 1_000_000);
+                            }
+                            if let Some((Some(label), _)) = &build {
+                                app.builds.touch(Part::Phone, label);
                             }
                             if socket.send(Message::Text(reply.into())).await.is_err() {
                                 break;

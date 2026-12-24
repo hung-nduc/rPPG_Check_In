@@ -170,6 +170,8 @@ async fn confirm_hub(
         fingerprint: fp,
         http_port: hub.http_port.unwrap_or(DEFAULT_HTTP_PORT),
         wss_port: hub.wss_port.unwrap_or(DEFAULT_WSS_PORT),
+        // set_hub keeps what is known of the same pinned hub
+        highest_release: 0,
     };
     cfg.save(&state.dir)
         .map_err(|e| format!("could not save the choice: {e}"))?;
@@ -379,6 +381,7 @@ pub fn run() {
             let proxy = tauri::async_runtime::block_on(Proxy::start_with(
                 cfg.clone(),
                 Options {
+                    build: Some(rppg_build_info::embedded!().envelope().encode()),
                     on_update: Some(OnUpdate::new({
                         let dir = dir.clone();
                         move |c| {

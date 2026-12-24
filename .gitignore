@@ -26,3 +26,6 @@ camera-heart-rate-talk/build/
 # Copy of the home-server repo placed here by another session; not part of this project
 home-server/
 hub/data/
+
+# Signed build cards, made by tools/stamp.mjs before a build (docs/PROTOCOL.md section 16)
+build-card/

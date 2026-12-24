@@ -26,6 +26,10 @@ command -v podman >/dev/null 2>&1 || {
 
 mkdir -p "$out" "$cache/registry" "$cache/target"
 
+# The signed build card (docs/PROTOCOL.md section 16) is made on the laptop and copied here; the
+# build works without it, but the hub can then refuse the app.
+[ -f "$repo/build-card/display-x86_64.json" ] || echo "note: no build-card/display-x86_64.json: the build will be unsigned" >&2
+
 podman build -t "$image" -f "$here/Containerfile" "$here"
 
 # --locked: build exactly the versions in Cargo.lock. The target folder and the crate registry

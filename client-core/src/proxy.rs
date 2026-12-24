@@ -13,6 +13,10 @@
 //! Two options (see [`Options`]) serve the Display app: the proxy can keep one cookie itself
 //! (the display token: stored in a file, sent to the hub, never given to the webview), and the
 //! failure pages can carry a hint and a script (a controller can leave them).
+//!
+//! Build cards (docs/PROTOCOL.md section 16): every request to the hub carries the app's
+//! `X-Rppg-Build` (one from the page is dropped), and the hub's own is checked and reported in
+//! `GET /__app`.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -28,6 +32,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::BodyExt;
 use hyper_util::rt::TokioIo;
+use rppg_build_info::{Checked, HEADER, Key, Verdict, check};
 use tokio_tungstenite::tungstenite::Message as TMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame as TCloseFrame;
@@ -74,6 +79,10 @@ pub struct Options {
     /// 403. The key can go missing if the webview loses its in-memory cookies; this lets the
     /// window heal itself instead of showing "forbidden".
     pub lost_key_path: Option<String>,
+    /// This app's `X-Rppg-Build` value (`rppg_build_info::embedded!()`).
+    pub build: Option<String>,
+    /// The key the hub's build card is checked with (default: the committed one). Tests set one.
+    pub build_key: Option<Key>,
 }
 
 type Dialed = (
@@ -95,6 +104,8 @@ struct Inner {
     /// Held during a lookup, so concurrent failures wait for it and share the answer.
     gate: tokio::sync::Mutex<Debounce>,
     task: Mutex<Option<tokio::task::AbortHandle>>,
+    /// The hub's last build header and the verdict on it.
+    hub_build: Mutex<Option<(Option<String>, Checked)>>,
 }
 
 pub struct Proxy {
@@ -166,6 +177,7 @@ impl Proxy {
             lookup,
             gate: tokio::sync::Mutex::new(Debounce::new(refresh::MIN_GAP)),
             task: Mutex::default(),
+            hub_build: Mutex::default(),
         });
         inner.restart_refresh();
         let app = Router::new()
@@ -182,7 +194,24 @@ impl Proxy {
         self.inner.wss_port.store(0, Ordering::Relaxed);
         // what the kept cookie holds belongs to the previous hub
         self.inner.keep(None);
-        *self.inner.hub.write().unwrap() = hub;
+        *self.inner.hub_build.lock().unwrap() = None;
+        let mut hub = hub;
+        let mut carried = false;
+        {
+            let mut w = self.inner.hub.write().unwrap();
+            // the same pinned hub chosen again keeps the highest release it has shown
+            if let (Some(new), Some(old)) = (&mut hub, w.as_ref())
+                && new.fingerprint == old.fingerprint
+                && old.highest_release > new.highest_release
+            {
+                new.highest_release = old.highest_release;
+                carried = true;
+            }
+            w.clone_from(&hub);
+        }
+        if carried && let (Some(cb), Some(h)) = (&self.inner.opts.on_update, &hub) {
+            (cb.0)(h);
+        }
         self.inner.restart_refresh();
     }
 
@@ -261,18 +290,21 @@ impl Inner {
     async fn relookup(&self, failed: &HubConfig) -> Option<HubConfig> {
         let mut gate = self.gate.lock().await;
         let cur = self.hub.read().unwrap().clone()?;
-        if cur != *failed {
+        if !same_but_release(&cur, failed) {
             return Some(cur);
         }
         if !gate.allow(std::time::Instant::now()) {
             return None;
         }
         let seen = (self.lookup.0)(&cur).await;
-        let new = refresh::updated(&cur, &seen)?;
+        let mut new = refresh::updated(&cur, &seen)?;
         {
             let mut w = self.hub.write().unwrap();
-            if w.as_ref() != Some(&cur) {
-                return w.clone(); // the hub was changed meanwhile
+            match w.as_ref() {
+                Some(now) if same_but_release(now, &cur) => {
+                    new.highest_release = now.highest_release;
+                }
+                _ => return w.clone(), // the hub was changed meanwhile
             }
             *w = Some(new.clone());
         }
@@ -328,6 +360,67 @@ impl Inner {
             Ok(s) => Ok((s, new, port)),
             Err(e2) => Err(Box::new((e2, new))),
         }
+    }
+
+    /// Judges the build header of an answer of the hub `from`, and remembers the highest valid
+    /// release of that pinned hub in the app's file.
+    fn saw_hub_build(&self, from: &HubConfig, header: Option<&str>) {
+        let checked = {
+            let mut last = self.hub_build.lock().unwrap();
+            if last.as_ref().is_some_and(|(h, _)| h.as_deref() == header) {
+                return;
+            }
+            let key = self
+                .opts
+                .build_key
+                .unwrap_or_else(rppg_build_info::committed_key);
+            let checked = check(header, "hub", &key);
+            *last = Some((header.map(str::to_string), checked.clone()));
+            checked
+        };
+        let release = checked.release();
+        let raised = {
+            let mut w = self.hub.write().unwrap();
+            match w.as_mut() {
+                Some(h) if h.fingerprint == from.fingerprint && release > h.highest_release => {
+                    h.highest_release = release;
+                    Some(h.clone())
+                }
+                _ => None,
+            }
+        };
+        if let (Some(h), Some(cb)) = (raised, &self.opts.on_update) {
+            (cb.0)(&h);
+        }
+    }
+
+    /// `GET /__app`: the app, and what is known of the hub's build.
+    fn about(&self) -> String {
+        let highest = self
+            .hub
+            .read()
+            .unwrap()
+            .as_ref()
+            .map_or(0, |h| h.highest_release);
+        let hub_build = self.hub_build.lock().unwrap().as_ref().map(|(_, c)| {
+            let card = c.card.as_ref();
+            serde_json::json!({
+                "verdict": c.verdict,
+                "version": card.map(|k| &k.version),
+                "commit": card.map(|k| &k.commit),
+                "release": card.map(|k| k.release),
+                "highest_release": highest,
+                // an unsigned or missing card counts as release 0
+                "rolled_back": highest > 0
+                    && (c.verdict != Verdict::Valid || c.release() < highest),
+            })
+        });
+        serde_json::json!({
+            "app": true,
+            "version": env!("CARGO_PKG_VERSION"),
+            "hub_build": hub_build,
+        })
+        .to_string()
     }
 
     /// Stores (Some) or deletes (None) the kept cookie's value, in memory and in its file.
@@ -387,6 +480,13 @@ impl Inner {
         }
         (!parts.is_empty()).then(|| parts.join("; "))
     }
+}
+
+/// The same hub at the same address: the release it has shown does not count.
+fn same_but_release(a: &HubConfig, b: &HubConfig) -> bool {
+    let mut a = a.clone();
+    a.highest_release = b.highest_release;
+    a == *b
 }
 
 /// Writes a file only the user can read (mode 600 on Unix).
@@ -589,10 +689,7 @@ async fn handle(
                 (header::CACHE_CONTROL, "no-store"),
                 (header::CONTENT_TYPE, "application/json"),
             ],
-            format!(
-                "{{\"app\":true,\"version\":\"{}\"}}",
-                env!("CARGO_PKG_VERSION")
-            ),
+            st.about(),
         )
             .into_response();
     }
@@ -669,7 +766,11 @@ async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
     let local = format!("http://127.0.0.1:{}", st.port);
     let hubo = hub_origin(hub);
     for (name, value) in &parts.headers {
-        if rewrite::hop_by_hop(name.as_str()) || name == header::HOST || name == header::COOKIE {
+        if rewrite::hop_by_hop(name.as_str())
+            || name == header::HOST
+            || name == header::COOKIE
+            || name == HEADER
+        {
             continue;
         }
         if is_broker && name == header::ACCEPT_ENCODING {
@@ -692,6 +793,9 @@ async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
         .collect();
     if let Some(c) = st.cookie_to_hub(&cookies.join("; ")) {
         up = up.header(header::COOKIE, c);
+    }
+    if let Some(build) = &st.opts.build {
+        up = up.header(HEADER, build);
     }
     up = up
         .header(header::HOST, format!("{}:{}", hub.host, hub.port))
@@ -719,6 +823,7 @@ async fn forward(st: &Inner, hub: &HubConfig, req: Request) -> Response {
     };
 
     let (rp, rbody) = resp.into_parts();
+    st.saw_hub_build(hub, rp.headers.get(HEADER).and_then(|v| v.to_str().ok()));
     let hosts: Vec<&str> = std::iter::once(hub.host.as_str())
         .chain(hub.addr.as_deref())
         .collect();
@@ -830,10 +935,15 @@ async fn ws(st: &Inner, hub: &HubConfig, req: Request) -> Response {
         Ok(x) => x,
         Err(b) => return failure(st, &b.1, &b.0),
     };
-    let upstream = match connect_upstream(stream, &hub, port, &target, want_mqtt, cookie).await {
-        Ok(u) => u,
-        Err(e) => return failure(st, &hub, &e),
-    };
+    // the app's build goes to the hub, not to the broker
+    let build = (path == "/picture")
+        .then_some(st.opts.build.as_deref())
+        .flatten();
+    let upstream =
+        match connect_upstream(stream, &hub, port, &target, want_mqtt, cookie, build).await {
+            Ok(u) => u,
+            Err(e) => return failure(st, &hub, &e),
+        };
     let upgrade = if want_mqtt {
         upgrade.protocols(["mqtt"])
     } else {
@@ -849,6 +959,7 @@ async fn connect_upstream(
     target: &str,
     mqtt: bool,
     cookie: Option<String>,
+    build: Option<&str>,
 ) -> Result<UpstreamWs, ConnError> {
     let mut req = format!("ws://{}:{port}{target}", hub.host)
         .into_client_request()
@@ -862,6 +973,9 @@ async fn connect_upstream(
     }
     if let Some(c) = cookie.and_then(|c| HeaderValue::from_str(&c).ok()) {
         h.insert(header::COOKIE, c);
+    }
+    if let Some(b) = build.and_then(|b| HeaderValue::from_str(b).ok()) {
+        h.insert(HeaderName::from_static(HEADER), b);
     }
     let (ws, _) = tokio_tungstenite::client_async(req, stream)
         .await
@@ -960,6 +1074,7 @@ mod tests {
             lookup: Lookup::new(|_| async { Vec::new() }),
             gate: tokio::sync::Mutex::new(Debounce::new(refresh::MIN_GAP)),
             task: Mutex::default(),
+            hub_build: Mutex::default(),
         };
         let body = br#"{"ws_url":"ws://h:9001","wss_port":9443,"user":"admin","password":"p"}"#;
         let v: serde_json::Value = serde_json::from_slice(&rewrite_broker(body, &st)).unwrap();
@@ -1071,6 +1186,9 @@ mod tests {
                             r#"{"ws_url":"ws://hub:9001","wss_port":0,"user":"admin","password":"pw"}"#
                                 .to_string(),
                         )
+                    } else if let Some(build) = first.split("build=").nth(1) {
+                        let build = build.split(' ').next().unwrap_or("");
+                        ("200 OK", format!("X-Rppg-Build: {build}\r\n"), seen.clone())
                     } else {
                         (
                             "200 OK",
@@ -1126,7 +1244,69 @@ mod tests {
             fingerprint: pin::fingerprint_of(&cert.der),
             http_port: 8080,
             wss_port: wss,
+            highest_release: 0,
         }
+    }
+
+    /// The app's build replaces whatever the page sends; the hub's is judged, its highest release
+    /// is kept for that hub, and a lower one later is reported.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn builds_are_sent_checked_and_compared() {
+        use rppg_build_info::testing::TestKey;
+        let cert = make_cert();
+        let (hp, wp) = fake_hub(&cert).await;
+        let key = TestKey::new();
+        let saved = Arc::new(Mutex::new(0));
+        let s2 = saved.clone();
+        let opts = Options {
+            build: Some("the-apps-envelope".into()),
+            build_key: Some(key.public()),
+            on_update: Some(OnUpdate::new(move |c| {
+                *s2.lock().unwrap() = c.highest_release;
+            })),
+            ..Options::default()
+        };
+        let p = Proxy::start_with(Some(cfg(&cert, hp, wp)), opts)
+            .await
+            .unwrap();
+        let app = started(&p).await;
+        let c = [("Cookie", app.as_str()), ("X-Rppg-Build", "from-the-page")];
+        let about = |body: String| -> serde_json::Value { serde_json::from_str(&body).unwrap() };
+
+        let (_, _, body) = get(p.port, "GET", "/__app", &c, "").await;
+        assert!(about(body)["hub_build"].is_null());
+
+        let env = key.envelope("hub", "x86_64", 2).encode();
+        let (_, _, seen) = get(p.port, "GET", &format!("/a?build={env}"), &c, "").await;
+        let seen = seen.to_ascii_lowercase();
+        assert!(seen.contains("x-rppg-build: the-apps-envelope"), "{seen}");
+        assert!(!seen.contains("from-the-page"), "{seen}");
+
+        let (_, _, body) = get(p.port, "GET", "/__app", &c, "").await;
+        let v = about(body);
+        assert_eq!(v["hub_build"]["verdict"], "valid", "{v}");
+        assert_eq!(v["hub_build"]["release"], 2);
+        assert_eq!(v["hub_build"]["highest_release"], 2);
+        assert_eq!(v["hub_build"]["rolled_back"], false);
+        assert_eq!(*saved.lock().unwrap(), 2);
+
+        // an older hub, then one without the header
+        let env = key.envelope("hub", "x86_64", 1).encode();
+        for path in [format!("/a?build={env}"), "/plain".to_string()] {
+            get(p.port, "GET", &path, &c, "").await;
+            let (_, _, body) = get(p.port, "GET", "/__app", &c, "").await;
+            let v = about(body);
+            assert_eq!(v["hub_build"]["highest_release"], 2, "{v}");
+            assert_eq!(v["hub_build"]["rolled_back"], true, "{v}");
+        }
+        assert_eq!(v_of(&p), 2);
+        // the same pinned hub chosen again keeps what it has shown
+        p.set_hub(Some(cfg(&cert, hp, wp)));
+        assert_eq!(v_of(&p), 2);
+    }
+
+    fn v_of(p: &Proxy) -> u32 {
+        p.hub().unwrap().highest_release
     }
 
     /// Runs the start URL and returns the `rppg_app=...` cookie pair.
@@ -1247,6 +1427,8 @@ mod tests {
             lookup: None,
             refresh_every: None,
             lost_key_path: None,
+            build: None,
+            build_key: None,
             failure: Some(FailurePage {
                 mismatch_hint: "PRESS-A-TO-LEAVE".into(),
                 unreachable_hint: "TRYING-AGAIN".into(),

@@ -10,6 +10,11 @@ out=${RPPG_OUT:-$HOME/rppg/out/deb}
 cache=${RPPG_CACHE:-$HOME/rppg/cache}
 image=rppg-display-build
 mkdir -p "$out" "$cache/registry" "$cache/target" "$cache/hub-target" "$cache/bin"
+# Signed build cards (docs/PROTOCOL.md section 16), made on the laptop with tools/stamp.mjs and
+# copied into build-card/; the mounted repository carries them with release.json and build-info/.
+for role in hub display management; do
+    [ -f "$repo/build-card/$role-x86_64.json" ] || echo "note: no build-card/$role-x86_64.json: $role will be unsigned" >&2
+done
 podman build -t "$image" -f "$repo/display-app/build/Containerfile" "$repo/display-app/build"
 # The workspace builds into target/ under the repo (cargo-deb reads target/release there), the
 # hub into hub/target; both are kept in the cache between runs. cargo-deb is installed into the

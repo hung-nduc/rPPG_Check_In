@@ -9,13 +9,14 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Extension, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
+use rppg_build_info::Checked;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::live::hub_time;
 use crate::security::Via;
 use crate::shown::may_see_picture;
-use crate::{App, Received, now_ns};
+use crate::{App, Received, now_ns, versions};
 
 /// At most 10 messages a second to a page.
 pub const MIN_INTERVAL: Duration = Duration::from_millis(100);
@@ -27,7 +28,12 @@ pub async fn route(
     Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle(socket, app, addr, via, headers))
+    // a paired Display with too old a build gets no link at all (docs/PROTOCOL.md section 16)
+    let (build, refused) = versions::gate_display(&app, &headers);
+    if let Some(min) = refused {
+        return versions::outdated(min);
+    }
+    ws.on_upgrade(move |socket| handle(socket, app, addr, via, headers, build))
 }
 
 /// The text message of section 11 for one frame, and whether a JPEG binary message follows.
@@ -77,6 +83,7 @@ async fn handle(
     addr: SocketAddr,
     via: Via,
     headers: HeaderMap,
+    build: Option<Checked>,
 ) {
     // Rechecked every 2 s, so a display that was removed or switched off soon gets no pictures.
     let mut signed = signed_in(&app, &headers);
@@ -85,6 +92,8 @@ async fn handle(
     let mut frames = app.frames.subscribe();
     let mut tick = tokio::time::interval(MIN_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // The minimum release may be raised while the link is open.
+    let mut too_old = tokio::time::interval(versions::RECHECK);
     // The newest frame since the last send; older ones are dropped.
     let mut latest: Option<Arc<Received>> = None;
     loop {
@@ -94,6 +103,16 @@ async fn handle(
                 Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             },
+            _ = too_old.tick() => {
+                if build.as_ref().is_some_and(|b| b.below(app.min_release())) {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(1),
+                        socket.send(Message::Close(None)),
+                    )
+                    .await;
+                    return;
+                }
+            }
             _ = tick.tick() => {
                 let Some(r) = latest.take() else { continue };
                 // Checked for every frame, so a preview that ends stops the pictures at once.

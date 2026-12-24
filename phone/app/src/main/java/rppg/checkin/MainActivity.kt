@@ -182,6 +182,9 @@ class MainActivity : ComponentActivity() {
     private var mqttState = "not connected"
     private var lastSentBytes = 0L
 
+    /** This build's card (BuildInfo.kt): sent to the hub and shown on the Setup screen. */
+    private val buildInfo by lazy { BuildInfo.load(assets) }
+
     private val prefs by lazy { getSharedPreferences("rppg", Context.MODE_PRIVATE) }
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -435,6 +438,7 @@ class MainActivity : ComponentActivity() {
             paired = p != null,
             hubName = p?.let { it.name.ifEmpty { it.hubId } } ?: "",
             host = hostField.text.toString().trim().ifEmpty { HubAddress.DEFAULT },
+            outdated = link?.outdated == true,
             frameConnected = link?.connected == true,
             hubFound = p != null && foundHubs.any { it.id == p.hubId },
             rttMs = link?.clock?.best()?.let { it.second / 1e6 },
@@ -481,11 +485,12 @@ class MainActivity : ComponentActivity() {
         setupScreen.showLock(pairing != null && !lockedNow, settingsLock.unlockedUntil(System.currentTimeMillis())?.let { it - System.currentTimeMillis() })
         val p = pairing
         val link = frameLink
+        val tooOld = if (link?.outdated == true) getString(R.string.app_too_old) else ""
         cameraScreen.show(cameraStatus())
         if (scanning) scanScreen.showTorch(camera.torchOn, camera.hasFlash)
-        cameraScreen.showNotice(listOf(pairNote, benchNote).filter { it.isNotEmpty() }.joinToString("\n"))
+        cameraScreen.showNotice(listOf(tooOld, pairNote, benchNote).filter { it.isNotEmpty() }.joinToString("\n"))
         setupScreen.showHub(
-            HubCardState(p, prefs.getLong("paired_at", 0L), link?.connected == true, control?.connected == true, foundHubs, pairNote),
+            HubCardState(p, prefs.getLong("paired_at", 0L), link?.connected == true, control?.connected == true, foundHubs, tooOld.ifEmpty { pairNote }),
         )
         val choice = DetectorChoice.parse(settings.detector)
         val ms = if (detectMs > 0) ", ${"%.1f".format(detectMs)} ms a frame" else ""
@@ -552,9 +557,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun deviceLine(level: Int?, tempC: Double): String {
-        val v = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
         val bat = if (level != null && level >= 0) " · battery $level %, ${"%.1f".format(tempC)} °C" else ""
-        return "App $v · ${DeviceInfo.device} · Android ${DeviceInfo.sdk}$bat"
+        return "${buildInfo.line()}\n${DeviceInfo.device} · Android ${DeviceInfo.sdk}$bat"
     }
 
     /**
@@ -752,7 +756,8 @@ class MainActivity : ComponentActivity() {
     private fun startLinks(frameUrl: String, mqttUri: String, user: String, password: String, tls: PinnedTls?, token: String?) {
         frameLink?.close()
         control?.close()
-        frameLink = FrameLink(frameUrl, { s -> main.post { linkState = s; refreshUi() } }, tls, token, ::pinMismatch).also { it.start() }
+        frameLink = FrameLink(frameUrl, { s -> main.post { linkState = s; refreshUi() } }, tls, token, ::pinMismatch, buildInfo.envelope())
+            .also { it.start() }
         control = ControlLink(
             mqttUri, user, password, ::applyConfig, { s -> main.post { mqttState = s; refreshUi() } },
             onSession = { cmd ->

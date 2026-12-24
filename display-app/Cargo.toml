@@ -1,6 +1,6 @@
 [package]
 name = "rppg-display"
-version = "0.1.0"
+version = "0.2.0"
 description = "Display app of the rPPG check-in system: the kiosk screen, full screen, reaching the hub only over pinned TLS"
 edition = "2024"
 
@@ -19,12 +19,14 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
 rppg-client-core = { path = "../client-core" }
+rppg-build-info = { path = "../build-info" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util"] }
 
 [build-dependencies]
+rppg-build-info = { path = "../build-info", default-features = false }
 tauri-build = { version = "2", features = [] }
 
 [package.metadata.deb]

@@ -130,6 +130,7 @@
         ppgStats,
         quietAt,
       } from "./devices.js";
+      import { versionsCard } from "./versions.js";
 
       const page = await openPage();
       const { mqtt, config, live } = page;
@@ -1235,11 +1236,24 @@
       // ------------------------------------------------------------ hub
       let hubName = "–";
       let hubFp = "–";
+      const versions = versionsCard({
+        el,
+        card,
+        row,
+        button,
+        ask,
+        listTable,
+        line,
+        say,
+        api,
+        when,
+      });
       const hubFacts = facts(["Name", "Fingerprint", "Processor used", "Memory used", "Receiving"]);
       const hubPanel = el(
         "div",
         { className: "panel" },
         card("Hub", hubFacts),
+        versions.root,
         card(
           "Connection",
           row(
@@ -1257,6 +1271,7 @@
         })
         .catch(() => {});
       function hubTick(now) {
+        versions.refresh();
         const v = L.hubUp(live, now) ? live.stats : null;
         hubFacts.set({
           Name: hubName,

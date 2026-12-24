@@ -1,4 +1,5 @@
 fn main() {
+    rppg_build_info::embed::card("management");
     // The app's own commands need a permission each, so only windows named in
     // capabilities/ui.json may call them: the hub's pages get none.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(

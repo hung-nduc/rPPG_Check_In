@@ -1,0 +1,8 @@
+{
+  "note": "Signed with a throwaway key that exists nowhere; not the project's build key (docs/PROTOCOL.md 16).",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqxBhrtVuOXyRMBQB6Zbolg7SlfAVBxK3QLyv2il8TqY=\n-----END PUBLIC KEY-----\n",
+  "role": "phone",
+  "card": "{\"v\":1,\"role\":\"phone\",\"arch\":\"any\",\"version\":\"0.2.0\",\"commit\":\"0123456789abcdef0123456789abcdef01234567\",\"dirty\":false,\"built_ms\":1798110000000,\"proto\":1,\"release\":1}",
+  "sig": "yUUt21053luin1OLNF9JkvQp1OW4fIH1O/ro2FOh3E7Ig++GGAv5E/pWW4foHMabS1rjNmNDpGUBg9sf1mlMCw==",
+  "header": "eyJjYXJkIjoie1widlwiOjEsXCJyb2xlXCI6XCJwaG9uZVwiLFwiYXJjaFwiOlwiYW55XCIsXCJ2ZXJzaW9uXCI6XCIwLjIuMFwiLFwiY29tbWl0XCI6XCIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3XCIsXCJkaXJ0eVwiOmZhbHNlLFwiYnVpbHRfbXNcIjoxNzk4MTEwMDAwMDAwLFwicHJvdG9cIjoxLFwicmVsZWFzZVwiOjF9Iiwic2lnIjoieVVVdDIxMDUzbHVpbjFPTE5GOUprdlFwMU9XNGZJSDFPL3JvMkZPaDNFN0lnKytHR0F2NUUvcFdXNGZvSE1hYlMxcmpObU5EcEdVQmc5c2YxbWxNQ3c9PSIsIm9zIjoiQW5kcm9pZCAxNSIsImFyY2giOiJhYXJjaDY0In0"
+}

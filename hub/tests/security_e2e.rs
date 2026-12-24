@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use rppg_build_info::testing::TestKey;
 use rppg_hub::security::{AdminAccount, AdminInit, Devices, MqttSecrets, SecConfig};
 use rppg_hub::{App, proto, tls};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -686,6 +687,7 @@ async fn loopback_without_a_session_is_refused() {
         "/live.js",
         "/record.js",
         "/devices.js",
+        "/versions.js",
         "/common.js",
         "/mqtt-lite.js",
         "/base.css",
@@ -2137,5 +2139,286 @@ async fn broker_logins_and_mqtt_over_tls() {
     assert!(
         !try_login(plain_port, false, "nobody", &phone).await,
         "unknown user"
+    );
+}
+
+// ---------------------------------------------------------------- build cards (PROTOCOL 16)
+
+/// The hub with a throwaway signing key and a signed card of its own, release 2.
+async fn start_signed(name: &str) -> (Hub, TestKey) {
+    let h = start(name, false).await;
+    let key = TestKey::new();
+    let arch = std::env::consts::ARCH;
+    h.app
+        .builds
+        .trust(key.public(), &key.envelope("hub", arch, 2));
+    (h, key)
+}
+
+fn phone_build(key: &TestKey, release: u32) -> String {
+    key.envelope("phone", "any", release).encode()
+}
+
+fn screen_build(key: &TestKey, release: u32) -> String {
+    key.envelope("display", "x86_64", release).encode()
+}
+
+async fn set_min(h: &Hub, release: u32) -> Reply {
+    plain(
+        LOOP,
+        h.plain,
+        "POST",
+        "/api/versions/min",
+        &[("Cookie", &h.cookie)],
+        Some(&json!({"release": release})),
+    )
+    .await
+}
+
+/// A request of a Display on the TLS port, with its token and perhaps a build.
+async fn screen(h: &Hub, path: &str, token: &str, build: Option<&str>) -> Reply {
+    let s = tls_stream(LOOP, h.tls, &h.fp).await.unwrap();
+    let mut headers = vec![("Cookie", token)];
+    if let Some(b) = build {
+        headers.push(("X-Rppg-Build", b));
+    }
+    http(s, "GET", path, &headers, None).await
+}
+
+type Wss = tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
+
+/// A WebSocket on the TLS port with one credential header and perhaps a build.
+async fn socket(
+    h: &Hub,
+    path: &str,
+    credential: (&'static str, &str),
+    build: Option<&str>,
+) -> Result<Wss, tokio_tungstenite::tungstenite::Error> {
+    let mut req = format!("wss://127.0.0.1:{}{path}", h.tls)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert(credential.0, credential.1.parse().unwrap());
+    if let Some(b) = build {
+        req.headers_mut().insert("X-Rppg-Build", b.parse().unwrap());
+    }
+    let s = tls_stream(LOOP, h.tls, &h.fp).await.unwrap();
+    tokio_tungstenite::client_async(req, s)
+        .await
+        .map(|(ws, _)| ws)
+}
+
+/// Does the hub end this link within a few seconds?
+async fn closes(mut ws: Wss) -> bool {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while let Some(Ok(m)) = ws.next().await {
+            if m.is_close() {
+                return;
+            }
+        }
+    })
+    .await
+    .is_ok()
+}
+
+async fn paired_phone(h: &Hub) -> String {
+    let code = open_pairing(h).await;
+    let r = pair(h, LOOP, &code).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    format!("Bearer {}", r.json()["token"].as_str().unwrap())
+}
+
+async fn versions(h: &Hub) -> Value {
+    let r = adm(h, "GET", "/api/versions").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    r.json()
+}
+
+fn part<'a>(v: &'a Value, role: &str) -> &'a Value {
+    v["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["role"] == role)
+        .unwrap_or_else(|| panic!("no {role} in {v}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn by_default_no_build_is_refused() {
+    let (h, key) = start_signed("builds-default").await;
+    let phone = paired_phone(&h).await;
+    let token = pair_display(&h).await;
+
+    // no session, no versions
+    let r = plain(LOOP, h.plain, "GET", "/api/versions", &[], None).await;
+    assert_eq!(r.status, 401);
+    let r = plain(
+        LOOP,
+        h.plain,
+        "POST",
+        "/api/versions/min",
+        &[],
+        Some(&json!({"release": 1})),
+    )
+    .await;
+    assert_eq!(r.status, 401);
+    assert_eq!(h.app.min_release(), 0);
+
+    // an unsigned phone and screen are served as before
+    let _ws = socket(&h, "/ingest", ("Authorization", &phone), None)
+        .await
+        .expect("phone connects");
+    assert_eq!(screen(&h, "/kiosk", &token, None).await.status, 200);
+    let st = screen(&h, "/api/display/status", &token, None).await;
+    assert_eq!(st.json()["state"], "paired");
+    // the hub's build is on every answer of the TLS listener, and on none of the plain port
+    let own = key.envelope("hub", std::env::consts::ARCH, 2).encode();
+    assert_eq!(st.header("x-rppg-build"), Some(own.as_str()));
+    let r = screen(&h, "/no-such-path", &token, None).await;
+    assert_eq!(r.header("x-rppg-build"), Some(own.as_str()));
+    let v = versions(&h).await;
+    assert!(
+        adm(&h, "GET", "/health")
+            .await
+            .header("x-rppg-build")
+            .is_none()
+    );
+
+    assert_eq!(v["min_release"], 0);
+    assert_eq!(v["parts"][0]["role"], "hub");
+    assert_eq!(v["parts"][0]["verdict"], "valid");
+    assert_eq!(v["parts"][0]["release"], 2);
+    for role in ["phone", "display"] {
+        let p = part(&v, role);
+        assert_eq!(p["verdict"], "missing", "{p}");
+        assert_eq!(p["online"], true);
+        assert_eq!(p["below_min"], false);
+        assert!(p["commit"].is_null());
+    }
+    assert_eq!(part(&v, "phone")["id"], "d1");
+    assert_eq!(part(&v, "display")["id"], "k1");
+    assert_eq!(part(&v, "management")["name"], "Browser");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_minimum_only_goes_up_and_not_past_the_hub() {
+    let (h, key) = start_signed("builds-min").await;
+    // a hub whose own build is not signed cannot require signed builds
+    let mut unsigned = key.envelope("hub", std::env::consts::ARCH, 2);
+    unsigned.sig.clear();
+    h.app.builds.trust(key.public(), &unsigned);
+    let r = set_min(&h, 1).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("not signed"), "{}", r.body);
+
+    h.app.builds.trust(
+        key.public(),
+        &key.envelope("hub", std::env::consts::ARCH, 2),
+    );
+    assert_eq!(set_min(&h, 3).await.status, 409, "past the hub's release");
+    assert_eq!(set_min(&h, 0).await.status, 409);
+    assert_eq!(set_min(&h, 1).await.status, 200);
+    assert_eq!(set_min(&h, 1).await.status, 409, "not upwards");
+    assert_eq!(set_min(&h, 2).await.status, 200);
+    assert_eq!(set_min(&h, 1).await.status, 409, "downwards");
+    assert_eq!(versions(&h).await["min_release"], 2);
+    // stored in the database; the console may lower it
+    let db = Devices::open(&h.dir.join("rppg.sqlite")).unwrap();
+    assert_eq!(db.min_release(), 2);
+    db.set_min_release(0).unwrap();
+    assert_eq!(h.app.min_release(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_old_or_unsigned_phone_and_screen_are_refused() {
+    let (h, key) = start_signed("builds-refuse").await;
+    let phone = paired_phone(&h).await;
+    let token = pair_display(&h).await;
+    let auth = ("Authorization", phone.as_str());
+    let cookie = ("Cookie", token.as_str());
+
+    // links opened before the minimum is raised are closed by it
+    let open_phone = socket(&h, "/ingest", auth, None).await.unwrap();
+    let open_screen = socket(&h, "/picture", cookie, Some(&screen_build(&key, 1)))
+        .await
+        .unwrap();
+    assert_eq!(set_min(&h, 2).await.status, 200);
+    assert!(closes(open_phone).await, "the phone's link stays open");
+    assert!(closes(open_screen).await, "the screen's picture stays open");
+
+    let forged = TestKey::new();
+    let old = phone_build(&key, 1);
+    let other = phone_build(&forged, 9);
+    // a screen's card on a phone is the wrong role
+    let wrong_role = screen_build(&key, 2);
+    for build in [None, Some(&old), Some(&other), Some(&wrong_role)] {
+        let e = socket(&h, "/ingest", auth, build.map(String::as_str))
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(refused_with(e), 426, "{build:?}");
+    }
+    let new = phone_build(&key, 2);
+    let ws = socket(&h, "/ingest", auth, Some(&new))
+        .await
+        .expect("a current phone connects");
+    let v = versions(&h).await;
+    let p = part(&v, "phone");
+    assert_eq!(
+        (p["verdict"].as_str(), p["release"].as_u64()),
+        (Some("valid"), Some(2))
+    );
+    assert_eq!(p["below_min"], false);
+    drop(ws);
+    // tools on the hub's own plain port are exempt
+    let req = format!("ws://127.0.0.1:{}/ingest", h.plain)
+        .into_client_request()
+        .unwrap();
+    let s = TcpStream::connect((LOOP, h.plain)).await.unwrap();
+    assert!(tokio_tungstenite::client_async(req, s).await.is_ok());
+
+    for build in [None, Some(screen_build(&key, 1))] {
+        let build = build.as_deref();
+        let r = screen(&h, "/kiosk", &token, build).await;
+        assert_eq!(r.status, 426);
+        assert!(r.body.contains("too old for the hub"), "{}", r.body);
+        let r = screen(&h, "/api/broker", &token, build).await;
+        assert_eq!(r.status, 426);
+        assert_eq!(r.json(), json!({"error": "outdated", "min_release": 2}));
+        let r = screen(&h, "/api/display/status", &token, build).await;
+        assert_eq!(r.status, 200);
+        assert_eq!(r.json(), json!({"state": "outdated", "min_release": 2}));
+        let e = socket(&h, "/picture", cookie, build)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(refused_with(e), 426);
+    }
+    assert_eq!(part(&versions(&h).await, "display")["below_min"], true);
+
+    let new = screen_build(&key, 2);
+    assert_eq!(screen(&h, "/kiosk", &token, Some(&new)).await.status, 200);
+    assert_eq!(
+        screen(&h, "/api/broker", &token, Some(&new)).await.status,
+        200
+    );
+    let st = screen(&h, "/api/display/status", &token, Some(&new)).await;
+    assert_eq!(st.json()["state"], "paired");
+    assert!(socket(&h, "/picture", cookie, Some(&new)).await.is_ok());
+
+    // Management is never refused, only shown
+    let app_session = login_cookie(LOOP, h.plain, "admin", "correct horse").await;
+    let both = format!("{app_session}; {token}");
+    let mine = key.envelope("management", "x86_64", 1).encode();
+    let r = screen(&h, "/kiosk", &both, Some(&mine)).await;
+    assert_eq!(r.status, 200);
+    let v = versions(&h).await;
+    assert!(
+        v["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "Management app" && p["below_min"] == true),
+        "{v}"
     );
 }

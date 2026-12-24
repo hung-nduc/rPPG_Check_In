@@ -1,6 +1,6 @@
 [package]
 name = "rppg-hub"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
@@ -17,6 +17,7 @@ jpeg-encoder = "0.7.1"
 mdns-sd = "0.23.1"
 pbkdf2 = "0.13"
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
+rppg-build-info = { path = "../build-info" }
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring", "pem"] }
 rumqttc = "0.25.1"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
@@ -38,7 +39,11 @@ zune-jpeg = "0.5.17"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
+[build-dependencies]
+rppg-build-info = { path = "../build-info", default-features = false }
+
 [dev-dependencies]
+rppg-build-info = { path = "../build-info", features = ["testing"] }
 rumqttd = "0.20.0"
 tokio-rustls = "0.26.6"
 tokio-tungstenite = "0.30.0"

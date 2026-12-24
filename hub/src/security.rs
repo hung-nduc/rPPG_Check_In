@@ -277,9 +277,35 @@ impl Devices {
                 revoked INTEGER NOT NULL DEFAULT 0
             );",
         )?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )?;
         // the displays (kiosk screens) have a table of their own: a display token is not a phone token
         crate::display::prepare(&db)?;
         Ok(Self { db: Mutex::new(db) })
+    }
+
+    /// The oldest release still accepted (docs/PROTOCOL.md section 16); 0 when never set.
+    pub fn min_release(&self) -> u32 {
+        self.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'min_release'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    }
+
+    pub fn set_min_release(&self, release: u32) -> Result<()> {
+        self.db.lock().unwrap().execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('min_release', ?1)",
+            params![release.to_string()],
+        )?;
+        Ok(())
     }
 
     pub fn add(&self, name: &str, model: &str, token: &str, now_ms: i64) -> Result<i64> {

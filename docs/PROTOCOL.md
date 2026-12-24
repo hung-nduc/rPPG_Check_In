@@ -720,7 +720,7 @@ except where the table says loopback.
 
 | Endpoint | Who may call it |
 | --- | --- |
-| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/shell.js`, `/live.js`, `/record.js`, `/devices.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
+| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/shell.js`, `/live.js`, `/record.js`, `/devices.js`, `/versions.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
 | `/kiosk` | Display, Management; anyone else is redirected (307) to `/display-setup` |
 | `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | local (an unpaired Display sets itself up): loopback, or the TLS port; 403 from other addresses on the plain port |
 | `GET /api/display/status` | local, or Management; 401 otherwise |
@@ -730,6 +730,7 @@ except where the table says loopback.
 | `/live`, `/record`, `/devices`, `/settings`, `/diagnostics`, `/display-preview` (the Display screen in a frame); the older `/admin`, `/experiments`, `/compare`, `/signal`, `/system` redirect (307) to them | Management |
 | `GET /api/devices`, `DELETE /api/devices/<id>` | Management |
 | `GET`, `POST`, `DELETE /api/tech-pin` | Management |
+| `GET /api/versions`, `POST /api/versions/min` (section 16) | Management |
 | `POST /api/pair/open`, `/api/pair/close`, `/api/pair/kiosk` | Management |
 | `GET /api/pair` | anyone: `open`, `kiosk`, `expires_ms`, `short_fp`; plus `code` for Management, and for a paired Display while pairing is open and `kiosk` is true |
 | `GET /api/pair/qr.svg` | Management; a paired Display (local, token) only while pairing is open and `kiosk` is true; otherwise 401 |
@@ -993,5 +994,88 @@ serves it nothing special; it is an ordinary Management client on the TLS port.
   to `wss://<host>:8443/picture`, and `/mqtt` to `wss://<host>:9443`. It rewrites `ws_url` in the
   `/api/broker` answer to `ws://127.0.0.1:<port>/mqtt`, so the pages are unchanged. Only
   loopback peers with `Host: 127.0.0.1:<port>` and the cookie `rppg_app=<run secret>` (set by a
-  one-time start URL) are served; `GET /__app` answers `{"app":true,...}`.
+  one-time start URL) are served; `GET /__app` answers `{"app":true,...}` with the hub's build
+  (16.5). The proxy also sends the app's `X-Rppg-Build` (16.2).
 - **Address refresh.** Connections dial the stored address. A background lookup every 60 s (one 3 s browse of `_rppg._tcp`), and one after a failed connection (at most every 5 s, the request retried once), takes `addr`, `port`, `http` and `wss` from the service whose TXT `id` is the pinned id and stores them in the app's file; other ids are ignored, and the pin still decides on every connection. Not done for a hub on this machine (loopback).
+
+## 16. Build cards **(proposed)**
+
+Every part says what it was built from, in a small card signed on the laptop. The hub lists the
+parts in Management and can refuse phones and Displays built before a chosen release.
+
+### 16.1 Card
+
+Made by `node tools/stamp.mjs [role-arch ...]` before a build (default: `hub-x86_64`,
+`display-x86_64`, `management-x86_64`, `phone-any`). The card is one line of JSON text:
+
+```json
+{"v":1,"role":"hub","arch":"x86_64","version":"0.2.0","commit":"<40 hex>","dirty":false,"built_ms":1798110000000,"proto":1,"release":1}
+```
+
+- `role`: `hub`, `display`, `management` or `phone`. `arch`: `x86_64`, `aarch64` or `any` (the
+  phone: `any`).
+- `proto`: number of the wire protocol. `release`: rollback number, raised by hand when older
+  builds must no longer be accepted.
+- `release`, `proto` and `version` live in one file, `release.json` at the repository root.
+- `dirty`: any uncommitted change to tracked files, or untracked files, under the paths that role
+  is built from. They are listed once, in `build-info/sources.json`, for `stamp.mjs` and for the
+  builds (files that builds write themselves, under `gen/`, do not count).
+- Signature: Ed25519 over the bytes `rppg-build-card-v1\n` + the card text (the exact bytes,
+  never serialised again).
+- File (git-ignored): `build-card/<role>-<arch>.json` = `{"card":"<card text>","sig":"<base64,
+  standard, padded>"}`.
+- Private key: the file named by `RPPG_BUILD_KEY`, default `<home>/.rppg/build-key.pem` (PKCS#8
+  PEM, Ed25519). Never printed, copied, committed or sent to the kiosk. `stamp.mjs` without it, or
+  with a key that does not match the public one: an error, nothing written.
+- Public key: `build-info/build-key.pub.pem` (committed).
+- A build without a card file, or (when git is available at build time) whose card is for another
+  commit than `HEAD` or has a `dirty` that differs from the tree now, embeds an **unsigned** card (`sig` empty) with what is known (commit
+  `unknown` without git) and prints a build warning. A build never fails for lack of a card.
+- `test-vectors/build-card.json`: a card and header signed with a throwaway key, for tests.
+
+### 16.2 Envelope: header `X-Rppg-Build`
+
+base64url without padding of the JSON
+`{"card":"<card text>","sig":"<base64 or empty>","os":"Debian 13","arch":"x86_64"}`; at most 2048
+characters. `os` and `arch` are read at run time and are **not** signed.
+
+- Phone: on the `/ingest` WebSocket handshake request.
+- Display and Management apps: the local proxy (15.9) adds it to every request to the hub,
+  `/picture` included (not to the broker), and removes any such header coming from the page.
+- Hub: on every response of the TLS listener.
+
+### 16.3 Verdict
+
+`valid` (the signature holds, the role is the expected one, the card's `arch` is `any` or equals
+the reported `arch`), `missing` (no envelope, or an empty `sig`), otherwise `wrong`.
+
+### 16.4 Hub
+
+- Keeps in memory the newest envelope per role and device id (`d…`, `k…`), Management by session,
+  with the time last seen.
+- `GET /api/versions` (Management): `{"min_release":0,"parts":[{"role","id","name","os","arch",
+  "version","commit","dirty","built_ms","proto","release","verdict","last_seen_ms","online",
+  "below_min"}]}`, the hub first. The card's fields are `null` where no card was sent. A
+  Management session without an envelope is named `Browser`.
+- `POST /api/versions/min {"release":N}` (Management): only upwards and at most the hub's own
+  release, and only if the hub's own card is `valid`; otherwise 409 with `{"error":...}`. Stored
+  in the hub's database. Default 0: nothing is refused.
+- `rppg-hub --data <dir> --min-release N`: sets it, also downwards, at the hub's console, then
+  exits. A running hub follows at once.
+- With a minimum above 0, a phone on `/ingest` or a paired Display (its `/kiosk`, `/api/broker`,
+  `/picture`, `/api/display/status`) whose card is not `valid` or whose release is below the
+  minimum is refused: HTTP 426 `{"error":"outdated","min_release":N}`; `/kiosk` answers 426 with
+  a plain page, "This screen's app is too old for the hub. Ask the staff to update it.";
+  `/api/display/status` answers 200 `{"state":"outdated","min_release":N}`. `/ingest` from
+  loopback on the plain port (simulators, tools) is exempt. Management is never refused (it is the
+  way to repair things), only shown.
+- An open `/ingest` link or `/picture` socket is checked again every 1.5 s and closed when the
+  minimum has passed it.
+
+### 16.5 A hub that went back, seen by the apps
+
+The local proxy checks the hub's header, keeps the highest `valid` release seen for that pinned
+hub in the app's `hub.json` (`highest_release`), and reports in `GET /__app`:
+`"hub_build":{"verdict","version","commit","release","highest_release","rolled_back"}` (`null`
+before the hub has answered). `rolled_back`: a highest release is known and the hub now shows a
+lower one, or no valid card. A warning only (the Versions card of the Devices page shows it).

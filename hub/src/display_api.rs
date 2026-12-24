@@ -19,7 +19,7 @@ use crate::display::{self, Attempt, Poll};
 use crate::security::{self, Access, Via};
 use crate::shown::is_loopback;
 use crate::tls::{hub_id, lan_ipv4, short_fp};
-use crate::{App, Level, now_ns};
+use crate::{App, Level, now_ns, versions};
 
 fn now_ms() -> i64 {
     now_ns() / 1_000_000
@@ -55,6 +55,9 @@ pub async fn kiosk_page(
     if may(&app, addr, via, &headers, Access::Display) {
         // A Management session viewing the screen on its own gets a way back (the page shows the
         // link only outside the preview frame); a paired Display never does.
+        if let (_, Some(_)) = versions::gate_display(&app, &headers) {
+            return versions::outdated_page();
+        }
         let page = if may(&app, addr, via, &headers, Access::Admin) {
             include_str!("../web/kiosk.html").replacen("data-mgmt=\"0\"", "data-mgmt=\"1\"", 1)
         } else {
@@ -252,6 +255,9 @@ async fn status(
     if loopback {
         if let Some((id, name, pending)) = app.sec.display_for(&headers) {
             cfg.devices.display_touch(id, now);
+            if let (_, Some(min)) = versions::gate_display(&app, &headers) {
+                return reply(cookies, json!({"state": "outdated", "min_release": min}));
+            }
             return reply(
                 cookies,
                 json!({"state": "paired", "id": display::label(id), "name": name,

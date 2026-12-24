@@ -24,6 +24,7 @@ pub mod study;
 pub mod sysload;
 pub mod techpin;
 pub mod tls;
+pub mod versions;
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -121,6 +122,8 @@ pub struct App {
     pub sos: AtomicBool,
     /// Pairing, sessions, paired devices (docs/PROTOCOL.md section 15).
     pub sec: security::Security,
+    /// Build cards of the parts of the system (docs/PROTOCOL.md section 16).
+    pub builds: versions::Builds,
     /// Hubs the mDNS browser has seen (for the Display's setup page; empty with `--no-mdns`).
     pub hubs: discovery::SeenHubs,
     log_tx: mpsc::Sender<LogLine>,
@@ -169,6 +172,7 @@ impl App {
             buzzer_status: Mutex::new("none"),
             sos: AtomicBool::new(false),
             sec: security::Security::default(),
+            builds: versions::Builds::default(),
             hubs: discovery::SeenHubs::default(),
             log_tx,
             log_rx: Mutex::new(Some(log_rx)),
@@ -405,6 +409,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             get(|| async { asset("text/javascript", include_str!("../web/live.js")) }),
         )
         .route(
+            "/versions.js",
+            get(|| async { asset("text/javascript", include_str!("../web/versions.js")) }),
+        )
+        .route(
             "/plans.js",
             get(|| async { asset("text/javascript", include_str!("../web/plans.js")) }),
         )
@@ -432,6 +440,10 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
         )
         .merge(api::routes())
         .layer(axum::Extension(via))
+        .layer(axum::middleware::from_fn_with_state(
+            (app.clone(), via),
+            versions::layer,
+        ))
         .with_state(app)
 }
 

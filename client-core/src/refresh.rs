@@ -140,6 +140,7 @@ mod tests {
             fingerprint: "f7ed46fc".repeat(8),
             http_port: 8080,
             wss_port: 9443,
+            highest_release: 0,
         }
     }
 
