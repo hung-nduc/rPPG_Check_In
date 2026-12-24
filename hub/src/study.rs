@@ -109,7 +109,7 @@ pub fn default_steps() -> Vec<Step> {
 
 /// Neutral Vietnamese passage for the movement check: plain facts, nothing to laugh or react
 /// at, about 30 s read aloud at a calm pace. It is the first of the texts in `hub/web/reading.js`,
-/// from which the Experiments page sends a different one for each attempt.
+/// from which the Record page sends a different one for each attempt.
 pub const READ_VI: &str = "Hà Nội có bốn mùa rõ rệt. Mùa xuân thường có mưa phùn nhẹ và độ ẩm \
 cao. ↻ Mùa hè trời nắng và nóng, đôi khi có mưa rào vào buổi chiều. Mùa thu trời trong và có gió \
 nhẹ. ↻ Mùa đông lạnh và khô, ban đêm nhiệt độ xuống thấp. Vào mùa này, nhiều người mặc áo ấm khi \

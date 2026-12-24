@@ -231,7 +231,7 @@ ls -l /dev/rppg-esp32
 | `events.csv` | marks: connected, lost, new segment (with the reason), samples lost |
 
 The **kiosk** shows nothing new: a volunteer watching a second heart rate may react to it, and
-the Display login cannot read `rppg/ref/#` anyway. Admin and Experiments pages show the finger
+the Display login cannot read `rppg/ref/#` anyway. Live and Record pages show the finger
 rate and whether the sensor is connected, as they already expect.
 
 **On unplug:** status goes `offline` within 3 s, a warning is logged, recording of the camera

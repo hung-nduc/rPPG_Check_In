@@ -1,4 +1,4 @@
-// The study plans of the Experiments page (docs/EXPERIMENTS.md, "Plans"). Only pure functions live
+// The study plans of the Record page (docs/EXPERIMENTS.md, "Plans"). Only pure functions live
 // here, so `node --test hub/web/plans.test.mjs` can check them.
 import { STUDY_STEPS } from "./common.js";
 import { nextPassage, PASSAGES, rate } from "./reading.js";

@@ -19,7 +19,7 @@ Four services, and who may use what:
 | --- | --- | --- |
 | **Hub** | Processing, saving, managing: receives frames, computes heart rate, stores sessions, pairs phones, serves the pages and the API | The kiosk PC. During development: the laptop |
 | **Display** | The kiosk screen: the **Display app** (`display-app/`, Tauri, full screen; step 9 below) showing the Hub's `/kiosk` page, with no keyboard, so no login; it is **paired** once with a code (below) and then proves itself with a token that the app keeps in its data folder | The kiosk PC (the Hub is on the same machine and the app reaches it at `127.0.0.1`), or any machine on the network that can reach the Hub's TLS port. During development: a browser on the laptop |
-| **Management** | Staff's browser pages (`/admin`, `/experiments`, `/signal`, `/system`, `/display-preview`): sessions, settings, pairing, devices, the technician PIN | A laptop, in the **Management app** (`management-app/`, pinned TLS; step 8 below) or, as an unencrypted fallback, a browser on `http://<hub>:8080`. Logs in with a user name and password. During development: the same laptop as the Hub |
+| **Management** | Staff's browser pages (`/live`, `/record`, `/devices`, `/settings`, `/diagnostics`, `/display-preview`): sessions, settings, pairing, devices, the technician PIN | A laptop, in the **Management app** (`management-app/`, pinned TLS; step 8 below) or, as an unencrypted fallback, a browser on `http://<hub>:8080`. Logs in with a user name and password. During development: the same laptop as the Hub |
 | **Phone camera** | Sends frames and its own readings | Pairs by the QR shown by Management (or by Display when Management ticks "Also show on the kiosk screen") |
 
 **The setup procedure** (the design, in this order, each step needs the one before):
@@ -33,14 +33,14 @@ Four services, and who may use what:
 3. **Management adds the Display.** The Display app starts on its own hub choice (a first boot
    lands there), the person picks the Hub from the list the app found by mDNS (the Hub on the
    same machine is marked "This machine"), compares the fingerprint the app shows with the one
-   in Management's System page and confirms, which pins the Hub's certificate in the app. The
-   screen then shows a one-time 6-digit code and the Hub's fingerprint. In Management, System,
+   in Management's Devices page and confirms, which pins the Hub's certificate in the app. The
+   screen then shows a one-time 6-digit code and the Hub's fingerprint. In Management, Devices,
    Displays, Add a display: type the code, check that the fingerprint on the screen is the one
    Management shows, approve.
-4. **Management adds the Camera.** System, Paired phones, Pair a phone (the first time it asks for a technician PIN, entered twice): the phone scans the QR.
+4. **Management adds the Camera.** Devices, Phone, Pair another phone (the first time it asks for a technician PIN, entered twice): the phone scans the QR.
 
 Management manages the Display (list, return to setup, remove) and the Camera (list, unlock,
-remove) from the System page; neither of them pairs itself.
+remove) from the Devices page; neither of them pairs itself.
 
 | | Display (paired) | Display (not paired) | Management | Phone | Anyone on the network |
 | --- | --- | --- | --- | --- | --- |
@@ -50,7 +50,7 @@ remove) from the System page; neither of them pairs itself.
 | Kiosk page `/kiosk` | yes | no, sent to `/display-setup` | yes | no | no, sent to `/display-setup` |
 | Heart rate and status (MQTT) | read only, `display` login | no | read and write, `admin` login | `phone` login: send its own readings, read commands | no |
 | Camera picture `/picture` | yes, only a Display on the Hub's machine (loopback); a Display on another machine gets the face points and "no video" | no | on this machine; elsewhere only while the preview is on | no | only while the preview is on |
-| Pairing QR and code | only while pairing is open and Management ticked "Also show on the kiosk screen" | no | always, on the System page | scans it | no |
+| Pairing QR and code | only while pairing is open and Management ticked "Also show on the kiosk screen" | no | always, on the Devices page | scans it | no |
 | Devices, displays, technician PIN, open and close pairing, settings, studies | no (it can only leave its own pairing) | no | yes | no | no |
 | `/ingest` frames | no | no | no | yes (token) | no |
 | Connection to the Hub | **Display app: TLS pinned to the approved certificate** (the Hub on the same machine through `127.0.0.1:8443`, another Hub over the network); the only plain hop is inside the app, between its webview and its own loopback proxy | the same, to the one hub chosen | **Management app: TLS pinned to the approved certificate, nothing in clear**; browser fallback: plain HTTP and ws | TLS pinned by the QR (8443, 8883) | none |
@@ -86,7 +86,7 @@ anything on the internet (the system has no port forwarding and no cloud service
    finds. Nobody types IP addresses, and moving the hub from the laptop to the kiosk needs no
    change on the phone. mDNS has no authentication, so it is only a way to *find* candidates
    (T2 is handled by step 3).
-2. **Pairing from the System page.** Staff open pairing for two minutes from the System page,
+2. **Pairing from the Devices page.** Staff open pairing for two minutes from the Devices page,
    which then shows a QR code with the hub's address, a one-time 6-digit code and the
    **fingerprint of the hub's certificate**; staff hold the laptop up to the phone. The kiosk
    screen shows the same QR only if staff tick "Also show on the kiosk screen" (off for every new
@@ -101,7 +101,7 @@ anything on the internet (the system has no port forwarding and no cloud service
    hub (T2), since a fake hub cannot present a certificate with the right fingerprint.
 4. **A token per phone.** Pairing gives the phone a random 256-bit token; `/ingest` refuses any
    connection without a valid one (T3). The hub stores only a hash of each token, lists paired
-   phones on the System page and can revoke one (T5).
+   phones on the Devices page and can revoke one (T5).
 5. **A user name and password for Management, on every request** (T4), and passwords on every
    MQTT login. The hub keeps only a salted PBKDF2-HMAC-SHA256 hash (`admin.json`, the same
    scheme as the technician PIN); a first-start password is shown once on the console and an
@@ -188,7 +188,7 @@ anything on the internet (the system has no port forwarding and no cloud service
    at `https://127.0.0.1:8443` is marked "This machine" and is reached through `127.0.0.1`, so the
    loopback rules (the camera picture) still apply to it; (b) the fingerprint step: the app shows
    the certificate's first 8 hex characters large and the person compares them with Management's
-   System page, then confirms (the highlighted choice is "go back", so a stray A approves
+   Devices page, then confirms (the highlighted choice is "go back", so a stray A approves
    nothing); the pin is stored; (c) the Hub's own `/display-setup?hub=self` page, loaded through
    the proxy, shows the 6-digit code and Management approves it as in step 7; (d) `/kiosk`,
    with its MQTT over the proxy to the broker's TLS WebSocket (9443). Any pin mismatch, later,
@@ -214,13 +214,13 @@ anything on the internet (the system has no port forwarding and no cloud service
 | The Management app is a prototype installer: unsigned (Windows SmartScreen warns), no auto-update, Windows only. The pin lives in a file in the user's profile (`hub.json`), so anyone who can write that file can pin another hub | A course project with one laptop; the file holds no secret, and the first-run comparison is repeated by Change hub | Signed installer from a code-signing certificate, updates through the hospital's software management, the pin in a protected store or enrolled by IT |
 | Paired phones share one MQTT login (`phone`), so revoking a phone closes its frame link but not its MQTT access | Per-device broker logins need the hub to rewrite Mosquitto's password file and reload it | Per-device MQTT logins, or MQTT through the hub |
 | Code-only pairing (no QR) trusts the first certificate it sees, checked only by comparing 8 characters by eye | It is the fallback for a phone without a working camera | Use the QR code |
-| While pairing is open, anyone who can see the System page's QR (or the kiosk's, if staff turned it on) for two minutes can pair | The QR is on the admin's own screen by default; the kiosk display is opt-in and ends with the window | A PIN entered on the laptop as a second factor |
+| While pairing is open, anyone who can see the Devices page's QR (or the kiosk's, if staff turned it on) for two minutes can pair | The QR is on the admin's own screen by default; the kiosk display is opt-in and ends with the window | A PIN entered on the laptop as a second factor |
 | The ESP32 finger sensor uses a password over plain MQTT | Its TLS stack is small and it is on hold | MQTT over TLS on the ESP32 |
 | The PIN hash is on the phone, so someone who can read the app's storage (a rooted phone, a backup, a USB debugging session) can try PINs offline against it; 4 to 8 digits fall in seconds to hours | A fixed kiosk phone with no one trusted to be near its USB port; PBKDF2 slows each guess but cannot save a short PIN. Reading app storage already needs access that also allows pairing data and the token to be read | Use a longer PIN (8 digits is about 10^8 guesses), keep USB debugging off, and pin the app |
 | Until the broker's topic rules are installed, every MQTT login can publish and subscribe anywhere, so the shared `phone` login could publish `rppg/ctrl/#` (for example `unlock_s`) and the `display` login is read-only only by convention. The dev broker (rumqttd 0.20) has logins but no topic rules | Mosquitto's rules are written (`kiosk/mosquitto/rppg.acl`) but installing them changes the kiosk's broker, which needs the owner's OK | Install the ACL file and test that `phone` is refused on `rppg/ctrl/#` |
 | The display token is a file on the kiosk's disk (`display-token` in the Display app's data folder, `~kiosk/.local/share/vn.hust.rppg.display/`, mode 600), so anyone who can read that user's files can copy it and use it: from the Hub's own machine, or over the TLS port from anywhere, read the heart rate, the `display` MQTT login, the face points and, from loopback, the camera picture and, while shown on the kiosk, the pairing QR. A local process that is not that user cannot | The kiosk has no keyboard, so the token must be stored; local and physical access to the kiosk PC is out of scope. The token is not bound to the machine, and Management can remove it | Keep the folder private (the app does), full-disk encryption, and remove a display whose screen was taken |
 | Anyone with the controller can hold B for 5 seconds and send the kiosk back to the setup page; the pairing is gone and a person with Management must pair it again (the screen shows only its code, nothing else). A visitor cannot pair it to anything else without the Management password. The controller is a stand-in for a touchscreen, which has no hidden gesture | A demo needs a way back to setup without a keyboard | Real kiosk: a touchscreen with a staff-only gesture, or no on-device way back and use Remove in Management |
-| An unpaired screen on the Hub's machine, or any host on the network over the Hub's TLS port, can ask for display pairing and gets a code (not data); 4 requests wait at most, each lasts 5 minutes, so a host on the Wi-Fi can push a real screen's request out of the list by asking repeatedly | The code is not a secret to a person at that screen; approving still needs the Management password and the person sees the asker's address | A button on the System page that opens display pairing for two minutes, as for phones |
+| An unpaired screen on the Hub's machine, or any host on the network over the Hub's TLS port, can ask for display pairing and gets a code (not data); 4 requests wait at most, each lasts 5 minutes, so a host on the Wi-Fi can push a real screen's request out of the list by asking repeatedly | The code is not a secret to a person at that screen; approving still needs the Management password and the person sees the asker's address | A button on the Devices page that opens display pairing for two minutes, as for phones |
 | mDNS announcements are not authenticated, so a rogue device can appear in the Display app's hub list | The list only names candidates: the person compares the certificate fingerprint with Management's before the app pins anything, and a hub whose announced id differs from its certificate is refused | None needed |
 | The Display app's pairing page and the kiosk page reach the app's loopback proxy over plain HTTP; any local process that can read the app's process memory or the loopback traffic of the kiosk user could see them | The proxy accepts only loopback peers that carry a random per-run secret in a cookie, so other programs cannot use it; the machine itself is trusted (as in step 8) | Run the app in a sandbox of its own user |
 | The Display app keeps working with the Hub's certificate that was pinned: a Hub reinstalled with a new certificate shows the mismatch warning until a technician returns the screen to setup and compares the new fingerprint | This is the intended safe failure | None needed |

@@ -70,32 +70,46 @@ size of its own.
 
 For staff at a laptop, reading many numbers at once. Dense and calm; the same on every tab.
 
-**Shell** (`management.css`, built by `shellHeader()` in `common.js`): a fixed 48 px header with
-the hub's name, the navigation (Session, Experiments, Compare, Signal, System, Display preview; the
+**Shell** (`management.css`, built by `openPage()` in `shell.js`): a fixed 48 px header with
+the hub's name, the navigation (Live, Record, Devices, Settings, Diagnostics; the
 active item is marked by colour and an underline, never by weight, so nothing shifts when you
-switch tabs), the link state and "Log out". Below it one content column, `--content-max` 1280 px
-with 24 px padding, a 12-column grid with 16 px gaps. A page is `header.shell` + `main.page`, with
+switch tabs) and "Log out". Under it a 48 px status bar, also on every page: Hub, Phone, Finger
+sensor and Kiosk screen, each a dot with a word and a link to that device, amber or red when it
+needs attention; during a recording also the step, the time left, Pause and Stop. Below it one
+content column, `--content-max` 1280 px with 24 px padding, a 12-column grid with 16 px gaps. A page is `header.shell` + `main.page`, with
 an `h1.page-title` first. The scrollbar gutter is always present, so the width never changes
 between pages.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--fs-small` | 12 px | labels, notes, table captions, card headings (upper case) |
-| `--fs-body` | 14 px | everything else, on every page |
+| `--fs-small` | 12 px | labels, notes, table captions |
+| `--fs-body` | 14 px | everything else, on every page; card headings in semibold |
 | `--fs-title` | 20 px | page title, a state word ("Running") |
 | `--fs-stat` | 32 px | one big reading (`.big`) |
 | `--ctl-h` | 32 px | height of every input, select and button |
 
-Components: **cards** (`section`, `--surface`, 16 px padding, 10 px radius, `h2` = small caps
-label), **tables** (6 x 10 px cells, a `--line` rule under each row, numbers right-aligned),
+Components: **cards** (`section`, `--surface`, 16 px padding, 10 px radius, `h2` in
+sentence case), **tables** (6 x 10 px cells, a `--line` rule under each row, numbers right-aligned),
 **forms** (`label` above the control, 12 px muted), **buttons** (grey; `primary` blue; `danger`
 red; `good` green), **charts** (`.chart`, height set per card, series colours `--s1..3`).
+
+**One place per thing.** Live is for looking, Record for making recordings (all kinds, one Start),
+Devices for everything about one device including pairing, Settings for what is set once,
+Diagnostics for finding faults. Do not show a control in two places; link to its place instead.
+The two exceptions are the master sound switch and the exposure lock, which are also where they
+are needed.
+
+**How controls act.** A switch or a button acts at once and shows what the device reports. A list
+or a typed setting waits in the Save bar (`SaveBar`), which names the changes and offers Discard.
+What cannot be undone asks first (`ask()`), with a button that says what it does. Settings that
+would change a recording are locked while one runs, with a notice that says why. A missing
+condition is shown next to the button that fixes it, never as a greyed-out button alone.
 
 - Do put new content in cards inside `main.page`; use `.w3` ... `.w12` for widths.
 - Do reuse a class from `management.css` before writing a page rule.
 - Do not set `font-size`, `padding` or `max-width` on `body`, `main`, `h1`, `section`, `input` or
   `button` in a page. Do not scale or zoom a page. Do not link to `/kiosk` from Management: use
-  "Display preview", which frames the screen at 1024 x 768 scaled to fit.
+  `/display-preview`, which frames the screen at 1024 x 768 scaled to fit.
 
 ## 3. Display (1024 x 768 screen, controller)
 
@@ -150,8 +164,8 @@ thumb-sized targets.
 ## 5. Adding or changing a screen
 
 1. Pick the device. Management page: copy the markup of an existing page
-   (`header.shell#shell`, `main.page`, `h1.page-title`, cards), call `connectBroker()` or
-   `shellHeader()` from `common.js`, add it to `PAGES` in `common.js` and a route in
+   (`header.shell#shell`, `main.page`, `h1.page-title`, cards), start with
+   `const page = await openPage()` from `shell.js`, add it to `PAGES` there and a route in
    `hub/src/lib.rs` under the admin pages.
 2. Use tokens and shared classes. Page rules only lay out the page's own content.
 3. Look at it at 1280 x 800 (Management) or 1024 x 768 (Display) next to the other pages: the

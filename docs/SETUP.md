@@ -69,12 +69,11 @@ once on the console (user `admin`); to set or reset it stop the hub and run
 twice). The kiosk page needs no login but a paired display: the first time you open
 <http://127.0.0.1:8080/kiosk> in a browser on this machine you land on `/display-setup`; choose
 "This machine" (arrow keys and Enter, or a game controller, or a click), then type the code it
-shows into Management, System, Displays, Add a display, and approve (PROTOCOL 15.8). Your
+shows into Management, Devices, Kiosk screen, Add a screen, and approve (PROTOCOL 15.8). Your
 Management session also opens `/kiosk` directly.
 
-Pages: <http://127.0.0.1:8080/kiosk> and <http://127.0.0.1:8080/admin> (sessions, settings,
-live charts), <http://127.0.0.1:8080/signal> and <http://127.0.0.1:8080/system>
-(diagnostics; `/diagnostics` still works).
+Pages: <http://127.0.0.1:8080/kiosk> and <http://127.0.0.1:8080/live>, the first of
+the Management pages (Live, Record, Devices, Settings, Diagnostics; the old addresses lead there).
 
 ### Over the Wi-Fi AP (hub still on the laptop)
 
@@ -93,12 +92,12 @@ Nothing here changes the kiosk or the hEX.
    `cd hub; cargo run --release -- --listen 0.0.0.0:8080`.
 4. On the phone: hub address `<laptop>` in the app, then Connect. `adb reverse` is not needed;
    adb over Wi-Fi still works for installs and logs.
-5. Check from the phone's browser: `http://<laptop>:8080/health` answers `ok`; the Session page
+5. Check from the phone's browser: `http://<laptop>:8080/health` answers `ok`; the Diagnostics page
    on the laptop shows the phone's health within a few seconds.
 6. Expected: `/kiosk` opened on the laptop, once the laptop's browser is paired as a display (or
    while you are logged in to Management), shows the camera picture (it counts as the kiosk
    while the hub runs there). The same page opened from any other device shows only the face points,
-   unless the preview on the System page is on (PROTOCOL section 11).
+   unless the preview on the Diagnostics page is on (PROTOCOL section 11).
 
 The clocks need nothing extra: the time pings measure the phone-to-laptop offset over Wi-Fi as
 they did over USB (PROTOCOL section 5).

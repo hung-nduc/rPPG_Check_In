@@ -1,5 +1,5 @@
 //! Display pairing routes (docs/PROTOCOL.md 15.8): the kiosk screen sets itself up from
-//! `/display-setup`, Management approves it from the System page, and from then on the screen's
+//! `/display-setup`, Management approves it from the Devices page, and from then on the screen's
 //! `rppg_display` cookie opens the kiosk page and what it needs.
 
 use std::net::SocketAddr;

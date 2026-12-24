@@ -1,7 +1,7 @@
 # rPPG Management app
 
 A Windows desktop app (Tauri 2) for the **Management** service of the check-in system: the hub's
-pages (`/system`, `/admin`, `/signal`, `/experiments`) in a window whose connection to the hub is
+pages (`/live`, `/record`, `/devices`, `/settings`, `/diagnostics`) in a window whose connection to the hub is
 **TLS pinned to the hub's certificate**. Nothing Management sends crosses the Wi-Fi in clear.
 Design and threat model: `docs/SECURITY.md` (step 8), wire details: `docs/PROTOCOL.md` 15.9.
 
@@ -45,7 +45,7 @@ The icon is drawn by `tools/make_icon.py` (Pillow):
    console log, "hub id"). Equal: press "They match". Different: Back. If a hub's announced id does
    not match its certificate the app refuses it.
 4. The app stores `{name, host, port, fingerprint}` in `%APPDATA%\vn.hust.rppg.management\hub.json`
-   and opens `/system`; log in with the Management user name and password.
+   and opens the Live page; log in with the Management user name and password.
 
 From then on a different certificate at that address is refused with a full-screen warning and no
 "continue anyway". If the hub's identity was reset on purpose (its `tls` folder deleted), use

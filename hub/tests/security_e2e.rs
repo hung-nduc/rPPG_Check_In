@@ -621,6 +621,11 @@ async fn loopback_without_a_session_is_refused() {
     let h = start("loopback", false).await;
     let p = h.plain;
     for page in [
+        "/live",
+        "/record",
+        "/devices",
+        "/settings",
+        "/diagnostics",
         "/system",
         "/admin",
         "/signal",
@@ -652,7 +657,7 @@ async fn loopback_without_a_session_is_refused() {
     }
     // the same with a session
     assert_eq!(
-        plain(LOOP, p, "GET", "/system", &[("Cookie", &h.cookie)], None)
+        plain(LOOP, p, "GET", "/devices", &[("Cookie", &h.cookie)], None)
             .await
             .status,
         200
@@ -677,6 +682,9 @@ async fn loopback_without_a_session_is_refused() {
         "/compare.js",
         "/plans.js",
         "/reading.js",
+        "/shell.js",
+        "/live.js",
+        "/record.js",
         "/common.js",
         "/mqtt-lite.js",
         "/base.css",
@@ -748,14 +756,14 @@ async fn login_needs_the_right_user_and_password() {
     }
     let session = cookie.split(';').next().unwrap().to_string();
     let c = [("Cookie", session.as_str())];
-    assert_eq!(plain(LOOP, p, "GET", "/system", &c, None).await.status, 200);
+    assert_eq!(plain(LOOP, p, "GET", "/devices", &c, None).await.status, 200);
     let b = plain(LOOP, p, "GET", "/api/broker", &c, None).await.json();
     assert_eq!(b["user"], "admin", "Management gets the admin MQTT login");
     assert!(b["ws_url"].as_str().unwrap().ends_with(":9001"));
     // logout ends it
     plain(LOOP, p, "POST", "/api/logout", &c, None).await;
     assert!(matches!(
-        plain(LOOP, p, "GET", "/system", &c, None).await.status,
+        plain(LOOP, p, "GET", "/devices", &c, None).await.status,
         303 | 307
     ));
     assert_eq!(
@@ -797,11 +805,11 @@ async fn management_works_over_tls() {
     let session = cookie.split(';').next().unwrap().to_string();
     // every Management page and API over TLS
     for path in [
-        "/admin",
-        "/experiments",
-        "/compare",
-        "/signal",
-        "/system",
+        "/live",
+        "/record",
+        "/devices",
+        "/settings",
+        "/diagnostics",
         "/display-preview",
         "/common.js",
         "/base.css",
@@ -1174,11 +1182,11 @@ async fn display_preview_page_styles_and_the_way_back() {
     }
     // the pages of the navigation use the shell; none links to /kiosk
     for path in [
-        "/admin",
-        "/experiments",
-        "/compare",
-        "/signal",
-        "/system",
+        "/live",
+        "/record",
+        "/devices",
+        "/settings",
+        "/diagnostics",
         "/display-preview",
     ] {
         let b = adm(&h, "GET", path).await.body;
@@ -1188,8 +1196,20 @@ async fn display_preview_page_styles_and_the_way_back() {
         );
         assert!(!b.contains("href=\"/kiosk\""), "{path} links to /kiosk");
     }
-    let js = plain(LOOP, p, "GET", "/common.js", &[], None).await.body;
-    assert!(js.contains("\"/display-preview\"") && !js.contains("[\"Kiosk\""));
+    let js = plain(LOOP, p, "GET", "/shell.js", &[], None).await.body;
+    assert!(js.contains("\"/diagnostics\"") && !js.contains("\"/kiosk\""));
+    // addresses from before the pages were rearranged still lead somewhere
+    for (old, new) in [
+        ("/admin", "/live"),
+        ("/experiments", "/record"),
+        ("/compare", "/record?kind=quick"),
+        ("/signal", "/diagnostics"),
+        ("/system", "/devices"),
+    ] {
+        let r = adm(&h, "GET", old).await;
+        assert_eq!(r.status, 307, "{old}");
+        assert_eq!(r.header("location"), Some(new), "{old}");
+    }
     let login = plain(LOOP, p, "GET", "/login", &[], None).await.body;
     assert!(login.contains("/base.css") && login.contains("/management.css"));
 }

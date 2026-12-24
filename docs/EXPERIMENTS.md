@@ -28,8 +28,8 @@ A and B stay.
 
 ## Plans
 
-The hub's Experiments page (`/experiments`) has a **Plan** menu: "Full study, 8:00" (experiment B),
-"No lamp, 6:00" (the same without the lamp-off step) and "Basic, 2:30" (tap, then 2:00 still, in
+The hub's Record page (`/record`) offers "Full study", 8:00 (experiment B), and under "Own plan"
+a **Plan** menu: "No lamp, 6:00" (the same without the lamp-off step) and "Basic, 2:30" (tap, then 2:00 still, in
 room light). "Edit plan" makes a copy to change; saved plans stay in that browser.
 
 Choose the plan before the first volunteer and use the same one for all of them: results from
@@ -62,7 +62,7 @@ results go to separate files.
 **Pass, before any volunteer comes:** mean absolute error 5 bpm or less and a usable reading in at
 least 80 % of windows. If it fails, fix the signal before doing B.
 
-Run A on the hub's Compare page (`/compare`): it runs one such run and shows both heart rates live.
+Run A as "Quick comparison" on the hub's Record page (`/record`): it shows both heart rates live.
 Any one steady light will do (lamp, phone flash or room light only). Choose it in "Light used", which
 is recorded with the run. Runs under different light are compared as separate groups.
 

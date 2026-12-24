@@ -131,7 +131,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         locked = on
         lockButton.visibility = if (on) View.VISIBLE else View.GONE
         if (!on) lockHint.visibility = View.GONE
-        hint.text = if (on) "Settings are locked. A technician unlocks them from the hub's System page." else HINT_OPEN
+        hint.text = if (on) "Settings are locked. A technician unlocks them from the hub's Devices page." else HINT_OPEN
     }
 
     /** A short message under the lock icon; it fades out by itself. */

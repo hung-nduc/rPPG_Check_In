@@ -1,5 +1,5 @@
-// The Compare page's logic (docs/EXPERIMENTS.md section A). Only pure functions live here, so
-// `node --test hub/web/compare.test.mjs` can check them.
+// The logic of the quick comparison on the Record page (docs/EXPERIMENTS.md section A). Only pure
+// functions live here, so `node --test hub/web/compare.test.mjs` can check them.
 
 /** A value older than this is not shown or sampled (hub/src/study.rs HR_MAX_AGE_MS, REF_MAX_AGE_MS). */
 export const MAX_AGE_MS = 3000;

@@ -15,7 +15,7 @@ development plan's table and need an explicit yes or no.
 | --- | --- | --- |
 | Frames | `ws://<hub>:8080/ingest` (USB baseline: `adb reverse tcp:8080 tcp:8080`, then `ws://127.0.0.1:8080/ingest`) | Binary frame messages, phone to hub; text time pings both ways |
 | MQTT | `<hub>:1883` (MQTT 3.1.1), browsers on `ws://<hub>:9001` | Commands, results, health, finger sensor, status, logs |
-| Web | `http://<hub>:8080/` | Kiosk page `/kiosk`, admin page `/admin`, diagnostics pages **(proposed)**: `/signal` (signal quality, SNR, method and window) and `/system` (devices, models, tests, camera, network; today's `/diagnostics`), session downloads |
+| Web | `http://<hub>:8080/` | Kiosk page `/kiosk`; Management pages `/live`, `/record`, `/devices`, `/settings`, `/diagnostics`, session downloads |
 | Secure port | `https://<hub>:8443/` and `wss://<hub>:8443/` **(proposed)** | The same routes over TLS with the hub's own certificate, pinned by the phone at pairing and by the Management app (section 15); `/api/pair` only here |
 | Discovery | mDNS `_rppg._tcp.local.` **(proposed)** | The hub announces itself; section 15 |
 | Camera picture | `ws://<hub>:8080/picture` **(proposed)** | Hub to web pages only: the kiosk's camera zone and the laptop preview, under the rule of section 11 |
@@ -250,7 +250,7 @@ a command, as before.
 | `detector` | The same path as the app's GPU/NPU button and the config `detector`: `value` is any config value; the choice is saved on the phone; if it fails to start the phone falls back to `"gpu"`. Refused while a benchmark runs. |
 | `bench` | Starts the in-app benchmark (docs/SETUP.md "NPU test") on live camera frames, as `--es bench 1` does over adb. `frames` (1 to 120, default 60) is how many camera frames it collects first. Face detection and frame sending pause until it ends (about a minute per backend). Refused while one is running. |
 | `rotation` | **(proposed)** The app's screen orientation: `"landscape"` (default), `"portrait"`, `"reverse_landscape"`, `"reverse_portrait"` or `"auto"` (follows the phone's sensor). Saved on the phone, the same as the app's Rotation button. Frames stay upright as the screen shows them, so in portrait `width` and `height` swap (480 × 640). |
-| `torch` | **(proposed)** The phone's flash LED as a steady light: `on` true or false. Switched from the Session page or the app's Flash button; the kiosk only shows its state (from health). Only where the active camera has a flash (the back camera on the S23); otherwise the ack is `ok:false`, "no flash on this camera". Not saved: the app starts with it off, and it goes off when the camera is switched. If the exposure is locked, the phone unlocks it and locks it again 1 s after the light changes, so the new brightness is not clipped, and logs `torch on`/`torch off` on `rppg/log`. |
+| `torch` | **(proposed)** The phone's flash LED as a steady light: `on` true or false. Switched from the Devices page or the app's Flash button; the kiosk only shows its state (from health). Only where the active camera has a flash (the back camera on the S23); otherwise the ack is `ok:false`, "no flash on this camera". Not saved: the app starts with it off, and it goes off when the camera is switched. If the exposure is locked, the phone unlocks it and locks it again 1 s after the light changes, so the new brightness is not clipped, and logs `torch on`/`torch off` on `rppg/log`. |
 | `unlock_s` | **(proposed)** No `cmd` field. The settings lock of section 15.7: `{"unlock_s":300}` unlocks the app's Setup and Heart rate screens for that many seconds (a whole number, capped at 3600); `{"unlock_s":0}` locks now. Acked as `unlock_s`; on a phone that is not paired it does nothing (`ok` true, "not paired"). Not to be confused with `lock` and `unlock`, which are the camera's exposure lock. |
 | `standalone` | **(proposed)** `on` true forces standalone mode (section 12) until a `standalone` with `on` false, or the app's own switch, ends it. |
 
@@ -321,6 +321,8 @@ longer change it, so the live value equals a replay of the session (docs/SIGNAL.
 Counts are since the session started (or since the hub started, outside a session). `late`
 counts frames received more than 500 ms after capture. Delay is t3 − t0 on the hub clock over
 the last second. **(proposed)** `preview` (bool): the laptop camera preview is on (section 11).
+`session` (string or null): the open session, of a study or started by `rppg/ctrl/session`;
+`session_since` (integer or null): when the hub first saw it open, within a second of its start.
 
 ### `rppg/phone/health`
 
@@ -492,7 +494,7 @@ copy of the frames).
   time switches it off.
 - While it is on, `rppg/hub/stats` carries `"preview": true`, and every management page shows a
   red "Camera visible on laptop" badge.
-- The admin and diagnostics pages never show the picture except through this preview.
+- The Management pages never show the picture except through this preview.
 
 **Messages.** For every frame forwarded, the hub sends a text message, then, if this connection
 may see the picture and the frame carries one (L1, L2), a binary message with the JPEG bytes.
@@ -545,7 +547,7 @@ Vietnamese passage of about 30 s read aloud (plain facts, nothing to laugh at) w
 marks for the head turns. A step in `steps` may carry its own `read`.
 
 There are six such texts (`PASSAGES` in `hub/web/reading.js`). The default, `READ_VI` in
-`hub/src/study.rs`, is the first. The Experiments page gives each volunteer code another one at
+`hub/src/study.rs`, is the first. The Record page gives each volunteer code another one at
 every attempt, sends it as `read` and records its name as `volunteer.read_text`. The movement step
 is not scored, so different texts do not affect the scores.
 
@@ -618,7 +620,7 @@ while the SOS alarm is active (sounding or muted).
 
 ## 15. Discovery, pairing and TLS **(proposed)**
 
-Why and the threat model: docs/SECURITY.md. In short: mDNS finds the hub, a QR code on the System page
+Why and the threat model: docs/SECURITY.md. In short: mDNS finds the hub, a QR code on the Devices page
 (and on the kiosk screen only if the admin asks) carries the hub's certificate fingerprint and a one-time code, and from then on the phone
 talks TLS only to the hub whose certificate matches.
 
@@ -657,7 +659,7 @@ only finds candidates; the pinned fingerprint decides.
    it answers 409 `{"error":"set a technician PIN first"}` and opens nothing. `GET /api/pair` returns `{"open":bool,"kiosk":bool,"expires_ms":...,"short_fp":...}`
    (and `code` only to an admin, or to Display, 15.5, while `kiosk` is true). `rppg/hub/stats` carries `"pairing": true` while open
    and `"pairing_kiosk": true` while the kiosk is asked to show the QR.
-2. **Show.** While open, the System page shows the QR from `GET /api/pair/qr.svg` (admin, or
+2. **Show.** While open, the Devices page shows the QR from `GET /api/pair/qr.svg` (admin, or
    Display while `kiosk` is true; 404 when closed), the 6-digit code and `short_fp`. The kiosk page shows them only
    after `POST /api/pair/kiosk?on=1` (admin; `on=0` hides them again; every new window starts
    off, and closing or expiry ends it). Reason: the phone is mounted under the kiosk screen and
@@ -713,14 +715,14 @@ except where the table says loopback.
 
 | Endpoint | Who may call it |
 | --- | --- |
-| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
+| `/`, `/display-setup`, `/display-nav.js`, `/common.js`, `/shell.js`, `/live.js`, `/record.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/login`, `/health` | anyone (static, no data) |
 | `/kiosk` | Display, Management; anyone else is redirected (307) to `/display-setup` |
 | `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | local (an unpaired Display sets itself up): loopback, or the TLS port; 403 from other addresses on the plain port |
 | `GET /api/display/status` | local, or Management; 401 otherwise |
 | `POST /api/display/leave` | Display (paired); also Management, which has nothing to leave |
 | `GET /api/displays`, `POST /api/displays/lookup`, `POST /api/displays/approve`, `POST /api/displays/<id>/setup`, `DELETE /api/displays/<id>`, `DELETE /api/displays` | Management |
 | `POST /api/login`, `POST /api/logout` | anyone (login is rate limited per address) |
-| `/admin`, `/experiments`, `/signal`, `/system`, `/display-preview` (the Display screen in a frame) | Management |
+| `/live`, `/record`, `/devices`, `/settings`, `/diagnostics`, `/display-preview` (the Display screen in a frame); the older `/admin`, `/experiments`, `/compare`, `/signal`, `/system` redirect (307) to them | Management |
 | `GET /api/devices`, `DELETE /api/devices/<id>` | Management |
 | `GET`, `POST`, `DELETE /api/tech-pin` | Management |
 | `POST /api/pair/open`, `/api/pair/close`, `/api/pair/kiosk` | Management |
@@ -762,15 +764,15 @@ in on), and the table is repeated as a comment at the top of that file.
 A phone that is paired shows only the Camera screen: no navigation bar or rail, so Setup and
 Heart rate cannot be reached, and Back does nothing. A small lock icon sits in a corner of the
 Camera screen. A phone that is not paired is never locked, because it has to be set up and
-paired first. A fresh pairing therefore starts locked; unlock it from the System page.
+paired first. A fresh pairing therefore starts locked; unlock it from the Devices page.
 
 **Unlocking.**
 
 - *From the hub:* `{"unlock_s":300}` on `rppg/ctrl/phone` (section 8) unlocks for that many
-  seconds, at most 3600; `{"unlock_s":0}` locks at once. The System page sends it with the admin
+  seconds, at most 3600; `{"unlock_s":0}` locks at once. The Devices page sends it with the admin
   MQTT login; the broker's access rules should let only `admin` and `hub` publish on
   `rppg/ctrl/#`, so the paired phones' shared `phone` login cannot unlock itself (written in
-  `kiosk/mosquitto/rppg.acl`, not installed yet). The System page's "Unlock phone settings for 5 min" and "Lock now" buttons send it.
+  `kiosk/mosquitto/rppg.acl`, not installed yet). The Devices page's "Unlock phone settings for 5 min" and "Lock now" buttons send it.
   While unlocked, the Setup screen shows a "Lock now" button; at the end of the time, or when
   locked, a phone on Setup or Heart rate goes back to the Camera screen (leaving Heart rate ends
   its forced standalone mode as usual). The unlock is not saved: restarting the app locks it.
@@ -778,12 +780,12 @@ paired first. A fresh pairing therefore starts locked; unlock it from the System
   from the 2nd second so the technician sees it is working; letting go early cancels. A PIN pad
   (4 to 8 digits) opens; the right PIN unlocks for 5 minutes. The check is on the phone, so it
   works with the hub down. With no PIN stored the pad says "No technician PIN set. Unlock from
-  the System page."
+  the Devices page."
 - *A PIN always exists (normal path):* pairing cannot be opened without a technician PIN (15.4:
   409), the pairing answer carries the hash, and `DELETE /api/tech-pin` answers 409 while any
   phone is paired (not removed); changing the PIN stays allowed and reaches the phones on the
   retained topic. So a paired phone normally has a PIN and can always be unlocked on the spot.
-  The System page asks for the PIN (twice) when "Pair a phone" is pressed and none is set.
+  The Devices page asks for the PIN (twice) when "Pair a phone" is pressed and none is set.
 - *Recovery when the hub is lost (fallback, for a phone without a PIN: paired before this rule,
   or the PIN never arrived):* with no PIN stored and the hub unreachable (neither the frame
   nor the control link connected, counted from the app start if it never connected) for 2 minutes
@@ -848,8 +850,8 @@ Management adds the Display, Management adds the Camera.
    again replaces this screen's earlier request. For a hub on another machine: **501** "not built"
    (see below); an unknown id: 404.
 4. **Show.** The screen shows the code in large type and the short fingerprint, and says: "Enter
-   this code in Management: System, Displays, Add a display, and check the fingerprint matches."
-5. **Management.** The System page's Displays card: "Add a display" opens a field for the code;
+   this code in Management: Devices, Kiosk screen, Add a screen, and check the fingerprint matches."
+5. **Management.** The Devices page, Kiosk screen: "Add a screen" opens a field for the code;
    `POST /api/displays/lookup {"code":"483920"}` (Management) answers
    `{"name":"Display on plutoniumhost","address":"127.0.0.1 (this machine)","requested_ms":...,
    "expires_ms":...,"short_fp":"3fa2 c1d0"}` so the person can compare the fingerprint with the
@@ -929,7 +931,7 @@ like the Management app (15.9); docs/SECURITY.md step 9 has the reasoning. Flow:
 2. **Fingerprint.** The app connects to the chosen hub's TLS port, takes the leaf certificate (an
    announced `id` that is not its first 8 hex characters is refused), and shows the first 8 hex
    characters large (`f7ed 46fc`) and all 64 in groups of 4. The person compares with Management's
-   System page and chooses "They match" (the highlighted choice is the safe one, "go back").
+   Devices page and chooses "They match" (the highlighted choice is the safe one, "go back").
    The app connects once more pinned to that exact certificate, stores
    `{name, host, addr, port, fingerprint, http_port, wss_port}` as `hub.json` in its data folder
    (`~/.local/share/vn.hust.rppg.display/` on Linux) and forgets any token of a previous hub.
@@ -968,8 +970,8 @@ for such a display reads `<ip> (over TLS)` and its name `Display at <ip>`.
 connection to the hub is only TLS pinned to the hub's certificate (docs/SECURITY.md). The hub
 serves it nothing special; it is an ordinary Management client on the TLS port.
 
-- **Hub side.** The 8443 listener serves the same routes as 8080 (login, `/admin`, `/experiments`,
-  `/signal`, `/system`, the APIs, `/picture`; `tests/security_e2e.rs`, `management_works_over_tls`).
+- **Hub side.** The 8443 listener serves the same routes as 8080 (login, the Management pages,
+   the APIs, `/picture`; `tests/security_e2e.rs`, `management_works_over_tls`).
   The cookie `rppg_session` has no `Secure` flag, so it works on both ports. The broker adds
   `listener 9443` (protocol websockets, the hub's certificate and key, `kiosk/mosquitto/`), announced
   as TXT `wss=9443` and as `wss_port` of `GET /api/broker`.

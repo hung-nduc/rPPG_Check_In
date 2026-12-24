@@ -121,7 +121,7 @@ class PinPad(context: Context, private val host: PinHost, private val close: () 
         ok.isEnabled = usable && entered.length >= TechPin.MIN_DIGITS
         message.setTextColor(if (usable && note.isEmpty()) Palette.MUTED else Palette.SOFT_RED)
         message.text = when (st) {
-            is PinPadState.NoPin -> "No technician PIN set. Unlock from the System page." +
+            is PinPadState.NoPin -> "No technician PIN set. Unlock from the Devices page." +
                 if (st.waitHint) " If the hub stays unreachable for 2 minutes, holding again lets you forget it." else ""
             is PinPadState.Blocked -> "Too many wrong PINs. Try again in ${PinText.wait(st.ms)}."
             is PinPadState.Ready -> when {

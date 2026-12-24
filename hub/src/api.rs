@@ -5,7 +5,7 @@
 //!
 //! | Endpoint | Access |
 //! | --- | --- |
-//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
+//! | `/`, `/login`, `/display-setup`, `/display-nav.js`, `/compare.js`, `/plans.js`, `/reading.js`, `/record.js`, `/live.js`, `/shell.js`, `/common.js`, `/base.css`, `/management.css`, `/display.css`, `/mqtt-lite.js`, `/health`, `/api/login`, `/api/logout` | `Open` |
 //! | `/kiosk` | `Display` (a Management session counts); without it a redirect to `/display-setup` |
 //! | `GET /api/pair` (open, kiosk, expires, short_fp) | `Open`; the `code` field only with `PairingDisplay` |
 //! | `GET /api/pair/qr.svg` | `PairingDisplay`: admin, or a paired Display while pairing is shown on the kiosk |
@@ -14,7 +14,7 @@
 //! | `GET /api/display/status` | this machine, the TLS port, or an admin session |
 //! | `POST /api/display/leave` | `Display` |
 //! | `GET /api/displays`, `POST /api/displays/lookup`, `/approve`, `/{id}/setup`, `DELETE /api/displays/{id}`, `DELETE /api/displays` (all) | `Admin` |
-//! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/admin`, `/experiments`, `/compare`, `/signal`, `/system`, `/display-preview` | `Admin` |
+//! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/live`, `/record`, `/devices`, `/settings`, `/diagnostics`, `/display-preview` (and the older page addresses, which redirect) | `Admin` |
 //! | `POST /api/pair` | the phone, with the pairing code, on the TLS port only |
 //! | `/ingest` | paired phone token; loopback on the plain port (fake phone, tests) |
 //! | `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (PROTOCOL 11); a Display on another machine gets points only |
