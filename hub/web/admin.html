@@ -169,6 +169,15 @@
             <label class="check"
               ><input type="checkbox" id="phone_hr" />Computed on the phone too</label
             >
+            <label class="check"
+              ><input type="checkbox" id="track" />Track the heart rate between windows</label
+            >
+            <small>Steadier; may lag a little when the heart rate changes fast.</small>
+            <label class="check"
+              ><input type="checkbox" id="agree" />Mark weak when areas or methods disagree</label
+            >
+            <small>Weak unless POS and CHROM, and two face areas, give about the same rate.</small>
+            <small>Both work on the hub only. A recording keeps what it started with.</small>
             <label
               >Shown on the kiosk
               <select id="kiosk_source">
@@ -346,6 +355,16 @@
             <td></td>
             <td id="p_level"></td>
           </tr>
+          <tr>
+            <th>Tracking</th>
+            <td id="h_track"></td>
+            <td></td>
+          </tr>
+          <tr>
+            <th>Agreement check</th>
+            <td id="h_agree"></td>
+            <td></td>
+          </tr>
         </table>
       </section>
 
@@ -420,6 +439,10 @@
       mqtt.subscribe("rppg/hub/hr", (_, text) => {
         const hr = JSON.parse(text);
         lastHr = hr;
+        // From the hub itself, so a hub without these steps shows as such.
+        const onOff = (v) => (v == null ? "not supported by this hub" : v ? "on" : "off");
+        $("h_track").textContent = onOff(hr.track);
+        $("h_agree").textContent = onOff(hr.agree_check);
         const shown = hr.bpm != null && hr.quality !== "weak";
         $("bpm").textContent = shown ? fmt(hr.bpm) : "--";
         const [c, label] = Q[hr.quality] || Q.weak;
@@ -536,6 +559,8 @@
         $("model_sel").value = model;
         $("level").value = String(c.level ?? 1);
         $("phone_hr").checked = c.phone_hr === true;
+        $("track").checked = c.track === true;
+        $("agree").checked = c.agree === true;
         $("kiosk_source").value = c.kiosk_source ?? "hub";
         $("hub_share").value = String(Math.round((c.hub_share ?? 0.5) * 100));
         showDetector();
@@ -550,7 +575,7 @@
         showDetector();
         dirty();
       };
-      for (const id of ["level", "phone_hr", "kiosk_source"]) $(id).onchange = dirty;
+      for (const id of ["level", "phone_hr", "track", "agree", "kiosk_source"]) $(id).onchange = dirty;
       $("hub_share").oninput = dirty;
       $("shareReset").onclick = () => {
         $("hub_share").value = "50";
@@ -595,6 +620,8 @@
           detector,
           level: Number($("level").value),
           phone_hr: $("phone_hr").checked,
+          track: $("track").checked,
+          agree: $("agree").checked,
           kiosk_source: $("kiosk_source").value,
           hub_share: Number($("hub_share").value) / 100,
         });

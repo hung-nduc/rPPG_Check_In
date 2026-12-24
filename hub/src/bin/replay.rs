@@ -1,13 +1,14 @@
 //! Re-run stored master sessions at other settings (development plan, replay sweeps).
 //!
-//!   replay <session folder>... --settings base,q70,q50,l2,l3,fps15 [--algo pos] [--out data/results/replay]
+//!   replay <session folder>... --settings base,q70,q50,l2,l3,fps15 [--algo pos] [--track] [--agree]
+//!       [--out data/results/replay]
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::Parser;
 use rppg_hub::replay::{Setting, replay};
-use rppg_hub::signal::Algo;
+use rppg_hub::signal::{Algo, Options};
 
 #[derive(Parser)]
 #[command(version, about = "Re-run stored masters at other settings")]
@@ -20,6 +21,12 @@ struct Args {
     settings: String,
     #[arg(long, default_value = "pos")]
     algo: String,
+    /// Follow the heart rate between windows (docs/SIGNAL.md)
+    #[arg(long)]
+    track: bool,
+    /// Mark a window weak when the other method or the regions disagree
+    #[arg(long)]
+    agree: bool,
     #[arg(long, default_value = "data/results/replay")]
     out: PathBuf,
 }
@@ -32,9 +39,14 @@ fn main() -> anyhow::Result<()> {
         .split(',')
         .map(|s| Setting::parse(s.trim()))
         .collect::<anyhow::Result<_>>()?;
+    let options = Options {
+        algo,
+        track: args.track,
+        agree: args.agree,
+    };
     for session in &args.sessions {
         let started = Instant::now();
-        let results = replay(session, &settings, algo, &args.out)?;
+        let results = replay(session, &settings, options, &args.out)?;
         println!(
             "{} ({:.1} s)",
             session.display(),
@@ -48,7 +60,7 @@ fn main() -> anyhow::Result<()> {
             let good = o
                 .estimates
                 .iter()
-                .filter(|e| rppg_hub::signal::quality(e.result.snr_db) == "good")
+                .filter(|e| e.result.quality() == "good")
                 .count();
             println!(
                 "  {:<16} {:>7} {:>10.0} {:>8} {:>8} {:>7}  {}",

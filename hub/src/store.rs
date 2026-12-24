@@ -506,7 +506,15 @@ pub fn spawn(
                     }
                     _ => None,
                 };
+                let settings = match &msg {
+                    StoreMsg::Start { config, .. } => {
+                        Some(crate::signal::Options::from_config(config))
+                    }
+                    _ => None,
+                };
+                let was_open = store.current().is_some();
                 let result = store.handle(msg);
+                let accepted = result.is_ok();
                 *log_app.session.lock().unwrap() = store.current().map(str::to_string);
                 match result {
                     Ok(()) => {
@@ -518,7 +526,10 @@ pub fn spawn(
                 }
                 if let Some(l) = &live {
                     if started && store.current().is_some() {
-                        let _ = l.send(crate::live::LiveMsg::Reset);
+                        let fixed = settings.filter(|_| accepted);
+                        let _ = l.send(crate::live::LiveMsg::Reset(fixed));
+                    } else if was_open && store.current().is_none() {
+                        let _ = l.send(crate::live::LiveMsg::End);
                     }
                     if let Some(m) = to_live {
                         let _ = l.send(m);
@@ -783,5 +794,36 @@ mod tests {
         assert_eq!(s.current(), Some("A2"));
         drop(s);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The live chain is told what a session records with, and when it ends; config.json
+    /// shows the same settings.
+    #[tokio::test]
+    async fn live_gets_the_settings_a_session_started_with() {
+        use crate::live::LiveMsg;
+        let root = temp_root("checks");
+        let (live, got) = std_mpsc::channel();
+        let store = spawn(root.clone(), crate::App::new(4), Some(live)).unwrap();
+        let start = |config: Value| StoreMsg::Start {
+            session: "S1".into(),
+            condition: None,
+            config,
+            t_ms: 1,
+        };
+        let next = || got.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        store.send(start(json!({"track": true}))).unwrap();
+        match next() {
+            LiveMsg::Reset(Some(o)) => assert_eq!((o.track, o.agree), (true, false)),
+            _ => panic!("expected the start"),
+        }
+        // A refused start (the name exists) does not change them.
+        store.send(start(json!({"agree": true}))).unwrap();
+        assert!(matches!(next(), LiveMsg::Reset(None)));
+        store.send(StoreMsg::Stop { t_ms: 2 }).unwrap();
+        assert!(matches!(next(), LiveMsg::End));
+        let config = fs::read_to_string(root.join("sessions/S1/config.json")).unwrap();
+        assert!(config.contains("\"track\": true") && !config.contains("agree"));
+        // The store thread still has the database open, which Windows will not delete.
+        let _ = fs::remove_dir_all(root);
     }
 }

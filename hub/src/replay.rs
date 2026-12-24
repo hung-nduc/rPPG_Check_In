@@ -17,7 +17,7 @@ use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
 use crate::proto::{self, Frame};
 use crate::regions::{self, Rgb};
-use crate::signal::{self, Algo, RegionMeans};
+use crate::signal::{self, Options, RegionMeans};
 
 pub const L2_MARGIN: usize = 8;
 
@@ -208,6 +208,7 @@ fn frame_at(setting: &Setting, f: &Frame, sizes: &[usize]) -> Result<FrameResult
 
 pub struct Outcome {
     pub setting: Setting,
+    pub options: Options,
     pub estimates: Vec<signal::Estimate>,
     pub frames: usize,
     pub mean_bytes: f64,
@@ -215,7 +216,8 @@ pub struct Outcome {
 }
 
 /// Runs one setting over a master.
-pub fn run_setting(master: &[Stored], setting: &Setting, algo: Algo) -> Outcome {
+pub fn run_setting(master: &[Stored], setting: &Setting, opt: impl Into<Options>) -> Outcome {
+    let opt = opt.into();
     let (names, sizes): (Vec<String>, Vec<usize>) = regions::region_sizes().into_iter().unzip();
     let mut t = Vec::new();
     let mut cols: Vec<Vec<[f64; 3]>> = vec![vec![]; names.len()];
@@ -245,10 +247,11 @@ pub fn run_setting(master: &[Stored], setting: &Setting, algo: Algo) -> Outcome 
         .zip(cols)
         .map(|(n, c)| (n, order.iter().map(|&i| c[i]).collect()))
         .collect();
-    let (_, estimates) = signal::run(&t_sorted, &means, algo);
+    let (_, estimates) = signal::run(&t_sorted, &means, opt);
     let frames = t.len();
     Outcome {
         setting: setting.clone(),
+        options: opt,
         estimates,
         frames,
         mean_bytes: bytes as f64 / frames.max(1) as f64,
@@ -256,17 +259,29 @@ pub fn run_setting(master: &[Stored], setting: &Setting, algo: Algo) -> Outcome 
     }
 }
 
-pub fn estimates_csv(estimates: &[signal::Estimate]) -> String {
-    let mut s = String::from("t_end_ms,bpm,snr_db,quality,regions,weights\n");
-    let opt = |v: Option<f64>| v.map_or(String::new(), |x| format!("{x}"));
+fn opt_cell(v: Option<f64>) -> String {
+    v.map_or(String::new(), |x| format!("{x}"))
+}
+
+/// The columns `raw_bpm` and `agree` are there only when `opt` has that step on.
+pub fn estimates_csv(estimates: &[signal::Estimate], opt: impl Into<Options>) -> String {
+    let opt = opt.into();
+    let mut s = String::from("t_end_ms,bpm,snr_db,quality,regions,weights");
+    if opt.track {
+        s += ",raw_bpm";
+    }
+    if opt.agree {
+        s += ",agree";
+    }
+    s += "\n";
     for e in estimates {
         let r = &e.result;
         s += &format!(
-            "{},{},{},{},{},{}\n",
+            "{},{},{},{},{},{}",
             e.t_end_ms,
-            opt(r.bpm),
-            opt(r.snr_db),
-            signal::quality(r.snr_db),
+            opt_cell(r.bpm),
+            opt_cell(r.snr_db),
+            r.quality(),
             r.regions.join("+"),
             r.weights
                 .iter()
@@ -274,17 +289,25 @@ pub fn estimates_csv(estimates: &[signal::Estimate]) -> String {
                 .collect::<Vec<_>>()
                 .join("+"),
         );
+        if opt.track {
+            s += &format!(",{}", opt_cell(r.raw_bpm));
+        }
+        if opt.agree {
+            s += &format!(",{}", r.agree.map_or(String::new(), |a| a.to_string()));
+        }
+        s += "\n";
     }
     s
 }
 
-/// Replays a session at every setting, in parallel; writes `<out>/<setting>/<session>.csv`.
+/// Replays a session at every setting, in parallel; writes [`write_outcome`]'s files.
 pub fn replay(
     session: &Path,
     settings: &[Setting],
-    algo: Algo,
+    opt: impl Into<Options>,
     out: &Path,
 ) -> Result<Vec<(Outcome, PathBuf)>> {
+    let opt = opt.into();
     let master = read_master(session)?;
     let name = session
         .file_name()
@@ -294,7 +317,7 @@ pub fn replay(
     let outcomes: Vec<Outcome> = std::thread::scope(|scope| {
         let handles: Vec<_> = settings
             .iter()
-            .map(|s| scope.spawn(|| run_setting(&master, s, algo)))
+            .map(|s| scope.spawn(|| run_setting(&master, s, opt)))
             .collect();
         handles
             .into_iter()
@@ -309,18 +332,28 @@ pub fn replay(
     Ok(written)
 }
 
-/// Writes one setting's estimates to `<out>/<setting>/<session>.csv` and returns the path.
+/// Writes one setting's estimates to `<out>/<setting>/<session>.csv` and returns the path. With
+/// optional steps on, the folder is `<setting>_track`, `_agree` or `_track_agree`, so the result
+/// without them is not overwritten.
 pub fn write_outcome(o: &Outcome, session_name: &str, out: &Path) -> Result<PathBuf> {
-    let dir = out.join(&o.setting.name);
+    let mut folder = o.setting.name.clone();
+    if o.options.track {
+        folder += "_track";
+    }
+    if o.options.agree {
+        folder += "_agree";
+    }
+    let dir = out.join(folder);
     fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{session_name}.csv"));
-    fs::write(&path, estimates_csv(&o.estimates))?;
+    fs::write(&path, estimates_csv(&o.estimates, o.options))?;
     Ok(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::signal::Algo;
 
     #[test]
     fn settings_parse() {
@@ -342,6 +375,29 @@ mod tests {
             (92, 42, 209, 159)
         );
         assert_eq!(crop_box(&[(3, 3), (635, 475)], 640, 480), (0, 0, 640, 480));
+    }
+
+    #[test]
+    fn optional_steps_get_their_own_columns_and_folder() {
+        let out = std::env::temp_dir().join(format!("rppg-replay-opt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out);
+        let opt = Options {
+            algo: Algo::Pos,
+            track: true,
+            agree: true,
+        };
+        let o = run_setting(&[], &Setting::parse("base").unwrap(), opt);
+        let path = write_outcome(&o, "S1", &out).unwrap();
+        assert_eq!(path, out.join("base_track_agree").join("S1.csv"));
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            "t_end_ms,bpm,snr_db,quality,regions,weights,raw_bpm,agree\n"
+        );
+        assert_eq!(
+            estimates_csv(&[], Algo::Pos),
+            "t_end_ms,bpm,snr_db,quality,regions,weights\n"
+        );
+        fs::remove_dir_all(out).unwrap();
     }
 
     /// A pulsing master built from the L1 test vector: every setting finds the rate.

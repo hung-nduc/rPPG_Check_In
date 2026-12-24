@@ -202,6 +202,8 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | detector | `"gpu"`, `"cpu"` (MediaPipe Tasks); **(proposed)** `"npu"`, `"npu-w8a8"`, `"qnn-gpu"`, `"qnn-cpu"` (Qualcomm face models on LiteRT: Hexagon NPU, 8-bit NPU, GPU, CPU) | phone |
 | algo | `"pos"`, `"chrom"` | hub; phone in phone-only mode |
 | win_s | 10, 15, 20 | hub |
+| track | true: follow the heart rate from one window to the next (docs/SIGNAL.md, optional steps); false, absent or not a boolean: off. A running session keeps the value it started with | hub |
+| agree | true: a window is `weak` when the other method or the regions disagree (docs/SIGNAL.md, optional steps); same rules as `track` | hub |
 | master | true: the hub keeps every frame message of the session for replay (default true when absent) | hub |
 | phone_hr | **(proposed)** true: phone-only heart rate mode, below (default false when absent) | phone |
 | kiosk_source | **(proposed)** which heart rate the kiosk shows: `"hub"` (default when absent), `"phone"`, `"quality"` (weighted by each side's SNR) or `"custom"` (weighted by `hub_share`); rules under `rppg/hub/hr`, `shown` | hub |
@@ -300,6 +302,9 @@ a number. `bpm` is `null` only when the window has too little signal to compute 
 | `proc_ms` | Mean hub time per frame to decode the JPEG and average the regions. |
 | `region_stats` | **(proposed)** Per region used: `{"forehead":{"bpm":72.0,"snr_db":5.1,"weight":0.44},...}`. Each region's own heart rate (the same Welch peak and half-frequency check as the fused pulse) and SNR (at the fused peak, the value its weight comes from). Present only on real estimates. |
 | `spectrum` | **(proposed)** The Welch spectrum of the fused pulse, for the signal page: `{"f0_hz":0.7,"df_hz":0.033,"power":[...]}`, 100 values from 0.7 to 4 Hz, each the largest bin in its step, scaled so the largest is 1. Present only on real estimates. |
+| `track`, `agree_check` | Booleans: which optional steps the hub is applying. On every message, also while waiting; absent from a hub without them. |
+| `raw_bpm` | With tracking, on real estimates: the heart rate without it (`bpm` is the tracked one). |
+| `agree` | With the agreement check, on real estimates with a heart rate: whether it passed. When false, `quality` is `weak`; `bpm` and `snr_db` are unchanged. |
 | `peak_hz`, `halved` | **(proposed)** Frequency of the chosen peak, and whether the half-frequency check moved it down. Present only on real estimates. |
 | `phone` | **(proposed)** The newest `rppg/phone/hr` the hub has, if it arrived in the last 3 s and carries a `bpm`: `{"bpm":71.7,"snr_db":4.3,"quality":"good","age_s":0.4}`; otherwise `null`. On every message, also while waiting. |
 | `shown` | **(proposed)** The number the kiosk shows, by `kiosk_source`: `{"bpm":71.9,"quality":"good","source":"custom","hub_share":0.5}`. `"hub"` and `"phone"` take that side alone. `"quality"` weighs the two by linear SNR (10^(snr_db/10)) and reports those shares in `hub_share`; `"custom"` uses the configured `hub_share`. A side counts only when its `bpm` is not null and its quality is not `weak`; if only one side counts, it is shown alone (`hub_share` 1 or 0), and if neither counts, `bpm` is `null`. `quality` is the worse of the sides used. On every message, also while waiting. |
@@ -393,6 +398,8 @@ test. `replay` queues the replays of a stored master, the same as the `replay` b
 at a time, after any queued before it, and progress goes to `rppg/hub/replay`:
 `{"session":"20261230_V03","setting":"q70","state":"running","done":1,"total":6}` (`state`
 `queued`, `running`, `done` or `failed` with `msg`). Results go where the binary puts them.
+`algo`, `track` and `agree` are optional (else the config's); with `track` or `agree` on, the
+folder is `<setting>_track`, `_agree` or `_track_agree`.
 
 ### `rppg/ref/ppg`
 

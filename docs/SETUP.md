@@ -113,6 +113,7 @@ After a session:
 cd hub; cargo run --release --bin replay -- data\sessions\<name> --settings base,q70,q50,l2,l3,fps15
 # the Python reference with the finger sensor's error per condition
 cd analysis; uv run python -m rppg_ref ..\hub\data\sessions\<name>
+# both take --track and --agree (optional steps, off by default; docs/SIGNAL.md)
 # after recording your own master: golden files for the Rust tests
 cd analysis; uv run python scripts/00_golden.py --session ..\hub\data\sessions\<name>
 ```

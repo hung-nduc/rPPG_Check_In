@@ -2,7 +2,8 @@
 //!
 //! Replays run one at a time on a blocking thread, after any queued before them, with the same
 //! code as the `replay` binary; results go to `<data>/results/replay/<setting>/<session>.csv`
-//! (the binary's default folder when the data folder is `data`).
+//! (the binary's default folder when the data folder is `data`; `<setting>_track`, `_agree` or
+//! `_track_agree` with optional steps on).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::buzzer::{Event, Sound};
 use crate::replay::{self, Setting};
-use crate::signal::Algo;
+use crate::signal::{Algo, Options};
 use crate::store::valid_session_name;
 use crate::{App, Level};
 
@@ -24,11 +25,13 @@ pub const DEFAULT_SETTINGS: &[&str] = &["base"];
 pub struct Job {
     pub session: String,
     pub settings: Vec<String>,
-    pub algo: Algo,
+    pub options: Options,
 }
 
-/// Checks a `replay` command; `config_algo` is the algorithm to use when the command names none.
-pub fn parse_replay(v: &Value, config_algo: Algo) -> Result<Job, String> {
+/// Checks a `replay` command; `config` gives what the command does not name (method, `track`,
+/// `agree`).
+pub fn parse_replay(v: &Value, config: impl Into<Options>) -> Result<Job, String> {
+    let config = config.into();
     let session = v["session"].as_str().unwrap_or("");
     if !valid_session_name(session) {
         return Err("session name: use letters, digits, _ and - only".into());
@@ -48,13 +51,23 @@ pub fn parse_replay(v: &Value, config_algo: Algo) -> Result<Job, String> {
         Setting::parse(s).map_err(|e| format!("{e:#}"))?;
     }
     let algo = match v["algo"].as_str() {
-        None => config_algo,
+        None => config.algo,
         Some(a) => Algo::parse(a).ok_or("algo: pos or chrom")?,
+    };
+    let switch = |key: &str, current: bool| match v.get(key) {
+        None | Some(Value::Null) => Ok(current),
+        Some(Value::Bool(on)) => Ok(*on),
+        Some(_) => Err(format!("{key}: true or false")),
+    };
+    let options = Options {
+        algo,
+        track: switch("track", config.track)?,
+        agree: switch("agree", config.agree)?,
     };
     Ok(Job {
         session: session.to_string(),
         settings,
-        algo,
+        options,
     })
 }
 
@@ -91,9 +104,9 @@ fn run_job(app: &App, job: &Job, data: &Path) {
         for s in &settings {
             let tx = tx.clone();
             let master = &master;
-            let algo = job.algo;
+            let options = job.options;
             scope.spawn(move || {
-                let _ = tx.send(replay::run_setting(master, s, algo));
+                let _ = tx.send(replay::run_setting(master, s, options));
             });
         }
         drop(tx);
@@ -164,11 +177,8 @@ pub fn spawn(app: Arc<App>, data: PathBuf) {
                     }
                 }
                 "replay" => {
-                    let algo = app.config.lock().unwrap()["algo"]
-                        .as_str()
-                        .and_then(Algo::parse)
-                        .unwrap_or(Algo::Pos);
-                    let job = match parse_replay(&cmd, algo) {
+                    let config = Options::from_config(&app.config.lock().unwrap());
+                    let job = match parse_replay(&cmd, config) {
                         Ok(j) => j,
                         Err(e) => {
                             app.ack("replay", false, e);
@@ -217,10 +227,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(j.settings, ["base", "q70+fps15", "l2"]);
-        assert_eq!(j.algo, Algo::Pos);
+        assert_eq!(j.options, Algo::Pos.into());
         let d = parse_replay(&json!({"session":"S1","algo":"chrom"}), Algo::Pos).unwrap();
         assert_eq!(d.settings, ["base"]);
-        assert_eq!(d.algo, Algo::Chrom);
+        assert_eq!(d.options, Algo::Chrom.into());
+        // track and agree: the command's, else the config's.
+        let config = Options::from_config(&json!({"track": true, "agree": "yes"}));
+        assert_eq!((config.track, config.agree), (true, false));
+        let c = parse_replay(&json!({"session":"S1"}), config).unwrap();
+        assert_eq!((c.options.track, c.options.agree), (true, false));
+        let c = parse_replay(&json!({"session":"S1","track":false,"agree":true}), config).unwrap();
+        assert_eq!((c.options.track, c.options.agree), (false, true));
+        assert!(parse_replay(&json!({"session":"S","track":1}), Algo::Pos).is_err());
         assert!(parse_replay(&json!({"session":"../x"}), Algo::Pos).is_err());
         assert!(parse_replay(&json!({"session":"S","settings":["q0"]}), Algo::Pos).is_err());
         assert!(parse_replay(&json!({"session":"S","settings":[]}), Algo::Pos).is_err());
@@ -240,7 +258,7 @@ mod tests {
         let job = Job {
             session: "S1".into(),
             settings: vec!["base".into(), "l2".into()],
-            algo: Algo::Pos,
+            options: Algo::Pos.into(),
         };
         run_job(&app, &job, &root);
         let first = rx.try_recv().unwrap();
@@ -277,7 +295,7 @@ mod tests {
         let job = Job {
             session: "S2".into(),
             settings: vec!["base".into(), "q70".into()],
-            algo: Algo::Pos,
+            options: Algo::Pos.into(),
         };
         run_job(&app, &job, &root);
         let mut states = vec![];

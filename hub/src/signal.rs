@@ -2,10 +2,11 @@
 //! analysis/rppg_ref/chain.py following docs/SIGNAL.md. Each step is tested against Python's
 //! output in tests/golden/.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
+use serde_json::Value;
 
 pub const FS: f64 = 30.0;
 pub const LOW: f64 = 0.7;
@@ -20,6 +21,12 @@ pub const SEG: usize = 300;
 pub const NFFT: usize = 4096;
 pub const HALF_SHARE: f64 = 0.3;
 pub const SNR_HALF_WIDTH: f64 = 0.1;
+/// Tracking: how far the heart rate is expected to move in a second, and the smallest chance of
+/// any jump.
+pub const TRACK_SIGMA_BPM: f64 = 2.0;
+pub const TRACK_FLOOR: f64 = 1e-6;
+/// Agreement check: how close the other method and the regions must be.
+pub const AGREE_BPM: f64 = 8.0;
 
 /// scipy.signal.butter(2, [0.7, 4.0], btype="bandpass", fs=30, output="sos")
 pub const SOS: [[f64; 6]; 2] = [
@@ -52,6 +59,47 @@ impl Algo {
         match self {
             Self::Pos => "pos",
             Self::Chrom => "chrom",
+        }
+    }
+    /// The method the agreement check compares with.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Pos => Self::Chrom,
+            Self::Chrom => Self::Pos,
+        }
+    }
+}
+
+/// What to compute: the method and the two optional steps (docs/SIGNAL.md), off by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    pub algo: Algo,
+    /// Follow the heart rate from one window to the next.
+    pub track: bool,
+    /// Mark a window weak when the other method or the regions disagree.
+    pub agree: bool,
+}
+
+impl From<Algo> for Options {
+    fn from(algo: Algo) -> Self {
+        Self {
+            algo,
+            track: false,
+            agree: false,
+        }
+    }
+}
+
+impl Options {
+    /// From `rppg/ctrl/config`: an unknown `algo` is POS, `track` and `agree` count only as `true`.
+    pub fn from_config(config: &Value) -> Self {
+        Self {
+            algo: config["algo"]
+                .as_str()
+                .and_then(Algo::parse)
+                .unwrap_or(Algo::Pos),
+            track: config["track"].as_bool().unwrap_or(false),
+            agree: config["agree"].as_bool().unwrap_or(false),
         }
     }
 }
@@ -295,6 +343,113 @@ pub struct WindowResult {
     pub spectrum: Vec<f64>,
     /// Per region used (same order as `regions`): own heart rate and SNR at the fused peak.
     pub region_stats: Vec<RegionStat>,
+    /// With tracking: the heart rate without it.
+    pub raw_bpm: Option<f64>,
+    /// With the agreement check: whether it passed.
+    pub agree: Option<bool>,
+}
+
+impl WindowResult {
+    /// The label screens go by: from the SNR, but weak when the agreement check failed.
+    pub fn quality(&self) -> &'static str {
+        if self.agree == Some(false) {
+            "weak"
+        } else {
+            quality(self.snr_db)
+        }
+    }
+}
+
+/// The in-band bins, lowest first.
+static BAND: LazyLock<Vec<usize>> = LazyLock::new(|| {
+    (0..=NFFT / 2)
+        .filter(|&k| (LOW..=HIGH).contains(&freq(k)))
+        .collect()
+});
+
+fn freq(k: usize) -> f64 {
+    k as f64 * FS / NFFT as f64
+}
+
+/// T[i][j] (row-major): how likely the rate moves from band bin j to band bin i in one second.
+static TRANSITION: LazyLock<Vec<f64>> = LazyLock::new(|| {
+    let b: Vec<f64> = BAND.iter().map(|&k| 60.0 * freq(k)).collect();
+    let n = b.len();
+    let mut t = vec![0.0; n * n];
+    for j in 0..n {
+        let mut sum = 0.0;
+        for i in 0..n {
+            let d = (b[i] - b[j]) / TRACK_SIGMA_BPM;
+            t[i * n + j] = (-0.5 * d * d).exp() + TRACK_FLOOR;
+            sum += t[i * n + j];
+        }
+        for i in 0..n {
+            t[i * n + j] /= sum;
+        }
+    }
+    t
+});
+
+/// Posterior over the in-band bins, carried from one window to the next (none at the start).
+#[derive(Debug, Clone, Default)]
+pub struct Tracker {
+    state: Option<Vec<f64>>,
+}
+
+impl Tracker {
+    pub fn reset(&mut self) {
+        self.state = None;
+    }
+
+    /// The tracked bin for the Welch spectrum of one fused window; `best` is its strongest bin
+    /// and `halved` whether the chain judged that one a harmonic. None (state dropped) if the
+    /// posterior cannot be normalised.
+    pub fn step(&mut self, welch: &[f64], best: usize, halved: bool) -> Option<usize> {
+        let n = BAND.len();
+        let mut post: Vec<f64> = BAND
+            .iter()
+            .map(|&k| {
+                if halved && (freq(k) - freq(best)).abs() <= SNR_HALF_WIDTH {
+                    0.0
+                } else {
+                    welch[k]
+                }
+            })
+            .collect();
+        let total: f64 = post.iter().sum();
+        let scale = if total > 0.0 { 1.0 / total } else { 0.0 };
+        post.iter_mut().for_each(|p| *p *= scale);
+        if let Some(state) = &self.state {
+            for (p, row) in post.iter_mut().zip(TRANSITION.chunks_exact(n)) {
+                *p *= row.iter().zip(state).map(|(t, s)| t * s).sum::<f64>();
+            }
+        }
+        let total: f64 = post.iter().sum();
+        if !(total.is_finite() && total > 0.0) {
+            self.state = None;
+            return None;
+        }
+        post.iter_mut().for_each(|p| *p /= total);
+        let mut top = 0;
+        for (i, &p) in post.iter().enumerate() {
+            if p > post[top] {
+                top = i;
+            }
+        }
+        self.state = Some(post);
+        Some(BAND[top])
+    }
+}
+
+/// Step 7 on one window.
+struct Fused {
+    names: Vec<String>,
+    /// Each usable region's pulse divided by its std.
+    pulses: Vec<Vec<f64>>,
+    /// Each region's SNR at the peak of the summed spectrum, and its weight from that.
+    snrs: Vec<f64>,
+    weights: Vec<f64>,
+    fused: Vec<f64>,
 }
 
 /// Number of values in [`WindowResult::spectrum`].
@@ -441,8 +596,8 @@ impl Spectra {
         }
     }
 
-    /// Steps 6-9 on one window: (region name, 450 band-passed samples with NaN for missing).
-    pub fn estimate(&self, pulses: &[(String, &[f64])]) -> WindowResult {
+    /// Regions with no missing sample in the window, fused; None if there is none.
+    fn fuse(&self, pulses: &[(String, &[f64])]) -> Option<Fused> {
         let usable: Vec<(String, Vec<f64>)> = pulses
             .iter()
             .filter(|(_, p)| p.iter().all(|v| !v.is_nan()))
@@ -452,17 +607,7 @@ impl Spectra {
             })
             .collect();
         if usable.is_empty() {
-            return WindowResult {
-                bpm: None,
-                snr_db: None,
-                regions: vec![],
-                weights: vec![],
-                halved: false,
-                fused: vec![],
-                peak_hz: None,
-                spectrum: vec![],
-                region_stats: vec![],
-            };
+            return None;
         }
         let mut total = vec![0.0; NFFT / 2 + 1];
         for (_, p) in &usable {
@@ -484,29 +629,120 @@ impl Spectra {
                 *f += wi * v;
             }
         }
-        let d = self.heart_rate_detail(&fused);
-        let region_stats = usable
+        let (names, pulses) = usable.into_iter().unzip();
+        Some(Fused {
+            names,
+            pulses,
+            snrs,
+            weights: w,
+            fused,
+        })
+    }
+
+    /// Steps 6-9 on one window: (region name, 450 band-passed samples with NaN for missing).
+    pub fn estimate(&self, pulses: &[(String, &[f64])]) -> WindowResult {
+        self.estimate_with(pulses, None, None)
+    }
+
+    /// [`Self::estimate`] with the optional steps: `tracker` follows the heart rate from the
+    /// window before; `other`, the same window from the other method, turns on the agreement
+    /// check.
+    pub fn estimate_with(
+        &self,
+        pulses: &[(String, &[f64])],
+        other: Option<&[(String, &[f64])]>,
+        tracker: Option<&mut Tracker>,
+    ) -> WindowResult {
+        let Some(f) = self.fuse(pulses) else {
+            if let Some(t) = tracker {
+                t.reset();
+            }
+            return WindowResult {
+                bpm: None,
+                snr_db: None,
+                regions: vec![],
+                weights: vec![],
+                halved: false,
+                fused: vec![],
+                peak_hz: None,
+                spectrum: vec![],
+                region_stats: vec![],
+                raw_bpm: None,
+                agree: None,
+            };
+        };
+        let d = self.heart_rate_detail(&f.fused);
+        let (mut bpm, mut snr, mut peak_hz) = (d.bpm, d.snr_db, d.peak_hz);
+        let mut raw_bpm = None;
+        if let Some(t) = tracker {
+            raw_bpm = Some(d.bpm);
+            if let Some(k) = t.step(&d.welch, self.peak(&d.welch), d.halved) {
+                peak_hz = self.freqs[k];
+                bpm = 60.0 * peak_hz;
+                snr = self.snr_db(&self.periodogram(&f.fused), peak_hz);
+            }
+        }
+        let region_stats: Vec<RegionStat> = f
+            .pulses
             .iter()
-            .zip(&snrs)
-            .map(|((_, p), &snr_db)| RegionStat {
+            .zip(&f.snrs)
+            .map(|(p, &snr_db)| RegionStat {
                 bpm: self.heart_rate(p).0,
                 snr_db,
             })
             .collect();
-        let (bpm, snr, halved) = (d.bpm, d.snr_db, d.halved);
-        let spectrum = self.spectrum(&d.welch);
+        let agree = other.map(|other| {
+            let second = self
+                .fuse(other)
+                .is_some_and(|o| (self.heart_rate(&o.fused).0 - bpm).abs() <= AGREE_BPM);
+            let close = region_stats
+                .iter()
+                .filter(|r| (r.bpm - bpm).abs() <= AGREE_BPM)
+                .count();
+            second && close >= region_stats.len().min(2)
+        });
         WindowResult {
             bpm: Some(bpm),
             snr_db: Some(snr),
-            peak_hz: Some(d.peak_hz),
-            spectrum,
+            peak_hz: Some(peak_hz),
+            spectrum: self.spectrum(&d.welch),
             region_stats,
-            regions: usable.into_iter().map(|(n, _)| n).collect(),
-            weights: w,
-            halved,
-            fused,
+            regions: f.names,
+            weights: f.weights,
+            halved: d.halved,
+            fused: f.fused,
+            raw_bpm,
+            agree,
         }
     }
+}
+
+/// Per region, the band-passed pulse on the grid.
+pub type Pulses = Vec<Vec<f64>>;
+
+/// Resamples every region and takes its pulse: by the chosen method, and by the other one too
+/// when the agreement check needs it.
+pub fn pulse_sets<'a>(
+    t_s: &[f64],
+    means: impl Iterator<Item = &'a [[f64; 3]]>,
+    grid: &[f64],
+    opt: Options,
+) -> (Pulses, Option<Pulses>) {
+    let resampled: Vec<Vec<[f64; 3]>> = means.map(|m| resample(t_s, m, grid)).collect();
+    let of = |algo| resampled.iter().map(|r| pulse_trace(r, algo)).collect();
+    (of(opt.algo), opt.agree.then(|| of(opt.algo.other())))
+}
+
+/// The 450 samples of every region that end before grid point `end`.
+pub fn window_at<'a>(
+    names: impl Iterator<Item = &'a String>,
+    pulses: &'a Pulses,
+    end: usize,
+) -> Vec<(String, &'a [f64])> {
+    names
+        .zip(pulses)
+        .map(|(n, p)| (n.clone(), &p[end - WIN..end]))
+        .collect()
 }
 
 /// Region name and its (N, 3) colour means, NaN where missing.
@@ -524,31 +760,28 @@ pub struct Estimate {
 pub fn run(
     t_ns: &[i64],
     means: &[(String, Vec<[f64; 3]>)],
-    algo: Algo,
-) -> (Vec<Vec<f64>>, Vec<Estimate>) {
+    opt: impl Into<Options>,
+) -> (Pulses, Vec<Estimate>) {
+    let opt = opt.into();
     if t_ns.len() < 2 {
         return (vec![], vec![]);
     }
     let t_s: Vec<f64> = t_ns.iter().map(|t| (t - t_ns[0]) as f64 / 1e9).collect();
     let n_grid = (t_s.last().unwrap() * FS).floor() as usize + 1;
     let grid: Vec<f64> = (0..n_grid).map(|k| k as f64 / FS).collect();
-    let pulses: Vec<Vec<f64>> = means
-        .iter()
-        .map(|(_, rgb)| pulse_trace(&resample(&t_s, rgb, &grid), algo))
-        .collect();
+    let (pulses, other) = pulse_sets(&t_s, means.iter().map(|(_, m)| m.as_slice()), &grid, opt);
     let spectra = Spectra::new();
+    let mut tracker = opt.track.then(Tracker::default);
     let mut out = Vec::new();
     let mut end = WIN;
     while end <= n_grid {
-        let window: Vec<(String, &[f64])> = means
-            .iter()
-            .zip(&pulses)
-            .map(|((n, _), p)| (n.clone(), &p[end - WIN..end]))
-            .collect();
+        let names = || means.iter().map(|(n, _)| n);
+        let window = window_at(names(), &pulses, end);
+        let second = other.as_ref().map(|o| window_at(names(), o, end));
         let t_end_ns = t_ns[0] + (grid[end - 1] * 1e9).round() as i64;
         out.push(Estimate {
             t_end_ms: t_end_ns.div_euclid(1_000_000),
-            result: spectra.estimate(&window),
+            result: spectra.estimate_with(&window, second.as_deref(), tracker.as_mut()),
         });
         end += STEP;
     }
@@ -568,10 +801,11 @@ mod tests {
     }
 
     fn read_csv(name: &str) -> Csv {
-        let path = format!(
-            "{}/tests/golden/synthetic/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
+        read_golden(&format!("synthetic/{name}"))
+    }
+
+    fn read_golden(name: &str) -> Csv {
+        let path = format!("{}/tests/golden/{name}", env!("CARGO_MANIFEST_DIR"));
         let s = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let mut lines = s.lines();
         let header: Vec<String> = lines
@@ -598,7 +832,10 @@ mod tests {
     }
 
     fn golden_input() -> (Vec<i64>, Vec<RegionMeans>) {
-        let m = read_csv("means.csv");
+        input(read_csv("means.csv"))
+    }
+
+    fn input(m: Csv) -> (Vec<i64>, Vec<RegionMeans>) {
         // t0_ns does not fit f64 exactly: parse it as an integer.
         let t: Vec<i64> = m.text["t0_ns"].iter().map(|s| s.parse().unwrap()).collect();
         let means = ["forehead", "cheek_right", "cheek_left"]
@@ -711,5 +948,57 @@ mod tests {
     #[test]
     fn golden_estimates_chrom() {
         golden_estimates(Algo::Chrom);
+    }
+
+    /// golden/options: the optional steps in all four combinations, both methods.
+    #[test]
+    fn golden_optional_steps() {
+        let (t_ns, means) = input(read_golden("options/means.csv"));
+        let (mut moved, mut failed, mut halved) = (0, 0, 0);
+        for algo in [Algo::Pos, Algo::Chrom] {
+            for (name, track, agree) in [
+                ("off", false, false),
+                ("track", true, false),
+                ("agree", false, true),
+                ("track_agree", true, true),
+            ] {
+                let file = format!("estimates_{}_{name}.csv", algo.name());
+                let want = read_golden(&format!("options/{file}"));
+                let (_, est) = run(&t_ns, &means, Options { algo, track, agree });
+                assert_eq!(est.len(), want.rows, "{file}");
+                for (i, e) in est.iter().enumerate() {
+                    let (r, at) = (&e.result, format!("{file} window {i}"));
+                    assert_eq!(e.t_end_ms as f64, want.cols["t_end_ms"][i], "{at}");
+                    assert_eq!(r.quality(), want.text["quality"][i], "{at}");
+                    assert_eq!(r.halved, want.text["halved"][i] == "True", "{at}");
+                    let passed = match want.text["agree"][i].as_str() {
+                        "True" => Some(true),
+                        "False" => Some(false),
+                        _ => None,
+                    };
+                    assert_eq!(r.agree, passed, "{at}");
+                    for (field, mine, tol) in [
+                        ("bpm", r.bpm, 0.5),
+                        ("snr_db", r.snr_db, 1e-4),
+                        ("raw_bpm", r.raw_bpm, 0.5),
+                    ] {
+                        let w = want.cols[field][i];
+                        match mine {
+                            None => assert!(w.is_nan(), "{at}: no {field}, Python has {w}"),
+                            Some(v) => assert!((v - w).abs() <= tol, "{at} {field}: {v} vs {w}"),
+                        }
+                    }
+                    moved +=
+                        usize::from(r.raw_bpm.is_some_and(|x| (x - r.bpm.unwrap()).abs() > 1.0));
+                    failed += usize::from(r.agree == Some(false));
+                    halved += usize::from(r.halved && track);
+                }
+            }
+        }
+        // The input really exercises the steps.
+        assert!(
+            moved > 0 && failed > 0 && halved > 0,
+            "{moved} {failed} {halved}"
+        );
     }
 }

@@ -1,3 +1,4 @@
+import os
 import struct
 
 import numpy as np
@@ -6,7 +7,7 @@ import pytest
 from scipy import signal
 
 from rppg_ref import chain, finger, proto, session
-from rppg_ref.__main__ import analyse, summary
+from rppg_ref.__main__ import analyse, default_out, summary
 from tools import fake_phone
 
 RNG = np.random.default_rng(3)
@@ -185,3 +186,85 @@ def test_an_empty_finger_sensor_gives_no_reference(tmp_path):
     b, kept = finger.load(tmp_path), finger.load_samples(tmp_path)[0]
     assert abs(finger.window_hr(b, 18_000, t_ms=kept) - 72) < 1
     assert finger.window_hr(b, 38_000, t_ms=kept) is None
+
+
+def test_optional_steps_off_change_nothing():
+    t_ns, rgb = synthetic_means(72, 25)
+    _, _, est = chain.run(t_ns, {"forehead": rgb})
+    _, _, off = chain.run(t_ns, {"forehead": rgb}, track=False, agree=False)
+    assert est == off and all(e.raw_bpm is None and e.agree is None for e in est)
+
+
+def test_tracker_follows_slowly_and_drops_its_state():
+    def power(bpm):
+        out = np.full(len(chain.FREQS), 1e-4)
+        out[np.argmin(np.abs(chain.FREQS - bpm / 60))] = 1.0
+        return out
+
+    tracker = chain.Tracker()
+    for _ in range(5):
+        first = tracker.step(power(72), False)
+    assert first is not None and abs(60 * chain.FREQS[first] - 72) < 0.5
+    jump = tracker.step(power(150), False)  # one window elsewhere does not move it
+    assert jump is not None and abs(60 * chain.FREQS[jump] - 72) < 5
+    tracker.reset()
+    fresh = tracker.step(power(150), False)
+    assert fresh is not None and abs(60 * chain.FREQS[fresh] - 150) < 0.5
+    assert tracker.step(np.zeros(len(chain.FREQS)), False) is None and tracker.state is None
+    assert np.allclose(chain.TRANSITION.sum(axis=0), 1)
+
+
+def test_a_halved_window_does_not_track_the_harmonic():
+    power = np.full(len(chain.FREQS), 1e-3)
+    best, half = (int(np.argmin(np.abs(chain.FREQS - f))) for f in (2.2, 1.1))
+    power[best], power[half] = 1.0, 0.5
+    k = chain.Tracker().step(power, True)
+    assert k == half
+
+
+def test_agreement_needs_the_other_method_and_two_regions():
+    t = np.arange(chain.WIN) / chain.FS
+    at = {bpm: np.sin(2 * np.pi * bpm / 60 * t) for bpm in (72, 75, 110)}
+    two = {"forehead": at[72], "cheek_right": at[75], "cheek_left": at[110]}
+    one = {"forehead": at[72], "cheek_right": at[110], "cheek_left": at[110]}
+    assert chain.agrees(72, two, two)
+    assert not chain.agrees(72, one, two)  # the other method finds 110
+    assert not chain.agrees(72, two, one)  # only one region
+    assert chain.agrees(72, {"forehead": at[72]}, {"forehead": at[72]})  # one region is all
+    assert not chain.agrees(72, {}, two)
+
+
+def test_a_failed_check_marks_the_window_weak():
+    t_ns, rgb = synthetic_means(72, 25)
+    _, other = synthetic_means(110, 25)
+    _, third = synthetic_means(150, 25)
+    means = {"forehead": rgb, "cheek_right": other, "cheek_left": third}
+    _, _, plain = chain.run(t_ns, means)
+    _, _, checked = chain.run(t_ns, means, agree=True)
+    failed = [(a, b) for a, b in zip(plain, checked, strict=True) if b.agree is False]
+    assert failed
+    for a, b in failed:
+        assert b.quality == "weak" and (b.bpm, b.snr_db) == (a.bpm, a.snr_db)
+
+
+def test_options_get_their_own_output_file_and_columns(tmp_path):
+    names = [default_out(tmp_path, "pos", t, a).name for t in (False, True) for a in (False, True)]
+    assert names == [
+        "ref_results_pos.csv",
+        "ref_results_pos_agree.csv",
+        "ref_results_pos_track.csv",
+        "ref_results_pos_track_agree.csv",
+    ]
+    t_ns, rgb = synthetic_means(72, 20)
+    frame = pd.DataFrame({"seq": np.arange(len(t_ns)), "t0_ns": t_ns})
+    for name, _ in proto.load_regions():
+        for i, c in enumerate("rgb"):
+            frame[f"{name}_{c}"] = rgb[:, i]
+    frame.to_csv(tmp_path / "means.csv", index=False)
+    (tmp_path / "frames.bin").write_bytes(b"")
+    os.utime(tmp_path / "frames.bin", (0, 0))  # the cached means are newer
+    (tmp_path / "ref_ppg.csv").write_text("t_ms,red,ir\n")
+    plain = analyse(tmp_path)
+    assert "raw_bpm" not in plain and "agree" not in plain
+    both = analyse(tmp_path, track=True, agree=True)
+    assert both["raw_bpm"].notna().all() and both["agree"].notna().all()

@@ -1,8 +1,9 @@
 """Reference signal chain: colour averages to heart rate, exactly as docs/SIGNAL.md says.
 
 POS, CHROM, the Welch spectrum, the SNR and the region fusion follow the home-server project's
-rppg.py (copied and simplified here: no tracking, no recency weighting), so that the Rust hub
-can match this code window by window.
+rppg.py (copied and simplified here: no recency weighting), so that the Rust hub can match this
+code window by window. Two optional steps, both off by default, are defined here and not in
+home-server: tracking the heart rate between windows and the agreement check (docs/SIGNAL.md).
 """
 
 from __future__ import annotations
@@ -24,6 +25,9 @@ NFFT = 4096
 HALF_SHARE = 0.3
 SNR_HALF_WIDTH = 0.1
 GOOD_DB, FAIR_DB = 3.0, 0.0
+TRACK_SIGMA_BPM = 2.0
+TRACK_FLOOR = 1e-6
+AGREE_BPM = 8.0
 
 # scipy.signal.butter(2, [0.7, 4.0], btype="bandpass", fs=30, output="sos"), fixed so the Rust
 # hub uses the very same numbers.
@@ -189,9 +193,8 @@ def peak(power: np.ndarray) -> int:
     return int(band[np.argmax(power[band])])
 
 
-def heart_rate(p: np.ndarray) -> tuple[float, float, bool]:
-    """(bpm, SNR dB, half-frequency used) for one fused pulse window."""
-    power = welch(p)
+def half_check(power: np.ndarray) -> tuple[int, int, bool]:
+    """(strongest bin in the band, bin at half its frequency, whether to use the half)."""
     best = peak(power)
     half = int(np.argmin(np.abs(FREQS - FREQS[best] / 2)))
     halved = bool(
@@ -201,8 +204,56 @@ def heart_rate(p: np.ndarray) -> tuple[float, float, bool]:
         and power[half] >= power[half - 1]
         and power[half] >= power[half + 1]
     )
+    return best, half, halved
+
+
+def heart_rate(p: np.ndarray) -> tuple[float, float, bool]:
+    """(bpm, SNR dB, half-frequency used) for one fused pulse window."""
+    best, half, halved = half_check(welch(p))
     f0 = float(FREQS[half if halved else best])
     return 60 * f0, snr_db(periodogram(p), f0), halved
+
+
+# ---------------------------------------------------------------- optional: tracking
+
+BAND = np.flatnonzero(IN_BAND)
+
+
+def _transition() -> np.ndarray:
+    """T[i, j]: how likely the rate moves from band bin j to band bin i in one second."""
+    b = 60 * FREQS[BAND]
+    d = (b[:, None] - b[None, :]) / TRACK_SIGMA_BPM
+    t = np.exp(-0.5 * d * d) + TRACK_FLOOR
+    return t / t.sum(axis=0)
+
+
+TRANSITION = _transition()
+
+
+class Tracker:
+    """Posterior over the in-band bins, carried from one window to the next."""
+
+    def __init__(self) -> None:
+        self.state: np.ndarray | None = None
+
+    def reset(self) -> None:
+        self.state = None
+
+    def step(self, power: np.ndarray, halved: bool) -> int | None:
+        """The tracked bin (index into FREQS) for the Welch spectrum of one fused window, or None
+        (state dropped) if the posterior cannot be normalised."""
+        likelihood = power[BAND].copy()
+        if halved:  # the strongest peak was judged a harmonic
+            likelihood[np.abs(FREQS[BAND] - FREQS[peak(power)]) <= SNR_HALF_WIDTH] = 0.0
+        total = likelihood.sum()
+        likelihood = likelihood / total if total > 0 else np.zeros_like(likelihood)
+        post = likelihood if self.state is None else (TRANSITION @ self.state) * likelihood
+        total = post.sum()
+        if not (np.isfinite(total) and total > 0):
+            self.state = None
+            return None
+        self.state = post / total
+        return int(BAND[np.argmax(self.state)])
 
 
 @dataclass
@@ -214,15 +265,17 @@ class Estimate:
     regions: list[str] = field(default_factory=list)
     weights: list[float] = field(default_factory=list)
     halved: bool = False
+    raw_bpm: float | None = None  # with tracking: the untracked heart rate
+    agree: bool | None = None  # with the agreement check: whether it passed
 
 
-def estimate_window(
-    pulses: dict[str, np.ndarray],
-) -> tuple[float | None, float | None, list[str], list[float], bool]:
-    """Steps 6-9 on one window: {region name: 450 band-passed samples (NaN = missing)}."""
-    usable = {k: v / _std(v) for k, v in pulses.items() if not np.isnan(v).any()}
-    if not usable:
-        return None, None, [], [], False
+def usable_regions(pulses: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """The regions with no missing sample in this window, each divided by its std."""
+    return {k: v / _std(v) for k, v in pulses.items() if not np.isnan(v).any()}
+
+
+def fuse(usable: dict[str, np.ndarray]) -> tuple[list[float], np.ndarray]:
+    """Step 7: (weight per region, fused pulse)."""
     names = list(usable)
     total = np.sum([welch(usable[k]) for k in names], axis=0)
     fc = float(FREQS[peak(total)])
@@ -230,41 +283,72 @@ def estimate_window(
     w = 10 ** (snrs / 10)
     w = w / w.sum()
     fused = np.sum([wi * usable[k] for wi, k in zip(w, names, strict=True)], axis=0)
+    return [float(x) for x in w], fused
+
+
+def estimate_window(
+    pulses: dict[str, np.ndarray],
+) -> tuple[float | None, float | None, list[str], list[float], bool]:
+    """Steps 6-9 on one window: {region name: 450 band-passed samples (NaN = missing)}."""
+    usable = usable_regions(pulses)
+    if not usable:
+        return None, None, [], [], False
+    weights, fused = fuse(usable)
     bpm, snr, halved = heart_rate(fused)
-    return bpm, snr, names, [float(x) for x in w], halved
+    return bpm, snr, list(usable), weights, halved
+
+
+def agrees(bpm: float, other: dict[str, np.ndarray], usable: dict[str, np.ndarray]) -> bool:
+    """The agreement check: the other method on the same window, and at least two regions (all of
+    them if fewer are usable), give nearly the same heart rate."""
+    other_bpm = estimate_window(other)[0]
+    close = sum(abs(heart_rate(v)[0] - bpm) <= AGREE_BPM for v in usable.values())
+    return other_bpm is not None and abs(other_bpm - bpm) <= AGREE_BPM and close >= min(2, len(usable))
 
 
 def run(
     t_ns: np.ndarray,
     means: dict[str, np.ndarray],
     algo: str = "pos",
+    track: bool = False,
+    agree: bool = False,
 ) -> tuple[np.ndarray, dict[str, np.ndarray], list[Estimate]]:
     """The whole chain for one session.
 
     t_ns: capture times on the hub clock (N,); means: {region: (N, 3) R, G, B, NaN if missing}.
     Returns the grid (ns), the band-passed pulse per region, and one estimate per second.
+    track and agree switch on the optional steps (docs/SIGNAL.md).
     """
     t_s = (t_ns - t_ns[0]) / 1e9
     n_grid = int(np.floor(t_s[-1] * FS)) + 1
     grid_s = np.arange(n_grid) / FS
-    pulses = {
-        name: pulse_trace(resample(t_s, rgb, grid_s), algo)
-        for name, rgb in means.items()
-    }
+    resampled = {name: resample(t_s, rgb, grid_s) for name, rgb in means.items()}
+    pulses = {name: pulse_trace(rgb, algo) for name, rgb in resampled.items()}
+    other = {}
+    if agree:
+        other_algo = "chrom" if algo == "pos" else "pos"
+        other = {name: pulse_trace(rgb, other_algo) for name, rgb in resampled.items()}
+    tracker = Tracker()
     grid_ns = t_ns[0] + np.round(grid_s * 1e9).astype(np.int64)
     out = []
     for end in range(WIN, n_grid + 1, STEP):
         window = {k: v[end - WIN : end] for k, v in pulses.items()}
-        bpm, snr, names, weights, halved = estimate_window(window)
-        out.append(
-            Estimate(
-                int(grid_ns[end - 1] // 1_000_000),
-                bpm,
-                snr,
-                quality(snr),
-                names,
-                weights,
-                halved,
-            )
-        )
+        t_end_ms = int(grid_ns[end - 1] // 1_000_000)
+        usable = usable_regions(window)
+        if not usable:
+            tracker.reset()
+            out.append(Estimate(t_end_ms, None, None, quality(None)))
+            continue
+        weights, fused = fuse(usable)
+        bpm, snr, halved = heart_rate(fused)
+        raw_bpm = passed = None
+        if track:
+            raw_bpm = bpm
+            k = tracker.step(welch(fused), halved)
+            if k is not None:
+                bpm, snr = float(60 * FREQS[k]), snr_db(periodogram(fused), float(FREQS[k]))
+        if agree:
+            passed = agrees(bpm, {n: v[end - WIN : end] for n, v in other.items()}, usable)
+        label = "weak" if passed is False else quality(snr)
+        out.append(Estimate(t_end_ms, bpm, snr, label, list(usable), weights, halved, raw_bpm, passed))
     return grid_ns, pulses, out

@@ -40,6 +40,15 @@ The read-aloud step has six texts: "Reading text" gives each volunteer code the 
 attempt, and the kiosk paces it word by word. The step is not scored, so the texts do not affect
 the scores.
 
+## Optional processing steps
+
+Tracking between windows and the agreement check ([SIGNAL.md](SIGNAL.md), optional steps) are
+both off by default. Keep the same setting for all runs of one experiment; a session's
+`config.json` shows it (`track`, `agree`; absent means off). Do not mix settings to compare
+them: record once and replay the same recording with and without
+(`replay <session> --track --agree`, or `python -m rppg_ref <session> --track --agree`); the
+results go to separate files.
+
 ## A. Basic signal comparison
 
 1. Check the finger sensor first: 60 s against an oximeter or a counted pulse, within 3 bpm.

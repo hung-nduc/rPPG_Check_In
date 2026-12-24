@@ -3,8 +3,9 @@
 The exact steps from colour averages to a heart rate. The Python reference
 (`analysis/rppg_ref/chain.py`) is the definition; the Rust hub (`hub/src/signal.rs`) must give
 the same heart rate within 0.5 bpm on every 15 s window of a recorded session (Gate 2). Every
-choice below is made so that both sides can follow it exactly: no adaptive smoothing, no
-tracking between windows, fixed filter coefficients.
+choice below is made so that both sides can follow it exactly: no adaptive smoothing, fixed
+filter coefficients, and no tracking between windows unless it is switched on (optional steps
+below).
 
 Regions and the skin mask are in [PROTOCOL.md](PROTOCOL.md) sections 6 and 7.
 
@@ -75,6 +76,31 @@ Regions and the skin mask are in [PROTOCOL.md](PROTOCOL.md) sections 6 and 7.
    `BAND`; `SNR = 10 · log10(signal / noise)`.
 10. **Output per window:** `t_end` (ms, hub clock), bpm, SNR, quality label, the regions used
     and their weights.
+
+## Optional steps
+
+Both are off by default; with both off the output is that of steps 1 to 10. `--track` and
+`--agree` in the Python reference and the `replay` binary, `track` and `agree` in
+`rppg/ctrl/config` for the hub.
+
+**Tracking** (`TRACK_SIGMA` = 2 bpm, `TRACK_FLOOR` = 1e-6) keeps a posterior over the bins
+inside `BAND` from one window to the next. For each window with a heart rate:
+
+- likelihood `L` = Welch power of the fused pulse in those bins, divided by its sum; if step 8
+  moved to the half frequency, the bins within 0.1 Hz of the original peak are zeroed first;
+- transition `T[i,j] = exp(-0.5 ((b_i - b_j) / TRACK_SIGMA)^2) + TRACK_FLOOR`, `b` = bin in bpm,
+  each column `j` divided by its sum;
+- posterior = `L` for the first window, else `(T · posterior) * L`, divided by its sum (if that
+  is zero or not finite, the state is dropped and the window stays untracked);
+- heart rate = the strongest bin of the posterior (the first on a tie); SNR as in step 9 at
+  that bin. Regions and weights do not change.
+
+A window without a heart rate, and a new session, drop the state.
+
+**Agreement check** (`AGREE` = 8 bpm), on the final heart rate (tracked if tracking is on). It
+passes when the other method (CHROM for POS and the reverse, untracked, same window) is within
+`AGREE` of it, and at least two usable regions (all, if fewer) have their own heart rate
+(step 8) within `AGREE` of it. If it fails the quality is `weak`; heart rate and SNR stay.
 
 ## Finger reference
 

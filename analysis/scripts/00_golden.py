@@ -9,6 +9,9 @@ Writes into hub/tests/golden/<name>/:
   estimates.csv  one row per window: t_end_ms, bpm, snr_db, quality, regions, weights
 and, for the synthetic set only, vector_means.json: Python's region means of the decoded
 test-vector JPEGs, for the Rust JPEG decoding test.
+
+The synthetic run also writes golden/options/ (not for --session), the input and results for the
+optional steps: means.csv and estimates_<algo>_<off|track|agree|track_agree>.csv.
 """
 
 from __future__ import annotations
@@ -55,13 +58,75 @@ def synthetic_means(seed: int = 11) -> tuple[np.ndarray, dict[str, np.ndarray]]:
     return t_ns, means
 
 
-def write(folder: Path, t_ns: np.ndarray, means: dict[str, np.ndarray]) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
+OPTIONS = {"off": {}, "track": {"track": True}, "agree": {"agree": True}}
+OPTIONS["track_agree"] = {"track": True, "agree": True}
+
+
+def option_means(seed: int = 23) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """100 s made for the optional steps: 72 bpm; a burst of movement at 138 bpm (tracking holds
+    on, the plain chain jumps); 1 s of face loss (the tracker starts again); each region at its own
+    rate (they disagree); 66 bpm with a stronger second harmonic (halved windows)."""
+    rng = np.random.default_rng(seed)
+    n = 100 * 30
+    t = np.sort(np.arange(n) / 30 + rng.normal(0, 0.004, n))
+
+    def wave(bpm: float, phase: float = 0.0) -> np.ndarray:
+        return np.sin(2 * np.pi * bpm / 60 * t + phase)
+
+    base = {
+        "forehead": (190.0, 135.0, 115.0),
+        "cheek_right": (200.0, 140.0, 120.0),
+        "cheek_left": (198.0, 139.0, 121.0),
+    }
+    gain = np.array([0.001, 0.003, 0.0012])
+    movement = np.array([0.002, -0.001, 0.0015])  # a colour change both methods let through
+    apart = {"forehead": 72.0, "cheek_right": 102.0, "cheek_left": 135.0}
+    harmonic = wave(66) * 0.8 + wave(132, 0.6)
+    means = {}
+    for name, b in base.items():
+        pulse = wave(72)
+        pulse = np.where((t >= 55) & (t < 75), wave(apart[name]), pulse)
+        pulse = np.where(t >= 75, harmonic, pulse)
+        burst = np.where((t >= 24) & (t < 33), 1.6 * wave(138), 0.0)
+        rgb = np.array(b) * (1 + pulse[:, None] * gain + burst[:, None] * movement)
+        rgb = np.round(rgb + rng.normal(0, 0.08, (n, 3)), 4)
+        rgb[(t > 45.0) & (t < 46.0)] = np.nan
+        means[name] = rgb
+    t_ns = 1_766_059_200_000_000_000 + np.round(t * 1e9).astype(np.int64)
+    return t_ns, means
+
+
+def write_means(folder: Path, t_ns: np.ndarray, means: dict[str, np.ndarray]) -> None:
     cols = {"t0_ns": t_ns}
     for name, rgb in means.items():
         for k, c in enumerate("rgb"):
             cols[f"{name}_{c}"] = rgb[:, k]
     pd.DataFrame(cols).to_csv(folder / "means.csv", index=False, float_format="%.17g")
+
+
+def write_options(folder: Path, t_ns: np.ndarray, means: dict[str, np.ndarray]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    write_means(folder, t_ns, means)
+    for algo in ("pos", "chrom"):
+        for label, options in OPTIONS.items():
+            _, _, est = chain.run(t_ns, means, algo, **options)
+            pd.DataFrame(
+                {
+                    "t_end_ms": [e.t_end_ms for e in est],
+                    "bpm": [e.bpm for e in est],
+                    "snr_db": [e.snr_db for e in est],
+                    "quality": [e.quality for e in est],
+                    "halved": [e.halved for e in est],
+                    "raw_bpm": [e.raw_bpm for e in est],
+                    "agree": [e.agree for e in est],
+                }
+            ).to_csv(folder / f"estimates_{algo}_{label}.csv", index=False, float_format="%.9g")
+    print(f"golden files in {folder}")
+
+
+def write(folder: Path, t_ns: np.ndarray, means: dict[str, np.ndarray]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    write_means(folder, t_ns, means)
 
     t_s = (t_ns - t_ns[0]) / 1e9
     n_grid = int(np.floor(t_s[-1] * chain.FS)) + 1
@@ -120,6 +185,7 @@ def main() -> None:
         t_ns, means = synthetic_means()
         write(GOLDEN / "synthetic", t_ns, means)
         vector_means(GOLDEN / "synthetic")
+        write_options(GOLDEN / "options", *option_means())
 
 
 if __name__ == "__main__":
