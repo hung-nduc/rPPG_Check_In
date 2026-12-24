@@ -208,7 +208,7 @@ by the broker for later subscribers. Each device logs in with its own user (`hub
 | phone_hr | **(proposed)** true: phone-only heart rate mode, below (default false when absent) | phone |
 | kiosk_source | **(proposed)** which heart rate the kiosk shows: `"hub"` (default when absent), `"phone"`, `"quality"` (weighted by each side's SNR) or `"custom"` (weighted by `hub_share`); rules under `rppg/hub/hr`, `shown` | hub |
 | hub_share | **(proposed)** 0 to 1, the hub's share for `"custom"`; the phone gets the rest (default 0.5, the plain average) | hub |
-| buzzer | **(proposed)** the kiosk buzzer (section 14): `{"on":true,"ready":true,"step":true,"sos":true,"quiet":"22:00-07:00","mute_until":null}`; absent fields keep these defaults | hub |
+| buzzer | **(proposed)** the kiosk buzzer (section 14): `{"on":true,"ready":true,"start":true,"measure":true,"step":true,"end":true,"sos":true,"quiet":"22:00-07:00","mute_until":null}`; absent fields keep these defaults | hub |
 | preview_until | **(proposed)** ms since 1970 until which other devices may see the camera picture (section 11); null or absent: off | hub |
 
 A device that reads an unknown value keeps its current setting and publishes a warning on
@@ -393,7 +393,7 @@ with the shape of `rppg/phone/ack`.
 {"cmd":"replay","session":"20261230_V03","settings":["base","q70","q50","l2","l3","fps15"]}
 ```
 
-`beep` plays `chime`, `step` or `sos` once on the buzzer (section 14), also in quiet hours, as a
+`beep` plays `chime`, `start`, `measure`, `step`, `end`, `stopped` or `sos` once on the buzzer (section 14), also in quiet hours, as a
 test. `replay` queues the replays of a stored master, the same as the `replay` binary; one runs
 at a time, after any queued before it, and progress goes to `rppg/hub/replay`:
 `{"session":"20261230_V03","setting":"q70","state":"running","done":1,"total":6}` (`state`
@@ -604,7 +604,11 @@ write permission) it logs once and stays silent.
 | Sound | When | Pattern |
 | --- | --- | --- |
 | `chime` | `ready`: the first estimate of a check-in or study whose quality is not `weak` | 880 Hz 120 ms, 60 ms gap, 1320 Hz 180 ms |
-| `step` | `step`: a study step starts | 1000 Hz 150 ms |
+| `start` | `start`: a study or comparison starts | 523, 659 Hz 120 ms each, 784 Hz 220 ms, 40 ms gaps |
+| `measure` | `measure`: a scored step starts, except as the first step (in a comparison: the settling time is over) | 1000 Hz 100 ms twice, 100 ms gap |
+| `step` | `step`: any other step after the first starts | 1000 Hz 150 ms |
+| `end` | `end`: the last step is done | 784, 659 Hz 120 ms each, 523 Hz 320 ms, 40 ms gaps |
+| `stopped` | `end`: the study was stopped early, or its session was closed | 440 Hz 600 ms |
 | `sos` | `sos`: no phone connected to `/ingest` for 30 s while the hub runs; again every 2 min until a phone connects | Morse SOS at 1000 Hz: dot 120 ms, dash 360 ms, 120 ms between signs, 360 ms between letters |
 
 Nothing sounds while `on` is false, during `quiet` hours (hub local time; an empty string means

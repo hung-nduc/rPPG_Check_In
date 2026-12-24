@@ -282,10 +282,29 @@
                 <td><button data-beep="chime">Play test</button></td>
               </tr>
               <tr>
-                <td><input type="checkbox" id="bzStep" aria-label="Sound when the next study step starts" /></td>
-                <td>Study: next step starts</td>
+                <td><input type="checkbox" id="bzStart" aria-label="Sound when a study or comparison starts" /></td>
+                <td>Study or comparison starts</td>
+                <td class="muted">three rising tones</td>
+                <td><button data-beep="start">Play test</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" id="bzMeasure" aria-label="Sound when a measured step starts" /></td>
+                <td>Settling is over, a measured step starts</td>
+                <td class="muted">two short beeps</td>
+                <td><button data-beep="measure">Play test</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" id="bzStep" aria-label="Sound when any other study step starts" /></td>
+                <td>Any other step starts</td>
                 <td class="muted">one short beep</td>
                 <td><button data-beep="step">Play test</button></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" id="bzEnd" aria-label="Sound when a study or comparison ends" /></td>
+                <td>Study or comparison ends</td>
+                <td class="muted">three falling tones; stopped early: one long low tone</td>
+                <td><button data-beep="end">Play test</button>
+                  <button data-beep="stopped">Test stopped</button></td>
               </tr>
               <tr class="sos">
                 <td><input type="checkbox" id="bzSos" aria-label="SOS when the phone is not found" /></td>
@@ -296,6 +315,11 @@
             </tbody>
           </table>
           <div class="side">
+            <div class="chk">
+              <input type="checkbox" id="bzOn" />
+              <label for="bzOn" class="check" style="display: inline">Kiosk sounds on</label>
+              <span id="bzOff" class="warn"></span>
+            </div>
             <div class="chk">
               <input type="checkbox" id="bzQuiet" />
               <label for="bzQuiet" class="check" style="display: inline"
@@ -862,14 +886,33 @@
       };
 
       // ---------------------------------------------------------------- kiosk buzzer
-      const BZ_DEFAULT = { on: true, ready: true, step: true, sos: true, quiet: "22:00-07:00", mute_until: null };
+      const BZ_DEFAULT = {
+        on: true,
+        ready: true,
+        start: true,
+        measure: true,
+        step: true,
+        end: true,
+        sos: true,
+        quiet: "22:00-07:00",
+        mute_until: null,
+      };
+      // switch id: field of the config
+      const BZ_SWITCH = {
+        bzOn: "on",
+        bzReady: "ready",
+        bzStart: "start",
+        bzMeasure: "measure",
+        bzStep: "step",
+        bzEnd: "end",
+        bzSos: "sos",
+      };
       let bz = { ...BZ_DEFAULT };
       const hhmm = (ms) =>
         new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
       function showBuzzer() {
-        $("bzReady").checked = bz.ready !== false;
-        $("bzStep").checked = bz.step !== false;
-        $("bzSos").checked = bz.sos !== false;
+        for (const [id, key] of Object.entries(BZ_SWITCH)) $(id).checked = bz[key] !== false;
+        $("bzOff").textContent = bz.on === false ? "All sounds are off, except tests" : "";
         const q = typeof bz.quiet === "string" ? bz.quiet : "";
         const m = /^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(q);
         if (m) {
@@ -893,9 +936,7 @@
         bz = next;
         showBuzzer();
       };
-      $("bzReady").onchange = () => setBuzzer({ ready: $("bzReady").checked });
-      $("bzStep").onchange = () => setBuzzer({ step: $("bzStep").checked });
-      $("bzSos").onchange = () => setBuzzer({ sos: $("bzSos").checked });
+      for (const [id, key] of Object.entries(BZ_SWITCH)) $(id).onchange = () => setBuzzer({ [key]: $(id).checked });
       $("bzQuiet").onchange = () =>
         setBuzzer({ quiet: $("bzQuiet").checked ? `${$("bzFrom").value}-${$("bzTo").value}` : "" });
       const quietTimes = () => {

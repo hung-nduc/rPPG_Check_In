@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::buzzer::{Event, Sound};
 use crate::store::{StoreMsg, valid_session_name};
 use crate::{App, Level, now_ns};
 
@@ -574,6 +575,17 @@ fn sample_now(app: &App, latest: &Option<(i64, Option<f64>, String)>, now_ms: i6
     }
 }
 
+/// The buzzer sound of an action, if it has one (PROTOCOL section 14).
+fn sound_of(study: &Study, action: &Action) -> Option<Sound> {
+    match action {
+        Action::Step(i) if study.steps()[*i].scored => Some(Sound::Measure),
+        Action::Step(_) => Some(Sound::Step),
+        Action::StopSession if study.state() == State::Done => Some(Sound::End),
+        Action::StopSession => Some(Sound::Stopped),
+        Action::Condition(_) | Action::Mark(_) => None,
+    }
+}
+
 fn apply(
     app: &App,
     store: &std_mpsc::Sender<StoreMsg>,
@@ -582,6 +594,9 @@ fn apply(
     t_ms: i64,
 ) {
     for a in actions {
+        if let Some(s) = sound_of(&run.study, &a) {
+            let _ = app.buzz.send(Event::Study(s));
+        }
         match a {
             Action::Condition(condition) => {
                 let _ = store.send(StoreMsg::Condition { condition, t_ms });
@@ -589,9 +604,7 @@ fn apply(
             Action::Mark(text) => {
                 let _ = store.send(StoreMsg::Mark { text, t_ms });
             }
-            Action::Step(_) => {
-                let _ = app.buzz.send(crate::buzzer::Event::Step);
-            }
+            Action::Step(_) => {}
             Action::StopSession => {
                 let j = study_json(&run.study, &run.volunteer, run.started_ms, Some(t_ms));
                 let _ = store.send(StoreMsg::StudyJson(j));
@@ -647,6 +660,7 @@ async fn start(
         t_ms,
         None,
     )));
+    let _ = app.buzz.send(Event::Study(Sound::Start));
     apply(app, store, &run, actions, t_ms);
     Ok(run)
 }
@@ -717,6 +731,7 @@ async fn run(app: Arc<App>, store: std_mpsc::Sender<StoreMsg>, mut rx: Unbounded
                 let open = app.session.lock().unwrap().clone();
                 if open.as_deref() != Some(r.study.session.as_str()) {
                     r.study.abandon(t_ms);
+                    let _ = app.buzz.send(Event::Study(Sound::Stopped));
                     app.log(Level::Warn, "study stopped: its session was closed");
                 } else {
                     let sample = sample_now(&app, &latest, t_ms);
@@ -889,6 +904,41 @@ mod tests {
             })
             .collect();
         assert_eq!(steps, vec![1, 2, 3, 4, 5]);
+    }
+
+    /// Runs a plan to its end and returns its sounds with their times.
+    fn sounds(mut s: Study, to: i64) -> Vec<(i64, Sound)> {
+        let acts = run_to(&mut s, 0, to, &Sample::none());
+        acts.iter()
+            .filter_map(|(t, a)| sound_of(&s, a).map(|x| (*t, x)))
+            .collect()
+    }
+
+    #[test]
+    fn sounds_tell_measuring_steps_from_the_others_and_the_end_from_a_stop() {
+        use Sound::{End, Measure, Step as Next, Stopped};
+        assert_eq!(
+            sounds(started(), 480),
+            [
+                (30, Measure),
+                (150, Measure),
+                (270, Next),
+                (300, Measure),
+                (450, Next),
+                (480, End)
+            ]
+        );
+        // The comparison: 30 s to settle, 120 s measured (hub/web/compare.js STEPS).
+        let compare = vec![
+            step("Settle and tap", "still_lit", 30, false, ""),
+            step("Still", "still_lit", 120, true, ""),
+        ];
+        let s = Study::start("expA_x", "x", compare, 0).0;
+        assert_eq!(sounds(s, 150), [(30, Measure), (150, End)]);
+
+        let mut s = started();
+        let stop = s.stop(5 * S);
+        assert_eq!(sound_of(&s, stop.last().unwrap()), Some(Stopped));
     }
 
     #[test]

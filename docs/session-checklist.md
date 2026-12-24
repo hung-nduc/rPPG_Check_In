@@ -27,8 +27,11 @@ closed during a study without stopping it.
 Session name: date and code, e.g. `20261230_V03`. On the Experiments page fill in the volunteer
 (code, skin type, room light, Fit 3 clock note, consent), check "Before starting", press
 **Apply study settings**, then **Start study**. The hub then steps through the protocol by
-itself: it changes the condition tag, shows each step's instruction on the kiosk, beeps at each
-step, and adds the `tap`, `talk start` and `talk end` marks.
+itself: it changes the condition tag, shows each step's instruction on the kiosk, and adds the `tap`, `talk start` and `talk end` marks.
+
+Kiosk sounds: three rising tones = started; two short beeps = a measured part starts, keep still;
+one beep = another step; three falling tones = finished; one long low tone = stopped early. They
+are silent in quiet hours or with **Kiosk sounds on** off (Management, System page).
 
 | # | Step | Condition | Length | Your part |
 | --- | --- | --- | --- | --- |

@@ -11,7 +11,7 @@ use std::sync::mpsc as std_mpsc;
 
 use serde_json::{Value, json};
 
-use crate::buzzer::{Event, Sound};
+use crate::buzzer::{Event, SOUND_NAMES, Sound};
 use crate::replay::{self, Setting};
 use crate::signal::{Algo, Options};
 use crate::store::valid_session_name;
@@ -164,7 +164,7 @@ pub fn spawn(app: Arc<App>, data: PathBuf) {
                         Some(s) => Sound::parse(s),
                     };
                     match sound {
-                        None => app.ack("beep", false, "sound: chime, step or sos"),
+                        None => app.ack("beep", false, format!("sound: {SOUND_NAMES}")),
                         Some(s) => {
                             let status = *app.buzzer_status.lock().unwrap();
                             let _ = app.buzz.send(Event::Beep(s));

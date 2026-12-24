@@ -10,7 +10,9 @@
 //!   is connected, and after 5 s in a row without a real estimate (the hr payloads of a run
 //!   without face frames are the "waiting" ones, without `regions`). It fires on the first hr
 //!   payload whose `shown` has a bpm and a quality that is not `weak`, and disarms.
-//! - `step` is sent by the study runner for every step after the first.
+//! - The study runner sends `start`, `measure` (a scored step begins after the first step), `step`
+//!   (any other step after the first), `end` and `stopped`. `end` in the config covers both of
+//!   the last two.
 //! - A sound that is not allowed (off, quiet hours, muted) is dropped, not delayed; the SOS alarm
 //!   is retried every second until it may sound, then repeats every 2 minutes.
 
@@ -36,7 +38,18 @@ pub enum Sound {
     Chime,
     Step,
     Sos,
+    /// A study or comparison started.
+    Start,
+    /// A scored step begins: keep still from now on.
+    Measure,
+    /// All steps are done.
+    End,
+    /// Ended early.
+    Stopped,
 }
+
+/// The names `parse` knows, for the answer to an unknown one.
+pub const SOUND_NAMES: &str = "chime, start, measure, step, end, stopped or sos";
 
 impl Sound {
     pub fn parse(name: &str) -> Option<Self> {
@@ -44,6 +57,10 @@ impl Sound {
             "chime" => Some(Sound::Chime),
             "step" => Some(Sound::Step),
             "sos" => Some(Sound::Sos),
+            "start" => Some(Sound::Start),
+            "measure" => Some(Sound::Measure),
+            "end" => Some(Sound::End),
+            "stopped" => Some(Sound::Stopped),
             _ => None,
         }
     }
@@ -53,6 +70,10 @@ impl Sound {
         match self {
             Sound::Chime => vec![(880, 120), (0, 60), (1320, 180)],
             Sound::Step => vec![(1000, 150)],
+            Sound::Start => vec![(523, 120), (0, 40), (659, 120), (0, 40), (784, 220)],
+            Sound::Measure => vec![(1000, 100), (0, 100), (1000, 100)],
+            Sound::End => vec![(784, 120), (0, 40), (659, 120), (0, 40), (523, 320)],
+            Sound::Stopped => vec![(440, 600)],
             Sound::Sos => {
                 const DOT: u32 = 120;
                 const DASH: u32 = 360;
@@ -80,8 +101,8 @@ impl Sound {
 /// What the study runner and the `beep` command ask of the buzzer task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
-    /// A study step started (subject to the `step` flag, quiet hours and mute).
-    Step,
+    /// Something happened in a study (subject to the sound's flag, quiet hours and mute).
+    Study(Sound),
     /// A test sound: plays whatever the flags say.
     Beep(Sound),
 }
@@ -93,6 +114,9 @@ pub struct Config {
     pub ready: bool,
     pub step: bool,
     pub sos: bool,
+    pub start: bool,
+    pub measure: bool,
+    pub end: bool,
     /// Quiet window as (start, end) in minutes of the local day; may wrap midnight.
     pub quiet: Option<(u16, u16)>,
     pub mute_until: Option<i64>,
@@ -105,6 +129,9 @@ impl Default for Config {
             ready: true,
             step: true,
             sos: true,
+            start: true,
+            measure: true,
+            end: true,
             quiet: Some((22 * 60, 7 * 60)),
             mute_until: None,
         }
@@ -137,6 +164,9 @@ impl Config {
             ready: b["ready"].as_bool().unwrap_or(d.ready),
             step: b["step"].as_bool().unwrap_or(d.step),
             sos: b["sos"].as_bool().unwrap_or(d.sos),
+            start: b["start"].as_bool().unwrap_or(d.start),
+            measure: b["measure"].as_bool().unwrap_or(d.measure),
+            end: b["end"].as_bool().unwrap_or(d.end),
             quiet: b["quiet"].as_str().and_then(parse_quiet).unwrap_or(d.quiet),
             mute_until: b["mute_until"].as_i64(),
         }
@@ -156,6 +186,9 @@ impl Config {
             Sound::Chime => self.ready,
             Sound::Step => self.step,
             Sound::Sos => self.sos,
+            Sound::Start => self.start,
+            Sound::Measure => self.measure,
+            Sound::End | Sound::Stopped => self.end,
         };
         self.on
             && flag
@@ -462,9 +495,9 @@ pub fn spawn(app: Arc<App>) {
                     let Some(ev) = ev else { return };
                     let now = now_ns() / 1_000_000;
                     match ev {
-                        Event::Step => {
-                            if config(&app).allowed(Sound::Step, now, local_minutes(now)) {
-                                let _ = player.send(Sound::Step);
+                        Event::Study(s) => {
+                            if config(&app).allowed(s, now, local_minutes(now)) {
+                                let _ = player.send(s);
                             }
                         }
                         Event::Beep(s) => {
@@ -536,6 +569,16 @@ mod tests {
         assert_eq!(sos.last().unwrap().0, 1000);
         assert_eq!(Sound::parse("chime"), Some(Sound::Chime));
         assert_eq!(Sound::parse("x"), None);
+        // Every name in the list is known, and no two sounds are the same.
+        let all: Vec<_> = SOUND_NAMES
+            .split([',', ' '])
+            .filter(|n| !n.is_empty() && *n != "or")
+            .map(|n| Sound::parse(n).expect(n).pattern())
+            .collect();
+        assert_eq!(all.len(), 7);
+        for (i, p) in all.iter().enumerate() {
+            assert!(!all[..i].contains(p), "sound {i} repeats another");
+        }
     }
 
     #[test]
@@ -575,7 +618,13 @@ mod tests {
     fn allowed_follows_flags_quiet_and_mute() {
         let noon = 12 * 60;
         let c = Config::default();
-        for s in [Sound::Chime, Sound::Step, Sound::Sos] {
+        for s in [
+            Sound::Chime,
+            Sound::Step,
+            Sound::Sos,
+            Sound::Start,
+            Sound::End,
+        ] {
             assert!(c.allowed(s, 1000, noon));
             assert!(!c.allowed(s, 1000, 23 * 60), "quiet hours");
         }
@@ -590,6 +639,12 @@ mod tests {
         };
         assert!(!no_step.allowed(Sound::Step, 0, noon));
         assert!(no_step.allowed(Sound::Chime, 0, noon));
+        assert!(no_step.allowed(Sound::Measure, 0, noon));
+        let c = Config::from_config(&json!({"buzzer": {"start": false, "end": false}}));
+        for s in [Sound::Start, Sound::End, Sound::Stopped] {
+            assert!(!c.allowed(s, 0, noon));
+        }
+        assert!(c.allowed(Sound::Measure, 0, noon) && c.allowed(Sound::Step, 0, noon));
         let muted = Config {
             mute_until: Some(10_000),
             ..Config::default()
