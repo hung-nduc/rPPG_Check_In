@@ -375,6 +375,21 @@ export class Picture {
   }
 }
 
+// ------------------------------------------------------------ the kiosk stage
+/** A window this wide or wider (width / height) gets the 16:9 kiosk screen. */
+export const WIDE_FROM = 1.55;
+/** The kiosk stage for a window (or a screen) of w x h: 1280 x 720, else 1024 x 768. */
+export const stageFor = (w, h) =>
+  w / h >= WIDE_FROM ? { w: 1280, h: 720, wide: true } : { w: 1024, h: 768, wide: false };
+/**
+ * Scales a framed /kiosk (`.preview-box` of management.css) to its box. The frame gets the stage's
+ * own size, so the page inside picks the same layout as the screen.
+ */
+export function fitPreview(box, frame, stage) {
+  box.classList.toggle("wide", stage.wide);
+  if (frame) frame.style.transform = `scale(${box.clientWidth / stage.w})`;
+}
+
 // ------------------------------------------------------------ broker login
 /**
  * Asks the hub for the broker login (docs/PROTOCOL.md 15.5). 200: {url, user, password} from it;

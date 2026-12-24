@@ -574,6 +574,8 @@ pub struct Security {
     pub pairing: Mutex<Pairing>,
     /// Displays waiting for Management's approval (docs/PROTOCOL.md 15.8).
     pub displays: Mutex<crate::display::Requests>,
+    /// Each paired display's window size (w, h), as its kiosk page last said (PROTOCOL 15.8).
+    pub screens: Mutex<std::collections::HashMap<i64, (u32, u32)>>,
     sessions: Mutex<Sessions>,
     limiter: Mutex<LoginLimiter>,
     /// Device ids revoked now, for live `/ingest` links to close on.
@@ -587,6 +589,7 @@ impl Default for Security {
             tech_pin: Mutex::new(None),
             pairing: Mutex::new(Pairing::default()),
             displays: Mutex::new(crate::display::Requests::default()),
+            screens: Mutex::default(),
             sessions: Mutex::new(Sessions::default()),
             limiter: Mutex::new(LoginLimiter::default()),
             revoked: broadcast::channel(16).0,

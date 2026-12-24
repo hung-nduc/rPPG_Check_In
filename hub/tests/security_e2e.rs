@@ -1513,6 +1513,15 @@ async fn display_pairing_flow() {
         (&l[0]["online"], &l[0]["revoked"]),
         (&json!(true), &json!(false))
     );
+    // the screen's shape: kept when both numbers are sensible, else the last good one stays
+    assert_eq!(l[0]["screen"], json!(null));
+    for query in ["w=1366&h=768", "w=1&h=768", "w=abc"] {
+        let path = format!("/api/display/status?{query}");
+        let r = plain(LOOP, p, "GET", &path, &hdr, None).await;
+        assert_eq!(r.status, 200, "{query}");
+    }
+    let l = adm(&h, "GET", "/api/displays").await.json();
+    assert_eq!(l[0]["screen"], json!({"w": 1366, "h": 768}));
     // "return to setup": the page sees it, leaves, and the token stops working
     assert_eq!(
         adm(&h, "POST", &format!("/api/displays/{id}/setup"))

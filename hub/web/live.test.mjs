@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { stageFor } from "./common.js";
 import * as L from "./live.js";
 
 const NOW = 1_000_000;
@@ -99,4 +100,26 @@ test("a free recording is one that no study runs", () => {
   say("20261224_V03");
   say("20261224_V03");
   assert.equal(L.recording(live, NOW), null);
+});
+
+test("previews take the shape of the screen heard from last, 4:3 when unknown", () => {
+  const screen = (last_seen_ms, w, h, more = {}) => ({
+    revoked: false,
+    last_seen_ms,
+    screen: w ? { w, h } : null,
+    ...more,
+  });
+  const shape = (list) => L.previewStage(list).w;
+  for (const list of [null, [], [screen(1, 0, 0)], [screen(null, 1920, 1080)]])
+    assert.equal(shape(list), 1024);
+  assert.equal(shape([screen(1, 1920, 1080)]), 1280);
+  assert.equal(shape([screen(1, 1366, 768), screen(2, 1024, 768)]), 1024);
+  assert.equal(shape([screen(2, 1366, 768), screen(1, 1024, 768)]), 1280);
+  // the newest one says nothing yet: 4:3, not an older screen's shape
+  assert.equal(shape([screen(1, 1280, 720), screen(2, 0, 0)]), 1024);
+  assert.equal(shape([screen(1, 1024, 768), screen(2, 1280, 720, { revoked: true })]), 1024);
+  assert.deepEqual(
+    [stageFor(1280, 1024), stageFor(1280, 800), stageFor(1550, 1000)].map((s) => s.wide),
+    [false, true, true],
+  );
 });

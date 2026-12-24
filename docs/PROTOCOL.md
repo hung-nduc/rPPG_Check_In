@@ -894,8 +894,13 @@ also clears the stale cookie). A removed display still knows its hub, so the pag
 without a controller. `DELETE /api/displays` (Management's "Clear all") does this to every display
 and also empties the list: `{"ok":true,"cleared":2}`. a) and b) go to the plain `/display-setup` (choose a hub).
 `GET /api/displays` (Management) lists `[{"id":"k3","name":...,"address":...,"created_ms":...,
-"last_seen_ms":...,"revoked":false,"setup_pending":false,"video":false,"online":true}]` (`online` = heard from in the
-last 15 s). A paired display that opens `/display-setup` is offered "Open the kiosk" and "Pair
+"last_seen_ms":...,"revoked":false,"setup_pending":false,"video":false,"online":true,"screen":null}]` (`online` = heard from in the
+last 15 s). Each entry also has `"screen":{"w":1280,"h":720}`, the window size its kiosk page last
+reported, or `null`: the page adds `?w=<innerWidth>&h=<innerHeight>` to its
+`GET /api/display/status` poll (not when framed in Management); both must be integers from 200 to
+8000, else they are ignored. The hub keeps the size in memory only. Management's previews draw the
+shape of the screen heard from last: 16:9 (1280 x 720) from width / height 1.55, else and when
+unknown 4:3 (1024 x 768), the same choice as the kiosk page's own. A paired display that opens `/display-setup` is offered "Open the kiosk" and "Pair
 again" (which leaves).
 
 **Controller bindings** (browser Gamepad API, "standard" mapping, polled with

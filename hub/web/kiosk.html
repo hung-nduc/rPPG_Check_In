@@ -521,6 +521,294 @@
         color: var(--ink-2);
         gap: 16px;
       }
+      /* ---- 16:9 (.wide on #stage, chosen in fit()): a 1280 x 720 stage, the picture on the left,
+         the phone mounted above the screen. 1024 x 768 takes none of these rules. */
+      #stage.wide {
+        width: 1280px;
+        height: 720px;
+        padding: 18px 28px 12px;
+        display: grid;
+        grid-template-columns: 736px minmax(0, 1fr);
+        grid-template-rows: auto auto minmax(0, 1fr) auto;
+        grid-template-areas: "head head" "bar bar" "cam side" "foot foot";
+        gap: 0 32px;
+        line-height: 1.3;
+      }
+      .wide header {
+        grid-area: head;
+        align-items: center;
+        margin-bottom: 12px;
+      }
+      .wide #clock {
+        color: var(--ink-3);
+      }
+      .wide .status {
+        font-size: 18px;
+      }
+      .wide .status i {
+        width: 11px;
+        height: 11px;
+      }
+      .wide #bar {
+        grid-area: bar;
+        margin-bottom: 12px;
+      }
+      .wide footer {
+        grid-area: foot;
+        margin-top: 12px;
+        font-size: 14px;
+      }
+      #stage.wide #lower {
+        grid-area: cam;
+        min-width: 0;
+      }
+      #stage.wide .zone {
+        justify-content: center;
+        gap: 10px;
+      }
+      #stage.wide .cam {
+        flex: none;
+        width: 736px;
+        height: 552px;
+      }
+      #stage.wide .band,
+      #stage.wide .sband {
+        grid-area: side;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: stretch;
+        gap: 18px;
+        height: auto;
+        min-width: 0;
+        min-height: 0;
+      }
+      .wide .ring {
+        flex: none;
+        align-self: center;
+        width: 268px;
+        height: 268px;
+      }
+      .wide #bpm {
+        font-size: 112px;
+      }
+      .wide #unit {
+        font-size: 18px;
+      }
+      .wide .side {
+        gap: 18px;
+      }
+      .wide #message {
+        font-size: 36px;
+      }
+      .wide .chip {
+        font-size: 20px;
+        gap: 10px;
+        padding: 7px 16px;
+      }
+      .wide .chip svg {
+        width: 20px;
+        height: 20px;
+      }
+      .wide #hint {
+        font-size: 20px;
+        color: var(--ink-3);
+      }
+      .wide .wave {
+        flex: none;
+        height: 112px;
+      }
+      .wide .wave span {
+        font-size: 14px;
+        top: 8px;
+      }
+      .wide .pill {
+        top: 14px;
+        padding: 5px 12px;
+        font-size: 15px;
+      }
+      .wide .pill i {
+        width: 11px;
+        height: 11px;
+      }
+      .wide #tagL {
+        left: 14px;
+      }
+      .wide #tagR,
+      .wide #tagFlash {
+        right: 14px;
+      }
+      .wide #tagFlash {
+        top: auto;
+        bottom: 14px;
+      }
+      .wide #nocam {
+        font-size: 24px;
+      }
+      .wide #nocam svg {
+        width: 120px;
+        height: 120px;
+      }
+      .wide #legend {
+        font-size: 15px;
+        gap: 22px;
+      }
+      .wide #legend i {
+        width: 11px;
+        height: 11px;
+        margin-right: 7px;
+      }
+      /* the study side: time left, what to do, the steps */
+      .wide .count {
+        flex: none;
+        align-items: flex-start;
+      }
+      .wide #left {
+        font-size: 124px;
+        line-height: 0.95;
+      }
+      .wide .count div:last-child {
+        font-size: 18px;
+      }
+      .wide .mid {
+        flex: none;
+        gap: 18px;
+      }
+      #stage.wide #stepText {
+        font-size: 36px;
+      }
+      .wide #getReady {
+        order: 1;
+        padding: 12px 18px;
+        font-size: 20px;
+      }
+      .wide #grHead {
+        font-size: 24px;
+      }
+      /* a plan with many steps: the list gives way and keeps the current step in sight */
+      .wide #stepList {
+        position: relative;
+        flex: 0 1 auto;
+        min-height: 0;
+        overflow: hidden;
+        gap: 0;
+      }
+      #stage.wide #stepList div {
+        gap: 12px;
+        padding: 5px 12px;
+        font-size: 17px;
+      }
+      /* reading: the text takes the wide side; count, task and picture stack in the narrow one */
+      #stage.wide.readmode {
+        grid-template-columns: 372px minmax(0, 1fr);
+        grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+        grid-template-areas: "head head" "bar bar" "count read" "mid read" "cam read" "foot foot";
+      }
+      #stage.wide.readmode .sband,
+      #stage.wide.readmode #lower {
+        display: contents;
+      }
+      .wide.readmode .count {
+        grid-area: count;
+      }
+      .wide.readmode .mid {
+        grid-area: mid;
+        margin-top: 14px;
+        gap: 10px;
+      }
+      .wide.readmode #stepList {
+        display: none;
+      }
+      .wide.readmode #left {
+        font-size: 96px;
+      }
+      #stage.wide.readmode:has(.mid.ready) #left {
+        font-size: 72px;
+      }
+      #stage.wide.readmode #stepText {
+        font-size: 25px;
+      }
+      #stage.wide.readmode .mid.ready #stepText {
+        font-size: 20px;
+      }
+      .wide.readmode #getReady {
+        padding: 8px 14px;
+        font-size: 17px;
+      }
+      .wide.readmode #grHead {
+        font-size: 20px;
+      }
+      #stage.wide.readmode #lower .zone {
+        grid-area: cam;
+        width: auto;
+        justify-content: flex-end;
+      }
+      #stage.wide.readmode .cam {
+        width: 372px;
+        height: 279px;
+      }
+      .wide.readmode .pill {
+        top: 8px;
+        font-size: 13px;
+      }
+      .wide.readmode #tagL {
+        left: 8px;
+      }
+      .wide.readmode #tagR,
+      .wide.readmode #tagFlash {
+        right: 8px;
+      }
+      .wide.readmode #tagFlash {
+        top: auto;
+        bottom: 8px;
+      }
+      .wide.readmode #legend {
+        font-size: 13px;
+        gap: 18px;
+      }
+      #stage.wide #readCard {
+        grid-area: read;
+        min-height: 0;
+        max-width: none;
+        padding: 24px 32px;
+        font-size: 38px;
+      }
+      #stage.wide #readCard .w {
+        padding: 0 4px;
+        margin: 0 -4px;
+      }
+      #stage.wide #readCard .turn {
+        padding: 0 14px;
+        font-size: 0.78em;
+        line-height: 1.35;
+      }
+      /* pairing */
+      #stage.wide #pair {
+        grid-template-columns: 440px minmax(0, 1fr);
+        gap: 64px;
+        padding: 40px 96px;
+      }
+      .wide #pairQr {
+        width: 440px;
+        height: 440px;
+        padding: 26px;
+      }
+      .wide #pair h2 {
+        font-size: 44px;
+        margin-bottom: 14px;
+      }
+      .wide #pairCode {
+        font-size: 116px;
+        letter-spacing: 0.1em;
+        line-height: 1.05;
+      }
+      .wide #pair .fp,
+      .wide #pair .left {
+        font-size: 24px;
+      }
+      .wide #pair .how {
+        font-size: 26px;
+      }
     </style>
   </head>
   <body class="kiosk" data-mgmt="0">
@@ -628,7 +916,7 @@
 
     <script type="module">
       import { Mqtt, brokerSettings } from "./mqtt-lite.js";
-      import { $, Picture, clock, studySteps, hubBroker } from "./common.js";
+      import { $, Picture, clock, studySteps, hubBroker, stageFor } from "./common.js";
       import { HOLD_MS, holdStep, initialHold, leaveHeld, merge, snapshot } from "./display-nav.js";
       import { at, follow, position, schedule, tokens } from "./reading.js";
 
@@ -638,14 +926,35 @@
       if (!framed) document.body.classList.add("top");
 
       // ---------------------------------------------------------------- stage scale
+      // The window's own shape picks the stage: 1024 x 768, or 1280 x 720 (.wide) for a wide screen.
       let scale = 1;
+      let wide = false;
       function fit() {
-        scale = Math.min(innerWidth / 1024, innerHeight / 768);
+        const stage = stageFor(innerWidth, innerHeight);
+        const changed = wide !== stage.wide;
+        wide = stage.wide;
+        $("stage").classList.toggle("wide", wide);
+        scale = Math.min(innerWidth / stage.w, innerHeight / stage.h);
         $("stage").style.transform =
-          `translate(${(innerWidth - 1024 * scale) / 2}px, ${(innerHeight - 768 * scale) / 2}px) scale(${scale})`;
+          `translate(${(innerWidth - stage.w * scale) / 2}px, ${(innerHeight - stage.h * scale) / 2}px) scale(${scale})`;
+        if (changed) {
+          render();
+          if (!$("readCard").hidden) fitReadCard();
+        }
         drawWave();
         pic.draw();
       }
+      // Where the camera stands: on the 16:9 screen the phone is mounted above it, like a webcam.
+      const cameraText = () =>
+        wide
+          ? {
+              line: "The camera is just above this screen",
+              hint: "Hold still and look at the camera.",
+            }
+          : {
+              line: "The camera is just below this screen",
+              hint: "Hold still and look at the camera view below.",
+            };
 
       // ---------------------------------------------------------------- state
       const NOT_CONNECTED_MS = 5000;
@@ -698,11 +1007,14 @@
         const inStudy = studyOn();
         for (const id of ["hdrCheck", "bandCheck"]) $(id).hidden = inStudy;
         for (const id of ["hdrStudy", "bar", "bandStudy"]) $(id).hidden = !inStudy;
-        $("fMid").textContent = inStudy
-          ? "Your reading is shown when the study ends"
-          : "The camera is just below this screen";
+        // On the 16:9 screen the camera's line stays in the middle, under the camera.
+        const ends = "Your reading is shown when the study ends";
+        const camLine = cameraText().line;
+        $("fMid").textContent = inStudy && !wide ? ends : camLine;
         $("fRight").textContent = inStudy
-          ? "The camera is just below this screen"
+          ? wide
+            ? ends
+            : camLine
           : "Check-in reading, not a medical measurement";
         if (!inStudy) {
           $("stage").classList.remove("readmode");
@@ -733,7 +1045,7 @@
             const left = Math.max(1, Math.ceil((1 - progress) * (hr.win_s ?? 15)));
             $("message").textContent = "Measuring…";
             chip("clock", BLUE, `About ${left} s to go`);
-            $("hint").textContent = "Hold still and look at the camera view below.";
+            $("hint").textContent = cameraText().hint;
           } else {
             $("message").textContent = "Look at the camera";
             chip("clock", BLUE, "Waiting for your face");
@@ -796,11 +1108,16 @@
           card.append(e, " ");
           return e;
         });
-        // the texts fit at the stylesheet's size; a wider font on another machine gets a step less
-        card.style.fontSize = "";
-        for (let px = 29; px >= 22 && card.scrollHeight > card.clientHeight; px--)
-          card.style.fontSize = `${px}px`;
+        fitReadCard();
         readAt = -1;
+      }
+      // the texts fit at the stylesheet's size; a wider font on another machine gets a step less
+      function fitReadCard() {
+        const card = $("readCard");
+        card.style.fontSize = "";
+        const full = parseFloat(getComputedStyle(card).fontSize);
+        for (let px = full - 1; px >= 22 && card.scrollHeight > card.clientHeight; px--)
+          card.style.fontSize = `${px}px`;
       }
       function highlight(i) {
         if (i === readAt) return;
@@ -879,6 +1196,8 @@
           row.append(mk, nm, len);
           list.append(row);
         });
+        const now = list.querySelector(".now");
+        list.scrollTop = wide && now ? Math.max(0, now.offsetTop - now.offsetHeight) : 0;
         camera(connected());
         $("how").textContent = `${st.code || st.session} · ${clock(st.elapsed_s)} of ${clock(st.total_s)}`;
       }
@@ -1135,7 +1454,10 @@
       }
       async function checkPairing() {
         try {
-          const r = await fetch("/api/display/status", { cache: "no-store" });
+          // the screen's shape, so that Management's previews draw the same layout
+          const r = await fetch(`/api/display/status?w=${innerWidth}&h=${innerHeight}`, {
+            cache: "no-store",
+          });
           if (r.status === 401 || r.status === 403) return toSetup(false);
           if (!r.ok) return;
           const st = await r.json();

@@ -1,6 +1,7 @@
 // What the Management pages know about the system right now, and the words for it. Only pure
 // functions live here, so `node --test hub/web/live.test.mjs` can check them; shell.js fills the
 // `live` object from the broker and draws the status bar.
+import { stageFor } from "./common.js";
 import { fingerState, isRun } from "./compare.js";
 
 /** A device that has said nothing for this long is shown as silent. */
@@ -53,6 +54,13 @@ export function fingerStatus(live, now) {
     { "Not connected": "bad", "No data": "warn", "No finger": "warn", Reading: "on" }[state] ??
     "on";
   return { cls, text: state.toLowerCase() };
+}
+/** The stage the previews draw: that of the paired screen heard from last; 4:3 when unknown. */
+export function previewStage(displays) {
+  const last = (displays ?? [])
+    .filter((d) => !d.revoked && d.last_seen_ms != null)
+    .sort((a, b) => b.last_seen_ms - a.last_seen_ms)[0];
+  return last?.screen ? stageFor(last.screen.w, last.screen.h) : stageFor(4, 3);
 }
 export function kioskStatus(live, now) {
   if (!hubUp(live, now) || !live.displays) return { cls: "idle", text: "unknown" };

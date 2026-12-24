@@ -380,6 +380,15 @@ body.login #error {
   border: 0;
   transform-origin: 0 0;
 }
+/* a 16:9 kiosk screen (fitPreview() in common.js) */
+.preview-box.wide {
+  width: min(100%, 1280px, calc((100vh - 190px) * 16 / 9));
+  aspect-ratio: 16 / 9;
+}
+.preview-box.wide iframe {
+  width: 1280px;
+  height: 720px;
+}
 
 /* status bar under the header, on every page: the four devices, and the running recording */
 .strip {

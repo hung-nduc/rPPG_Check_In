@@ -245,3 +245,41 @@ body.setup #short {
   color: var(--s1);
   margin: 6px 0;
 }
+
+/* the fingerprint step on a wide screen (16:9): the fingerprint left, the two answers right, so
+   that nothing scrolls at 1280 x 720 */
+@media (min-aspect-ratio: 31/20) and (min-width: 1100px) {
+  body.setup .wrap:has(#info:not([hidden])) {
+    max-width: 1200px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 440px;
+    grid-template-rows: auto auto auto auto auto;
+    grid-template-areas:
+      "head head"
+      "title title"
+      "lead lead"
+      "note note"
+      "info menu";
+    column-gap: 56px;
+    align-content: start;
+  }
+  body.setup .wrap:has(#info:not([hidden])) h1 {
+    grid-area: head;
+  }
+  body.setup .wrap:has(#info:not([hidden])) h2 {
+    grid-area: title;
+  }
+  body.setup .wrap:has(#info:not([hidden])) #lead {
+    grid-area: lead;
+  }
+  body.setup .wrap:has(#info:not([hidden])) #note {
+    grid-area: note;
+  }
+  body.setup .wrap:has(#info:not([hidden])) #info {
+    grid-area: info;
+  }
+  body.setup .wrap:has(#info:not([hidden])) #menu {
+    grid-area: menu;
+    align-self: center;
+  }
+}

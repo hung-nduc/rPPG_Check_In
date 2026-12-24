@@ -108,7 +108,7 @@
       </div>
     </main>
     <script type="module">
-      import { $, fmt, time, clock, LineChart } from "./common.js";
+      import { $, fmt, time, clock, fitPreview, LineChart } from "./common.js";
       import { addPpg, removeDrift, median, NO_FINGER, GAP_MS, MAX_AGE_MS } from "./compare.js";
       import * as L from "./live.js";
       import {
@@ -911,22 +911,20 @@
 
       // ------------------------------------------------------------ kiosk screen
       const kioskBox = el("div", { className: "preview-box kbox" });
-      const fit = new ResizeObserver(() => {
-        const f = kioskBox.firstChild;
-        if (f) f.style.transform = `scale(${kioskBox.clientWidth / 1024})`;
-      });
-      fit.observe(kioskBox);
+      const fitKiosk = () =>
+        fitPreview(kioskBox, kioskBox.firstChild, L.previewStage(live.displays));
+      new ResizeObserver(fitKiosk).observe(kioskBox);
       function kioskFrame(on) {
         if (!on) return kioskBox.replaceChildren();
         if (kioskBox.firstChild) return;
         const f = el("iframe", {
           src: "/kiosk",
-          title: "The kiosk screen now (1024 x 768)",
+          title: "The kiosk screen now",
           tabIndex: -1,
           scrolling: "no",
         });
         kioskBox.append(f);
-        f.style.transform = `scale(${kioskBox.clientWidth / 1024})`;
+        fitKiosk();
       }
 
       const soundSw = toggle("Kiosk sounds", (on) =>
@@ -1209,6 +1207,7 @@
       );
 
       function kioskTick(now) {
+        fitKiosk();
         const bz = config.value.buzzer ?? {};
         soundSw.set(config.got ? bz.on !== false : null, !config.got);
         const why = [];
