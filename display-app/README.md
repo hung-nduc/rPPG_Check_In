@@ -23,10 +23,10 @@ window (full screen, no decorations, no pointer)
    holds. Controller (D-pad, A, B; the app adds the 8BitDo Ultimate 2C's D-pad mapping to
    `~/.config/libmanette/gamecontrollerdb`, see `src/pad.rs`), keyboard (arrows, Enter, Escape) or touch.
 2. **Compare the fingerprint.** The first 8 hex characters are shown large (`f7ed 46fc`), all 64
-   in groups. The person compares them with Management's System page and chooses **They match**.
+   in groups. The person compares them with Management's Devices page (Hub) and chooses **They match**.
    The pin is stored in `hub.json`.
 3. **Pair.** The hub's own setup page (`/display-setup?hub=self`, the list of hubs skipped) shows
-   the 6-digit code; Management (System, Displays, Add a display) approves it. The token arrives
+   the 6-digit code; Management (Devices, Kiosk screen, Add a screen) approves it. The token arrives
    as the `rppg_display` cookie **at the proxy**, which writes it to `display-token` (mode 600)
    and adds it to every request; the pages never see it.
 4. **Show the kiosk** (`/kiosk`), its MQTT through the proxy to the broker's TLS WebSocket.

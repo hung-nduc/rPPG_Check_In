@@ -139,9 +139,9 @@
       </section>
     </main>
     <script type="module">
-      import { $, fmt, LineChart } from "./common.js";
+      import { $, fitPreview, fmt, LineChart } from "./common.js";
       import * as cmp from "./compare.js";
-      import { fingerNow, hubUp, phoneUp } from "./live.js";
+      import { fingerNow, hubUp, phoneUp, previewStage } from "./live.js";
       import { openPage } from "./shell.js";
 
       const WAVE_MS = 10000;
@@ -150,11 +150,9 @@
 
       // ---------------------------------------------------------------- the kiosk, scaled down
       const box = $("box");
-      const fit = () => {
-        $("frame").style.transform = `scale(${box.clientWidth / 1024})`;
-      };
+      const fit = () => fitPreview(box, $("frame"), previewStage(page.live.displays));
       new ResizeObserver(fit).observe(box);
-      fit();
+      page.on(fit);
 
       // ---------------------------------------------------------------- charts
       const wave = (id, color, gapMs) =>

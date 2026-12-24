@@ -105,7 +105,7 @@ build: `~/rppg/cache` (crates and compiled objects); delete it to start clean.
 
 First start: the screen shows **Choose the hub** (controller: A chooses, B goes back). Pick the entry
 marked **This machine**, compare the fingerprint (`f7ed 46fc`) with the one on Management's System
-page, choose "They match", then enter the 6-digit code in Management (System, Displays, Add a display).
+page, choose "They match", then enter the 6-digit code in Management (Devices, Kiosk screen, Add a screen).
 Reset for a demo: `kiosk-mode reset-display` (see below).
 
 If the controller is not seen: WebKitGTK reads it through libmanette, which needs read access to
@@ -199,7 +199,7 @@ The hub only gives the kiosk page to a screen it has paired (PROTOCOL 15.8, docs
    The next screen shows the hub's fingerprint (`f7ed 46fc`): compare it with Management's System
    page and choose **They match** (the highlighted choice is "go back", so a stray A is safe).
 3. The screen shows a 6-digit code and the hub's fingerprint (`3fa2 c1d0`).
-4. On the laptop, in Management: **System, Displays, Add a display**, type the code, **Look up**,
+4. On the laptop, in Management: **Devices, Kiosk screen, Add a screen**, type the code, **Look up**,
    check that the fingerprint shown there is the one on the screen, **Approve**.
 5. The screen opens the kiosk within a few seconds. It keeps its pairing across reboots.
 

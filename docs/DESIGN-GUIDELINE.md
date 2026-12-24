@@ -109,9 +109,10 @@ condition is shown next to the button that fixes it, never as a greyed-out butto
 - Do reuse a class from `management.css` before writing a page rule.
 - Do not set `font-size`, `padding` or `max-width` on `body`, `main`, `h1`, `section`, `input` or
   `button` in a page. Do not scale or zoom a page. Do not link to `/kiosk` from Management: use
-  `/display-preview`, which frames the screen at 1024 x 768 scaled to fit.
+  `/display-preview`, which frames the screen in the paired screen's shape (1024 x 768 or
+  1280 x 720) scaled to fit.
 
-## 3. Display (1024 x 768 screen, controller)
+## 3. Display (1024 x 768 or 16:9 screen, controller)
 
 For a volunteer standing about a metre away. One task per screen, nothing to navigate.
 
@@ -120,6 +121,12 @@ the setup screens are 960 px wide), no header bar, no menu, no mouse cursor. The
 never shows a link out; leaving needs B held for 5 s. Only when a Management session opens
 `/kiosk` on its own (not a paired Display, not the preview frame) a small "Back to Management"
 pill is shown at the top.
+
+**Wide screens**: a window with width / height of 1.55 or more gets a 1280 x 720 kiosk stage
+(`.wide`, chosen by `stageFor()` in `common.js`): the camera picture on the left, everything else
+beside it, and the reading text on the wide side. The phone is then mounted above the screen like a
+webcam, and the texts say so. The setup pages go to two columns at the same ratio. 1024 x 768 is
+unchanged.
 
 | Token | Value | Use |
 | --- | --- | --- |

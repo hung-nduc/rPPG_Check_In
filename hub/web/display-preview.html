@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/management.css" />
     <style>
       /* ?detached=1: the kiosk screen alone, for a projector (Management app: View, Display
-         window). 4:3 fitted to the window, centred on black, no shell. */
+         window). Its own shape fitted to the window, centred on black, no shell. */
       body.detached {
         background: #000;
         overflow: hidden;
@@ -38,21 +38,23 @@
     <main class="page">
       <h1 class="page-title">Display preview</h1>
       <p class="preview-note" id="previewNote">
-        Preview: this is what the Display screen shows, drawn at 1024 x 768 and scaled to fit. It
-        is a live view only; the controller and the touch screen work on the screen itself.
+        Preview: this is what the Display screen shows, drawn at
+        <span id="size">1024 x 768</span> and scaled to fit. It is a live view only; the controller
+        and the touch screen work on the screen itself.
       </p>
       <div class="preview-box" id="box">
         <iframe
           id="frame"
           src="/kiosk"
-          title="Display screen preview (1024 x 768)"
+          title="Display screen preview"
           tabindex="-1"
           scrolling="no"
         ></iframe>
       </div>
     </main>
     <script type="module">
-      import { $ } from "./common.js";
+      import { $, fitPreview, stageFor } from "./common.js";
+      import { previewStage } from "./live.js";
       const detached = new URLSearchParams(location.search).get("detached") === "1";
       if (detached) {
         document.body.classList.add("detached");
@@ -60,21 +62,32 @@
       } else {
         (await import("./shell.js")).openPage();
       }
-      // The frame is always 1024 x 768 inside; the box only scales it, so the aspect never changes.
-      // Detached, the box itself is the largest 4:3 rectangle that fits the window.
+      // The frame is the stage's own size inside (that of the paired screen, else 1024 x 768); the
+      // box only scales it. Detached, the box is the largest rectangle of that shape in the window.
       const box = $("box");
       const frame = $("frame");
+      let stage = stageFor(4, 3);
       const fit = () => {
         if (detached) {
-          const s = Math.min(innerWidth / 1024, innerHeight / 768);
-          box.style.width = `${Math.floor(1024 * s)}px`;
-          box.style.height = `${Math.floor(768 * s)}px`;
+          const s = Math.min(innerWidth / stage.w, innerHeight / stage.h);
+          box.style.width = `${Math.floor(stage.w * s)}px`;
+          box.style.height = `${Math.floor(stage.h * s)}px`;
         }
-        frame.style.transform = `scale(${box.clientWidth / 1024})`;
+        fitPreview(box, frame, stage);
+        $("size").textContent = `${stage.w} x ${stage.h}`;
+      };
+      const look = async () => {
+        try {
+          const r = await fetch("/api/displays", { cache: "no-store" });
+          if (r.ok) stage = previewStage(await r.json());
+        } catch {} // keeps the last shape
+        fit();
       };
       new ResizeObserver(fit).observe(box);
       addEventListener("resize", fit);
       fit();
+      look();
+      setInterval(look, 5000);
     </script>
   </body>
 </html>

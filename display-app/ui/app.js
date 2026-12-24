@@ -169,7 +169,7 @@ async function openSaved() {
   }
 }
 
-/** Screen 2: the certificate the hub presents, to compare with Management's System page. */
+/** Screen 2: the certificate the hub presents, to compare with Management's Devices page. */
 async function verify(h) {
   stop();
   note("Reading the hub's certificate…");
@@ -193,7 +193,7 @@ async function verify(h) {
   $("short").textContent = p.short;
   $("groups").textContent = p.groups;
   $("where").textContent =
-    "Open Management, System page, and look at the hub's fingerprint. Are the first numbers the same? " +
+    "Open Management, Devices, Hub, and look at the hub's fingerprint. Are the first numbers the same? " +
     (p.this_machine ? "This hub runs on this machine." : "");
   $("info").hidden = false;
   const back = () => showHubs();

@@ -260,6 +260,12 @@ pub struct Display {
     pub video: bool,
 }
 
+/// The kiosk page's `?w=&h=`: both whole numbers from 200 to 8000, else nothing.
+pub fn screen_size(w: Option<&str>, h: Option<&str>) -> Option<(u32, u32)> {
+    let side = |v: Option<&str>| v?.parse().ok().filter(|n| (200..=8000).contains(n));
+    Some((side(w)?, side(h)?))
+}
+
 pub const TABLE: &str = "CREATE TABLE IF NOT EXISTS displays (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -648,6 +654,25 @@ mod tests {
         assert!(!d.display_set_video(b, true), "a removed display");
         drop(d);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn screen_size_takes_whole_numbers_from_200_to_8000() {
+        let size = |w, h| screen_size(Some(w), Some(h));
+        assert_eq!(size("1280", "720"), Some((1280, 720)));
+        assert_eq!(size("200", "8000"), Some((200, 8000)));
+        for (w, h) in [
+            ("199", "720"),
+            ("1280", "8001"),
+            ("1280.5", "720"),
+            ("-1280", "720"),
+            ("", "720"),
+            ("wide", "720"),
+            ("99999999999", "720"),
+        ] {
+            assert_eq!(size(w, h), None, "{w} x {h}");
+        }
+        assert_eq!(screen_size(Some("1280"), None), None);
     }
 
     #[test]

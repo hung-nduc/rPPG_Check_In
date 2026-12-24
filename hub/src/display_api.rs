@@ -2,12 +2,13 @@
 //! `/display-setup`, Management approves it from the Devices page, and from then on the screen's
 //! `rppg_display` cookie opens the kiosk page and what it needs.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{ConnectInfo, Extension, Path, State};
+use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
@@ -230,6 +231,7 @@ async fn status(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Extension(via): Extension<Via>,
     headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let now = now_ms();
     // this machine, or the TLS port (a Display app on another machine)
@@ -257,6 +259,10 @@ async fn status(
             cfg.devices.display_touch(id, now);
             if let (_, Some(min)) = versions::gate_display(&app, &headers) {
                 return reply(cookies, json!({"state": "outdated", "min_release": min}));
+            }
+            let side = |k| query.get(k).map(String::as_str);
+            if let Some(size) = display::screen_size(side("w"), side("h")) {
+                app.sec.screens.lock().unwrap().insert(id, size);
             }
             return reply(
                 cookies,
@@ -358,6 +364,9 @@ async fn list(
             let online = !d.revoked && d.last_seen_ms.is_some_and(|t| now - t < display::ONLINE_MS);
             let mut v = serde_json::to_value(&d).unwrap_or(Value::Null);
             v["online"] = json!(online);
+            v["screen"] = display::parse_id(&d.id)
+                .and_then(|id| app.sec.screens.lock().unwrap().get(&id).copied())
+                .map_or(Value::Null, |(w, h)| json!({"w": w, "h": h}));
             v
         })
         .collect();
