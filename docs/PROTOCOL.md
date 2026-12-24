@@ -484,9 +484,14 @@ copy of the frames).
 - A page whose connection comes from the hub machine itself (loopback, `127.0.0.1` or `::1`)
   **and** carries a display token (15.8) or a Management session gets the stream. That is the
   kiosk screen (the Display app reaches the hub at `127.0.0.1:8443` when it runs on the hub's
-  machine); an unpaired page on the hub's machine gets only the points, and so does a Display
-  on another machine. During development, when the hub runs on the laptop,
+  machine); an unpaired page on the hub's machine gets only the points. During development, when the hub runs on the laptop,
   the laptop is the kiosk.
+- **One Display on another machine**, when Management has switched it on for that screen
+  (Devices > Kiosk screen, "Camera video…"; `POST /api/displays/<id>/video {"on":true}`). It is
+  meant for the kiosk screen in front of the volunteer when the kiosk is not the hub's machine.
+  Off by default and after a new pairing; at most one screen has it (switching it on for one
+  switches it off for the other); only with that screen's display token over the TLS port. It
+  stops within about 2 s when it is switched off or the screen is removed.
 - Any other address gets only the points, at every level, unless the laptop preview is on.
 - The preview is switched on from the diagnostics page with `{"preview_until": <ms since 1970>}`
   in `rppg/ctrl/config`, at most 10 minutes ahead. The hub ignores a later time, ends the preview
@@ -708,7 +713,7 @@ except where the table says loopback.
   else (rows below). A client on this machine or on the TLS port that is **not paired** gets only
   the setup page and its three APIs (15.8). On the plain port (8080) a Display from another
   address gets nothing, paired or not. "Local" in the table below means *loopback, or the TLS
-  port*; `/picture` pictures are the exception and stay loopback-only.
+  port*; `/picture` pictures are the exception, with the stricter rule of section 11.
 - **Phone** = `Authorization: Bearer <token>` on `/ingest` (8443), or the pairing code on
   `POST /api/pair`.
 - **Anyone** = whoever can reach the port.
@@ -720,7 +725,7 @@ except where the table says loopback.
 | `GET /api/display/hubs`, `POST /api/display/request`, `POST /api/display/rescan` | local (an unpaired Display sets itself up): loopback, or the TLS port; 403 from other addresses on the plain port |
 | `GET /api/display/status` | local, or Management; 401 otherwise |
 | `POST /api/display/leave` | Display (paired); also Management, which has nothing to leave |
-| `GET /api/displays`, `POST /api/displays/lookup`, `POST /api/displays/approve`, `POST /api/displays/<id>/setup`, `DELETE /api/displays/<id>`, `DELETE /api/displays` | Management |
+| `GET /api/displays`, `POST /api/displays/lookup`, `POST /api/displays/approve`, `POST /api/displays/<id>/setup`, `POST /api/displays/<id>/video`, `DELETE /api/displays/<id>`, `DELETE /api/displays` | Management |
 | `POST /api/login`, `POST /api/logout` | anyone (login is rate limited per address) |
 | `/live`, `/record`, `/devices`, `/settings`, `/diagnostics`, `/display-preview` (the Display screen in a frame); the older `/admin`, `/experiments`, `/compare`, `/signal`, `/system` redirect (307) to them | Management |
 | `GET /api/devices`, `DELETE /api/devices/<id>` | Management |
@@ -731,7 +736,7 @@ except where the table says loopback.
 | `GET /api/broker` | Management: the `admin` MQTT login; a paired Display (local, token): the `display` MQTT login; anyone else 401 |
 | `POST /api/pair` | the phone with the right code, TLS port only (15.4) |
 | `/ingest` | a paired phone (token); loopback on the plain port; `--allow-unpaired` opens it (debugging) |
-| `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (section 11); without those only the points (a Display over the TLS port from another machine gets points only) |
+| `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (section 11); or the one Display on another machine it is switched on for, over the TLS port; without those only the points |
 
 In the code this is `security::allowed(Access, local, session, on_kiosk, display_token)` and
 `security::broker_role`, called from one helper in `api.rs` that computes
@@ -889,7 +894,7 @@ also clears the stale cookie). A removed display still knows its hub, so the pag
 without a controller. `DELETE /api/displays` (Management's "Clear all") does this to every display
 and also empties the list: `{"ok":true,"cleared":2}`. a) and b) go to the plain `/display-setup` (choose a hub).
 `GET /api/displays` (Management) lists `[{"id":"k3","name":...,"address":...,"created_ms":...,
-"last_seen_ms":...,"revoked":false,"setup_pending":false,"online":true}]` (`online` = heard from in the
+"last_seen_ms":...,"revoked":false,"setup_pending":false,"video":false,"online":true}]` (`online` = heard from in the
 last 15 s). A paired display that opens `/display-setup` is offered "Open the kiosk" and "Pair
 again" (which leaves).
 
@@ -961,7 +966,8 @@ Hub side of a remote Display (`tests/security_e2e.rs`, `a_display_on_another_mac
 over the TLS port from a non-loopback address, request, status, token use (`/kiosk`,
 `/api/broker`, `/api/display/leave`) work; the same requests on the plain port from that address
 are refused (403 or 401, the kiosk page redirects); Management's APIs stay closed to the token; a
-`/picture` socket on the TLS port from that address gets `"picture": false`. The address recorded
+`/picture` socket on the TLS port from that address gets `"picture": false` unless Management
+switched the video on for that screen. The address recorded
 for such a display reads `<ip> (over TLS)` and its name `Display at <ip>`.
 
 ### 15.9 Management app (pinned TLS) **(proposed)**

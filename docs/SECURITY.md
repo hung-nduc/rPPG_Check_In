@@ -49,7 +49,7 @@ remove) from the Devices page; neither of them pairs itself.
 | Display setup APIs (hub list, ask for a code, status) | yes | yes (this machine, or over TLS: a Display on another machine) | no | no | no (plain HTTP: refused; TLS: it can ask for a code, not read data) |
 | Kiosk page `/kiosk` | yes | no, sent to `/display-setup` | yes | no | no, sent to `/display-setup` |
 | Heart rate and status (MQTT) | read only, `display` login | no | read and write, `admin` login | `phone` login: send its own readings, read commands | no |
-| Camera picture `/picture` | yes, only a Display on the Hub's machine (loopback); a Display on another machine gets the face points and "no video" | no | on this machine; elsewhere only while the preview is on | no | only while the preview is on |
+| Camera picture `/picture` | yes, only a Display on the Hub's machine (loopback); a Display on another machine gets the face points and "no video", unless Management switched the video on for that one screen (off by default, TLS port only) | no | on this machine; elsewhere only while the preview is on | no | only while the preview is on |
 | Pairing QR and code | only while pairing is open and Management ticked "Also show on the kiosk screen" | no | always, on the Devices page | scans it | no |
 | Devices, displays, technician PIN, open and close pairing, settings, studies | no (it can only leave its own pairing) | no | yes | no | no |
 | `/ingest` frames | no | no | no | yes (token) | no |
@@ -199,8 +199,8 @@ anything on the internet (the system has no port forwarding and no cloud service
    they were compromised. **Access rules for a Display on another machine** (the Hub's
    `security::local_channel`): the display pairing endpoints and the display token count as local
    when the request comes in on the TLS listener, from any address; on the plain port they still
-   need loopback; the camera picture needs loopback as before. So a remote Display can show the
-   heart rate and the face points but never the picture. Like step 8, the Hub's pages run with no
+   need loopback. The camera picture is stricter: a remote Display shows the heart rate and the
+   face points, and the picture only when Management switched it on for that one screen. Like step 8, the Hub's pages run with no
    Tauri capability, the window may not leave the proxy, and the app's commands check that their
    caller is the app's own page. "Return to setup" (held B or Start+Back, Management's button,
    Remove) ends at the hub's plain `/display-setup`, which the window takes over as the hub
@@ -252,6 +252,7 @@ anything on the internet (the system has no port forwarding and no cloud service
 | 2026-12-20 | The Display is its own Tauri app (`display-app/`) that reaches the Hub only over pinned TLS, replacing Chromium on the kiosk; the Hub's `/kiosk` page is unchanged and runs in it | The four services should be modular: the Display must not depend on sharing the Hub's machine, and a browser cannot pin a self-signed certificate. The webview and proxy of Management already did exactly this, so the code moved to a shared crate (`client-core/`) and the app is small. The cost is a second program to build and install on the kiosk (done in a container, nothing installed on the host) |
 | 2026-12-20 | The remote-Hub case is built by the app, not by the Hub acting as an agent (supersedes "Pairing with a hub on another machine is not built") | An agent Hub would hold the other hub's pairing and would have to serve its pages to the screen: more trust and more code than the app connecting to that hub itself with a pin the person approved |
 | 2026-12-20 | The Hub treats the TLS listener as "local" for display pairing and the display token (`security::local_channel`); camera pictures stay loopback-only | A Display on another machine needs those endpoints, and the TLS port is already pinned to the Hub's certificate; the picture is the most sensitive data and only the Hub's own machine gets it, as before. Plain HTTP from another address still gets nothing |
+| 2026-12-24 | One paired Display on another machine may get the camera picture, switched on per screen in Management, off by default | The rule keeps the volunteer from being watched from another computer; the kiosk in front of them is not that, also when it runs on a machine of its own. At most one screen, its own token, TLS only, and nothing is stored there. A copied token of that screen would show the live picture from anywhere on the LAN while the switch is on: remove the screen in Management |
 | 2026-12-20 | The proxy keeps the display token in a file and adds it to requests; the webview never holds it | A cookie in WebKit's storage would depend on where and when WebKit saves it and would be readable by any script of the page; the proxy needs the token anyway to pin the connection |
 | 2026-12-20 | The Display app's own hub choice replaces the hub's setup page as "setup": a plain `/display-setup` navigation is taken over by the window | The kiosk page and Management already send the screen to `/display-setup` for "return to setup" and "Remove"; taking that navigation over keeps all those paths working without changing them, and the hub's page then only does the code step (`?hub=self`) |
 

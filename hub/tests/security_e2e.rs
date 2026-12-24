@@ -1700,7 +1700,7 @@ async fn display_pairing_needs_management() {
 /// A hub on another machine is listed but pairing with it is not built: a clear answer, not a code.
 /// A Display app on another machine (the remote-hub case of PROTOCOL 15.8): it pairs over the
 /// pinned TLS port, uses its token there, is refused on plain HTTP from the same address, and
-/// does not get camera pictures (those stay on this machine).
+/// gets camera pictures only while Management has switched them on for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_display_on_another_machine_pairs_and_works_over_tls() {
     let h = start("remote-display", false).await;
@@ -1835,8 +1835,31 @@ async fn a_display_on_another_machine_pairs_and_works_over_tls() {
         303
     );
 
-    // pictures stay on this machine: the remote Display gets the face points only
+    // off by default: the remote Display gets the face points only
     assert!(!picture_sent_remote(&h, lan, Some(&token)).await);
+    let id = st.json()["id"].as_str().unwrap().to_string();
+    let path: &'static str = format!("/api/displays/{id}/video").leak();
+    let switch = |on: bool| {
+        let admin = h.cookie.clone();
+        async move {
+            let c = [("Cookie", admin.as_str())];
+            plain(LOOP, p, "POST", path, &c, Some(&json!({"on": on})))
+                .await
+                .status
+        }
+    };
+    // the screen cannot switch it on itself, only Management can
+    let own = tls("POST", path, Some(token.clone()), Some(json!({"on": true}))).await;
+    assert_eq!(own.status, 401);
+    assert!(!picture_sent_remote(&h, lan, Some(&token)).await);
+    assert_eq!(switch(true).await, 200);
+    assert!(picture_sent_remote(&h, lan, Some(&token)).await);
+    // nobody else on the network gets it, not even a Management session
+    assert!(!picture_sent_remote(&h, lan, None).await);
+    assert!(!picture_sent_remote(&h, lan, Some(&h.cookie)).await);
+    assert_eq!(switch(false).await, 200);
+    assert!(!picture_sent_remote(&h, lan, Some(&token)).await);
+    assert_eq!(switch(true).await, 200);
     assert!(
         picture_sent(&h, Some(&token)).await,
         "a Display on this machine does"
@@ -1845,6 +1868,7 @@ async fn a_display_on_another_machine_pairs_and_works_over_tls() {
     // it leaves: the token is revoked at once
     let r = tls("POST", "/api/display/leave", Some(token.clone()), None).await;
     assert_eq!(r.status, 200);
+    assert!(!picture_sent_remote(&h, lan, Some(&token)).await);
     let k = tls("GET", "/kiosk", Some(token), None).await;
     assert_eq!(k.header("location"), Some("/display-setup"));
 }

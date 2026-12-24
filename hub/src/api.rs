@@ -17,7 +17,7 @@
 //! | `POST /api/pair/open`, `/close`, `/kiosk`, `/api/devices`, `/api/tech-pin`, `/live`, `/record`, `/devices`, `/settings`, `/diagnostics`, `/display-preview` (and the older page addresses, which redirect) | `Admin` |
 //! | `POST /api/pair` | the phone, with the pairing code, on the TLS port only |
 //! | `/ingest` | paired phone token; loopback on the plain port (fake phone, tests) |
-//! | `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (PROTOCOL 11); a Display on another machine gets points only |
+//! | `/picture` | pictures: loopback with a display token or a session, or anyone while the laptop preview is on (PROTOCOL 11); a Display on another machine only when Management switched it on for that one, over TLS, else points only |
 
 use std::net::SocketAddr;
 use std::sync::Arc;

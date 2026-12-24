@@ -146,7 +146,7 @@ pub fn ingest_rule(
 /// Is the caller on the hub's own side of the line: on this machine, or talking over the TLS
 /// listener (8443)? A Display on another machine reaches the hub only that way, through a channel
 /// pinned to the hub's certificate (docs/PROTOCOL.md 15.8). Plain HTTP from another address is
-/// never local. Camera pictures do not use this: they stay loopback-only (see `shown`).
+/// never local. Camera pictures have a stricter rule of their own (`shown::may_see_picture`).
 pub fn local_channel(loopback: bool, via: Via) -> bool {
     loopback || via == Via::Tls
 }
@@ -278,7 +278,7 @@ impl Devices {
             );",
         )?;
         // the displays (kiosk screens) have a table of their own: a display token is not a phone token
-        db.execute_batch(crate::display::TABLE)?;
+        crate::display::prepare(&db)?;
         Ok(Self { db: Mutex::new(db) })
     }
 

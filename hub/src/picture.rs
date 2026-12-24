@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, Extension, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::live::hub_time;
+use crate::security::Via;
 use crate::shown::may_see_picture;
 use crate::{App, Received, now_ns};
 
@@ -23,9 +24,10 @@ pub async fn route(
     ws: WebSocketUpgrade,
     State(app): State<Arc<App>>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Extension(via): Extension<Via>,
     headers: HeaderMap,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle(socket, app, addr, headers))
+    ws.on_upgrade(move |socket| handle(socket, app, addr, via, headers))
 }
 
 /// The text message of section 11 for one frame, and whether a JPEG binary message follows.
@@ -58,9 +60,27 @@ fn signed_in(app: &App, headers: &HeaderMap) -> bool {
     app.sec.session_valid(headers, now) || app.sec.display_for(headers).is_some()
 }
 
-async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr, headers: HeaderMap) {
-    // Rechecked every 2 s, so a removed display stops getting pictures at once.
+/// The one Display on another machine that Management switched the picture on for: its token, over
+/// the TLS listener only (docs/PROTOCOL.md section 11).
+fn kiosk_video(app: &App, via: Via, headers: &HeaderMap) -> bool {
+    via == Via::Tls
+        && app
+            .sec
+            .display_for(headers)
+            .zip(app.sec.cfg())
+            .is_some_and(|((id, _, _), cfg)| cfg.devices.display_video(id))
+}
+
+async fn handle(
+    mut socket: WebSocket,
+    app: Arc<App>,
+    addr: SocketAddr,
+    via: Via,
+    headers: HeaderMap,
+) {
+    // Rechecked every 2 s, so a display that was removed or switched off soon gets no pictures.
     let mut signed = signed_in(&app, &headers);
+    let mut video = kiosk_video(&app, via, &headers);
     let mut checked = std::time::Instant::now();
     let mut frames = app.frames.subscribe();
     let mut tick = tokio::time::interval(MIN_INTERVAL);
@@ -79,11 +99,13 @@ async fn handle(mut socket: WebSocket, app: Arc<App>, addr: SocketAddr, headers:
                 // Checked for every frame, so a preview that ends stops the pictures at once.
                 if checked.elapsed() > Duration::from_secs(2) {
                     signed = signed_in(&app, &headers);
+                    video = kiosk_video(&app, via, &headers);
                     checked = std::time::Instant::now();
                 }
                 let allowed = may_see_picture(
                     addr.ip(),
                     signed,
+                    video,
                     app.preview_active(now_ns() / 1_000_000),
                 );
                 let (text, picture) = picture_message(&r, allowed);

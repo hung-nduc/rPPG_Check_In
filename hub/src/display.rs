@@ -256,6 +256,8 @@ pub struct Display {
     pub revoked: bool,
     /// Management asked it to go back to setup; it has not done so yet.
     pub setup_pending: bool,
+    /// The one display on another machine that gets the camera picture (PROTOCOL 11).
+    pub video: bool,
 }
 
 pub const TABLE: &str = "CREATE TABLE IF NOT EXISTS displays (
@@ -266,8 +268,21 @@ pub const TABLE: &str = "CREATE TABLE IF NOT EXISTS displays (
     created_ms INTEGER NOT NULL,
     last_seen_ms INTEGER,
     revoked INTEGER NOT NULL DEFAULT 0,
-    setup_pending INTEGER NOT NULL DEFAULT 0
+    setup_pending INTEGER NOT NULL DEFAULT 0,
+    video INTEGER NOT NULL DEFAULT 0
 );";
+
+/// Creates the table, or adds what an older hub's table does not have yet.
+pub fn prepare(db: &rusqlite::Connection) -> rusqlite::Result<()> {
+    db.execute_batch(TABLE)?;
+    let has_video = db
+        .prepare("SELECT 1 FROM pragma_table_info('displays') WHERE name = 'video'")?
+        .exists([])?;
+    if !has_video {
+        db.execute_batch("ALTER TABLE displays ADD COLUMN video INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
+}
 
 impl Devices {
     /// Marks every display not yet removed as removed (`rppg-hub --forget-displays`, the hub side
@@ -275,7 +290,10 @@ impl Devices {
     /// removed, and each token stops working at its next request.
     pub fn displays_revoke_all(&self) -> Result<usize> {
         let db = self.db.lock().unwrap();
-        Ok(db.execute("UPDATE displays SET revoked = 1 WHERE revoked = 0", [])?)
+        Ok(db.execute(
+            "UPDATE displays SET revoked = 1, video = 0 WHERE revoked = 0",
+            [],
+        )?)
     }
 
     /// Management's "Clear all": deletes every row, paired or removed, so all tokens stop working
@@ -318,7 +336,7 @@ impl Devices {
     pub fn display_list(&self) -> Vec<Display> {
         let db = self.db.lock().unwrap();
         let Ok(mut st) = db.prepare(
-            "SELECT id, name, address, created_ms, last_seen_ms, revoked, setup_pending FROM displays ORDER BY id",
+            "SELECT id, name, address, created_ms, last_seen_ms, revoked, setup_pending, video FROM displays ORDER BY id",
         ) else {
             return vec![];
         };
@@ -331,6 +349,7 @@ impl Devices {
                 last_seen_ms: r.get(4)?,
                 revoked: r.get::<_, i64>(5)? != 0,
                 setup_pending: r.get::<_, i64>(6)? != 0,
+                video: r.get::<_, i64>(7)? != 0,
             })
         })
         .map(|rows| rows.filter_map(Result::ok).collect())
@@ -343,10 +362,38 @@ impl Devices {
             .lock()
             .unwrap()
             .execute(
-                "UPDATE displays SET revoked = 1, setup_pending = 0 WHERE id = ?1",
+                "UPDATE displays SET revoked = 1, setup_pending = 0, video = 0 WHERE id = ?1",
                 params![id],
             )
             .is_ok_and(|n| n > 0)
+    }
+
+    /// Switches the camera picture for a paired display. At most one has it: switching it on takes
+    /// it from any other. False when the display is unknown or removed (then nothing changes).
+    pub fn display_set_video(&self, id: i64, on: bool) -> bool {
+        self.db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE displays SET video = (id = ?1 AND ?2)
+                 WHERE (id = ?1 OR ?2)
+                   AND EXISTS (SELECT 1 FROM displays WHERE id = ?1 AND revoked = 0)",
+                params![id, on],
+            )
+            .is_ok_and(|n| n > 0)
+    }
+
+    /// Does this display have the camera picture switched on?
+    pub fn display_video(&self, id: i64) -> bool {
+        self.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT 1 FROM displays WHERE id = ?1 AND video = 1 AND revoked = 0",
+                params![id],
+                |_| Ok(()),
+            )
+            .is_ok()
     }
 
     /// Asks a paired display to go back to setup. False when it is unknown or removed.
@@ -558,6 +605,47 @@ mod tests {
             (parse_id("k7"), parse_id("7"), parse_id("x")),
             (Some(7), Some(7), None)
         );
+        drop(d);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn video_is_off_by_default_and_for_one_display_only() {
+        let path = std::env::temp_dir().join(format!("rppg-video-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // a table of an older hub, without the column: it is added and the display keeps working
+        let old = rusqlite::Connection::open(&path).unwrap();
+        old.execute_batch(&TABLE.replace(
+            "setup_pending INTEGER NOT NULL DEFAULT 0,\n    video INTEGER NOT NULL DEFAULT 0",
+            "setup_pending INTEGER NOT NULL DEFAULT 0",
+        ))
+        .unwrap();
+        old.execute(
+            "INSERT INTO displays (name, address, token_sha256, created_ms) VALUES ('A', 'x', ?1, 1)",
+            params![token_hash("tok-a")],
+        )
+        .unwrap();
+        assert!(old.prepare("SELECT video FROM displays").is_err());
+        drop(old);
+        let d = Devices::open(&path).unwrap();
+        let a = d.display_get("tok-a").unwrap().0;
+        let b = d.display_add("B", "y", "tok-b", 2).unwrap();
+        assert!(!d.display_video(a) && !d.display_video(b), "off by default");
+        assert!(d.display_set_video(a, true));
+        assert!(d.display_video(a) && !d.display_video(b));
+        assert!(d.display_set_video(b, true));
+        assert!(!d.display_video(a) && d.display_video(b), "it moves to B");
+        assert!(d.display_set_video(a, false));
+        assert!(d.display_video(b), "switching A off leaves B alone");
+        assert!(!d.display_set_video(999, true));
+        assert!(d.display_video(b), "an unknown display changes nothing");
+        // a second start keeps the choice
+        drop(d);
+        let d = Devices::open(&path).unwrap();
+        assert!(d.display_video(b) && d.display_list()[1].video);
+        assert!(d.display_revoke(b));
+        assert!(!d.display_video(b) && !d.display_list()[1].video);
+        assert!(!d.display_set_video(b, true), "a removed display");
         drop(d);
         let _ = std::fs::remove_file(&path);
     }

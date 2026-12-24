@@ -965,7 +965,12 @@
         say(dispMsg, s, tone);
       };
       const screenEmpty = el("p", { className: "muted" }, "No paired displays.");
-      const screenTable = listTable(["Name", "Address", "Paired", "Last seen", "Status"], (id) => [
+      // The hub's own screen always has the picture; of the others at most one (PROTOCOL 11).
+      const ownScreen = (d) => /\(this machine\)$/.test(d?.address ?? "");
+      const screenById = (id) => live.displays?.find((x) => x.id === id);
+      const SCREEN_HEADS = ["Name", "Address", "Paired", "Last seen", "Camera video", "Status"];
+      const screenTable = listTable(SCREEN_HEADS, (id) => [
+        ...(ownScreen(screenById(id)) ? [] : [button("Camera video…", () => switchVideo(id))]),
         button("Return to setup", () => toSetup(id)),
         button("Remove…", () => removeScreen(id)),
       ]);
@@ -982,6 +987,7 @@
           d.address,
           when(d.created_ms),
           ago(d.last_seen_ms),
+          d.revoked ? "–" : ownScreen(d) ? "on (hub's own screen)" : d.video ? "on" : "off",
           d.revoked
             ? "removed"
             : d.setup_pending
@@ -1002,8 +1008,34 @@
         }
         reloadScreens();
       }
+      async function switchVideo(id) {
+        const d = screenById(id);
+        if (!d) return;
+        const other = live.displays.find((x) => x.video && x.id !== id);
+        const yes = await ask(
+          d.video
+            ? {
+                title: `Stop the camera video on ${d.name}?`,
+                body: "The screen then shows the face points only.",
+                yes: "Stop video",
+              }
+            : {
+                title: `Show the camera video on ${d.name}?`,
+                body: `Only for the screen in front of the volunteer. It shows their face live over an encrypted link.${other ? ` ${other.name} goes back to face points.` : ""}`,
+                yes: "Show video",
+              },
+        );
+        if (!yes) return;
+        try {
+          await api("POST", `/api/displays/${encodeURIComponent(id)}/video`, { on: !d.video });
+          dispSay("");
+        } catch (e) {
+          dispSay(`Could not switch the camera video (${e.message}).`);
+        }
+        reloadScreens();
+      }
       async function removeScreen(id) {
-        const d = live.displays?.find((x) => x.id === id);
+        const d = screenById(id);
         const yes = await ask({
           title: `Remove ${d?.name || "this screen"}?`,
           body: "Its screen then shows a new pairing code.",

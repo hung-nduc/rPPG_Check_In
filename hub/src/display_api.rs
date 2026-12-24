@@ -41,6 +41,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/api/displays/approve", post(approve))
         .route("/api/displays/{id}", delete(remove))
         .route("/api/displays/{id}/setup", post(ask_setup))
+        .route("/api/displays/{id}/video", post(set_video))
 }
 
 /// `/kiosk`: the page itself shows no data, but only a paired Display (or Management) gets it;
@@ -517,6 +518,39 @@ async fn clear(
             )
         }
     }
+}
+
+#[derive(Deserialize)]
+struct VideoReq {
+    on: bool,
+}
+
+/// The camera picture for one Display on another machine (section 11). Off by default; switching
+/// it on for one switches it off for any other.
+async fn set_video(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(req): Json<VideoReq>,
+) -> Response {
+    if let Some(r) = admin(&app, addr, &headers) {
+        return r;
+    }
+    let found = display::parse_id(&id)
+        .zip(app.sec.cfg())
+        .is_some_and(|(n, c)| c.devices.display_set_video(n, req.on));
+    if !found {
+        return err(StatusCode::NOT_FOUND, "no such display");
+    }
+    app.log(
+        Level::Info,
+        format!(
+            "camera video for display {id} switched {}",
+            if req.on { "on" } else { "off" }
+        ),
+    );
+    Json(json!({"ok": true, "video": req.on})).into_response()
 }
 
 /// "Return to setup": the display's page sees it on its next status poll and leaves.
