@@ -1,6 +1,5 @@
-// Shared by the kiosk and the management pages (session, signal, system): small helpers, the hover
-// line chart, the settings object, the camera picture view, and the broker connection.
-import { brokerSettings, Mqtt, saveBrokerSettings } from "./mqtt-lite.js";
+// Shared by the kiosk and the Management pages: small helpers, the hover line chart, the settings
+// object, the camera picture view, and the broker login. Management's own shell is shell.js.
 import { PASSAGES } from "./reading.js";
 
 export const $ = (id) => document.getElementById(id);
@@ -217,7 +216,7 @@ export class Config {
   }
 }
 
-/** The settings a study records with (Experiments and Compare publish them before a start). */
+/** The settings a study records with (Record publishes them before a start). */
 export const STUDY_CONFIG = { level: 1, master: true, phone_hr: true, algo: "pos", win_s: 15 };
 
 // ------------------------------------------------------------ camera picture (/picture)
@@ -376,37 +375,18 @@ export class Picture {
   }
 }
 
-// ------------------------------------------------------------ management page header
-// The navigation of the Management shell (docs/DESIGN-GUIDELINE.md). The Display is not a page to open from
-// here: "Display preview" shows it inside the shell.
-const PAGES = [
-  ["Session", "/admin"],
-  ["Experiments", "/experiments"],
-  ["Compare", "/compare"],
-  ["Signal", "/signal"],
-  ["System", "/system"],
-  ["Display preview", "/display-preview"],
-];
-
-/** True when this page is open on the hub's own machine (still needs a login). */
-export const isLocalHost = () => ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-
-/** Goes to the login page and comes back to this page afterwards; never returns. */
-export function goLogin() {
-  location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
-  return new Promise(() => {});
-}
-
+// ------------------------------------------------------------ broker login
 /**
  * Asks the hub for the broker login (docs/PROTOCOL.md 15.5). 200: {url, user, password} from it;
- * 401: goes to /login (unless redirect is false, as on the kiosk) and never returns; a client on this
- * machine without a session (the kiosk page) gets the subscribe-only `display` login instead; anything
- * else (404 from an older hub, no network): null, so the caller uses the saved settings.
+ * 401: login() if given (a Management page goes to /login and never returns), else null, as on the
+ * kiosk; a client on this machine without a session (the kiosk page) gets the subscribe-only
+ * `display` login instead; anything else (404 from an older hub, no network): null, so the caller
+ * uses the saved settings.
  */
-export async function hubBroker({ redirect = true } = {}) {
+export async function hubBroker({ login } = {}) {
   try {
     const r = await fetch("/api/broker", { cache: "no-store" });
-    if (r.status === 401 && redirect) return goLogin();
+    if (r.status === 401 && login) return login();
     if (!r.ok) return null;
     const b = await r.json();
     if (!b.ws_url) return null;
@@ -414,101 +394,6 @@ export async function hubBroker({ redirect = true } = {}) {
   } catch {
     return null;
   }
-}
-
-/**
- * Fills the `<header class="shell" id="shell">` of a Management page: the hub's name, the
- * navigation with the current page marked, the "Camera visible on laptop" badge, the link state
- * (#broker) and Log out. Every page calls it, so the header is the same on all of them.
- * Returns the badge element.
- */
-export function shellHeader() {
-  const root = $("shell");
-  root.textContent = "";
-  const inner = document.createElement("div");
-  inner.className = "shell-in";
-  const brand = document.createElement("span");
-  brand.className = "brand";
-  brand.id = "hubName";
-  brand.textContent = "rPPG hub";
-  const nav = document.createElement("nav");
-  nav.setAttribute("aria-label", "Management");
-  for (const [name, href] of PAGES) {
-    const a = document.createElement("a");
-    a.href = href;
-    a.textContent = name;
-    if (location.pathname === href) {
-      a.className = "here";
-      a.setAttribute("aria-current", "page");
-    }
-    nav.append(a);
-  }
-  const right = document.createElement("div");
-  right.className = "shell-right";
-  const badge = document.createElement("span");
-  badge.className = "badge-live";
-  badge.textContent = "Camera visible on laptop";
-  badge.hidden = true;
-  const small = document.createElement("small");
-  small.id = "broker";
-  const out = document.createElement("a");
-  out.href = "/login";
-  out.id = "logout";
-  out.className = "logout";
-  out.textContent = "Log out";
-  out.onclick = async (e) => {
-    e.preventDefault();
-    try {
-      await fetch("/api/logout", { method: "POST" });
-    } catch {}
-    location.href = "/login";
-  };
-  right.append(badge, small, out);
-  inner.append(brand, nav, right);
-  root.append(inner);
-  fetch("/api/pair", { cache: "no-store" })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((j) => {
-      if (j?.name) brand.textContent = j.name;
-    })
-    .catch(() => {});
-  return badge;
-}
-
-/**
- * Connects to the broker (the login the hub hands out, else the saved settings; async, so call
- * it with await) and wires the #url, #user, #password and
- * #saveBroker fields of the page, fills the nav and the "Camera visible on laptop" badge of the
- * header, and returns the settings object (config) too. onDown(text) is called when the link
- * drops; the text also goes into #broker.
- */
-export async function connectBroker({ onDown } = {}) {
-  const badge = shellHeader();
-  const settings = (await hubBroker()) ?? brokerSettings();
-  $("url").value = settings.url;
-  $("user").value = settings.user;
-  $("password").value = settings.password;
-  $("saveBroker").onclick = () => {
-    saveBrokerSettings({
-      url: $("url").value,
-      user: $("user").value,
-      password: $("password").value,
-    });
-    location.reload();
-  };
-  const mqtt = new Mqtt(settings.url, {
-    user: settings.user,
-    password: settings.password,
-    onStatus: (text, up) => {
-      $("broker").textContent = text;
-      if (!up && onDown) onDown(text);
-    },
-  });
-  // red badge on every management page while the picture may be seen on this laptop
-  mqtt.subscribe("rppg/hub/stats", (_, text) => {
-    badge.hidden = JSON.parse(text).preview !== true;
-  });
-  return { mqtt, settings, config: new Config(mqtt) };
 }
 
 // ------------------------------------------------------------ study protocol (docs/PROTOCOL.md 13)

@@ -9,6 +9,7 @@
   --content-max: 1280px;
   --ctl-h: 32px;
   --shell-h: 48px;
+  --strip-h: 48px;
 }
 html {
   overflow-y: scroll; /* the same width with or without a scrollbar, so tabs do not shift */
@@ -18,7 +19,7 @@ body {
   line-height: 1.45;
 }
 
-/* header: hub name, navigation, link state, log out */
+/* header: hub name, navigation, log out */
 /* Tab switches are page loads; Chromium (the Management app's WebView2, Edge, Chrome) cross-fades
    them and keeps the header still, so a tab change reads as a content change, not a reload.
    Browsers without view transitions just load the page as before. */
@@ -148,16 +149,13 @@ section > h2 {
   margin: 0 0 var(--sp-2);
 }
 h2 {
-  font-size: var(--fs-small);
+  font-size: var(--fs-body);
   font-weight: 600;
-  color: var(--ink-2);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }
 h2 .muted,
 h2 small {
-  text-transform: none;
-  letter-spacing: 0;
+  color: var(--ink-2);
+  font-size: var(--fs-small);
   font-weight: 400;
 }
 h3 {
@@ -388,14 +386,224 @@ body.login #error {
   transform-origin: 0 0;
 }
 
-/* device status row (Session page) */
-.devices {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--sp-2);
+/* status bar under the header, on every page: the four devices, and the running recording */
+.strip {
+  position: sticky;
+  top: var(--shell-h);
+  z-index: 9;
+  background: var(--page);
+  border-bottom: 1px solid var(--line);
+  view-transition-name: strip;
+}
+.strip-in {
+  max-width: var(--content-max);
+  min-height: var(--strip-h);
+  margin: 0 auto;
+  padding: var(--sp-2) var(--sp-5);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
 }
 .dev {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-2);
+  height: var(--ctl-h);
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-ctl);
+  color: var(--ink-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.dev b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.dev:hover {
+  background: var(--raised);
+}
+.dev.warn {
+  background: var(--fair-bg);
+  color: var(--fair-ink);
+}
+.dev.bad {
+  background: var(--weak-bg);
+  color: var(--weak-ink);
+}
+.dot.fair {
+  background: var(--fair);
+}
+.runbar {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  white-space: nowrap;
+}
+.runbar .rec {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--weak);
+}
+.runbar .left {
+  min-width: 5ch;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ctl-h);
+  padding: 4px 10px;
+  background: var(--btn);
+  border: 1px solid var(--axis);
+  border-radius: var(--r-ctl);
+  text-decoration: none;
+}
+@media (max-width: 1180px) {
+  .strip-in {
+    flex-wrap: wrap;
+  }
+}
+
+/* one setting per line: name and explanation, then the control */
+.set {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-4);
+  align-items: center;
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--line);
+}
+h2 + .set,
+.set:first-child {
+  border-top: 0;
+}
+.set b {
+  font-weight: 500;
+}
+.set small {
+  display: block;
+  max-width: 62ch;
+  color: var(--ink-2);
+  font-size: var(--fs-small);
+}
+.set .ctl {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.sw {
+  font-size: var(--fs-body);
+}
+.sw input:checked {
+  background: var(--btn-blue);
+}
+.sw input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* figures in a line: name above, value below */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-6);
+  margin: 0;
+}
+.facts dt {
+  color: var(--ink-2);
+  font-size: var(--fs-small);
+}
+.facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* a notice that something needs attention, with the button that helps */
+.notice {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-ctl);
+  background: var(--fair-bg);
+  color: var(--fair-ink);
+}
+.notice.red {
+  background: var(--weak-bg);
+  color: var(--weak-ink);
+}
+.notice .btn,
+.notice button {
+  margin-left: auto;
+  color: var(--ink);
+}
+
+/* unsaved changes, short messages, questions (shell.js) */
+.savebar {
+  position: fixed;
+  left: 50%;
+  bottom: var(--sp-5);
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: calc(100vw - 2 * var(--sp-5));
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--raised);
+  border: 1px solid var(--axis);
+  border-radius: var(--r-card);
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.6);
+}
+.savebar small {
+  display: block;
+  font-size: var(--fs-small);
+}
+.savebar button {
+  white-space: nowrap;
+}
+body:has(.savebar:not([hidden])) main.page {
+  padding-bottom: 110px;
+}
+#toast {
+  position: fixed;
+  top: calc(var(--shell-h) + var(--strip-h) + var(--sp-2));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: calc(100vw - 2 * var(--sp-5));
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--r-ctl);
+  background: var(--ink);
+  color: var(--page);
+}
+#toast.bad {
+  background: var(--btn-red);
+  color: #fff;
+}
+dialog.ask {
+  width: min(460px, 92vw);
+  padding: var(--sp-5);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--axis);
+  border-radius: var(--r-big);
+}
+dialog.ask::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+dialog.ask h2 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-title);
+}
+dialog.ask .btns {
+  justify-content: flex-end;
+  margin-top: var(--sp-4);
 }

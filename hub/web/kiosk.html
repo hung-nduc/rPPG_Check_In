@@ -524,7 +524,7 @@
     </style>
   </head>
   <body class="kiosk" data-mgmt="0">
-    <a class="mgmt-back" href="/admin">Back to Management</a>
+    <a class="mgmt-back" href="/live">Back to Management</a>
     <div id="stage">
       <header id="hdrCheck">
         <h1>Heart rate check-in</h1>
@@ -1039,7 +1039,7 @@
       addEventListener("resize", fit);
 
       // ---------------------------------------------------------------- broker
-      const s = (await hubBroker({ redirect: false })) ?? brokerSettings();
+      const s = (await hubBroker()) ?? brokerSettings();
       const mqtt = new Mqtt(s.url, { user: s.user, password: s.password, onStatus: () => {} });
       mqtt.subscribe("rppg/hub/hr", (_, text) => {
         hr = JSON.parse(text);

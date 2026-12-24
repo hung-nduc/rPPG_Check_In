@@ -22,6 +22,9 @@ use refresh::OnUpdate;
 const HUB_WINDOW: &str = "hub";
 /// The detached kiosk screen (View, Display window).
 const DISPLAY_WINDOW: &str = "display";
+/// Where the hub window opens: the hub sends it to its first Management page (`/live`; a hub from
+/// before the pages were rearranged has it at this address).
+const START_PAGE: &str = "/admin";
 
 struct AppState {
     proxy: Proxy,
@@ -175,7 +178,7 @@ async fn confirm_hub(
         let _ = w.clear_all_browsing_data();
     }
     state.proxy.set_hub(Some(cfg));
-    open_hub(&app, "/system").map_err(|e| e.to_string())?;
+    open_hub(&app, START_PAGE).map_err(|e| e.to_string())?;
     if let Some(w) = app.get_webview_window("ui-picker") {
         let _ = w.close();
     }
@@ -350,7 +353,7 @@ fn on_menu(app: &AppHandle, id: &str) {
                     None => u.path().to_string(),
                 })
                 .filter(|p| p != "/__start")
-                .unwrap_or_else(|| "/system".into());
+                .unwrap_or_else(|| START_PAGE.into());
             open_hub(app, &next)
         }
         _ => Ok(()),
@@ -388,7 +391,7 @@ pub fn run() {
             app.manage(AppState { proxy, dir });
             let handle = app.handle().clone();
             if cfg.is_some() {
-                open_hub(&handle, "/system")?;
+                open_hub(&handle, START_PAGE)?;
             } else {
                 open_ui(&handle, "picker", "Choose the hub", 760.0, 720.0)?;
             }

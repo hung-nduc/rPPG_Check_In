@@ -52,13 +52,13 @@
       </div>
     </main>
     <script type="module">
-      import { $, shellHeader } from "./common.js";
+      import { $ } from "./common.js";
       const detached = new URLSearchParams(location.search).get("detached") === "1";
       if (detached) {
         document.body.classList.add("detached");
         document.title = "rPPG Display";
       } else {
-        shellHeader();
+        (await import("./shell.js")).openPage();
       }
       // The frame is always 1024 x 768 inside; the box only scales it, so the aspect never changes.
       // Detached, the box itself is the largest 4:3 rectangle that fits the window.

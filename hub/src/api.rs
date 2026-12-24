@@ -103,7 +103,7 @@ pub async fn require_admin_page(State(app): State<Arc<App>>, req: Request, next:
     let target = req
         .uri()
         .path_and_query()
-        .map_or("/admin", |p| p.as_str())
+        .map_or("/live", |p| p.as_str())
         .to_string();
     Redirect::to(&format!("/login?next={}", pairing::pct_encode(&target))).into_response()
 }

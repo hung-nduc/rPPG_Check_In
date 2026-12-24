@@ -246,6 +246,8 @@ pub fn spawn_stats(app: Arc<App>) {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut n: u64 = 0;
+        // the open session and when it was first seen here (within a second of its start)
+        let mut session: Option<(String, i64)> = None;
         loop {
             tick.tick().await;
             n += 1;
@@ -273,6 +275,12 @@ pub fn spawn_stats(app: Arc<App>) {
             payload["preview"] = serde_json::json!(app.preview_active(now_ms));
             payload["buzzer"] = serde_json::json!(*app.buzzer_status.lock().unwrap());
             payload["sos"] = serde_json::json!(app.sos.load(Ordering::SeqCst));
+            let open = app.session.lock().unwrap().clone();
+            if open.as_deref() != session.as_ref().map(|(name, _)| name.as_str()) {
+                session = open.map(|name| (name, now_ms));
+            }
+            payload["session"] = serde_json::json!(session.as_ref().map(|(name, _)| name));
+            payload["session_since"] = serde_json::json!(session.as_ref().map(|(_, t)| t));
             payload["pairing"] = serde_json::json!(app.sec.pairing_open(now_ms));
             payload["pairing_kiosk"] = serde_json::json!(app.sec.pairing_on_kiosk(now_ms));
             let _ = app.stats.send(payload);
@@ -303,6 +311,15 @@ fn asset(
     )
 }
 
+/// Old Management addresses and the pages that took over what was on them.
+const OLD_PAGES: [(&str, &str); 5] = [
+    ("/admin", "/live"),
+    ("/experiments", "/record"),
+    ("/compare", "/record?kind=quick"),
+    ("/signal", "/diagnostics"),
+    ("/system", "/devices"),
+];
+
 /// The routes of the plain listener (8080).
 pub fn router(app: Arc<App>) -> Router {
     router_via(app, security::Via::Plain)
@@ -311,31 +328,36 @@ pub fn router(app: Arc<App>) -> Router {
 /// The same routes for the listener the request comes in on.
 pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
     // Management pages: a visitor without a login goes to /login (loopback is exempt).
-    let pages = Router::new()
+    let mut pages = Router::new()
+        .route("/live", get(|| async { page(include_str!("../web/live.html")) }))
         .route(
-            "/admin",
-            get(|| async { page(include_str!("../web/admin.html")) }),
+            "/record",
+            get(|| async { page(include_str!("../web/record.html")) }),
         )
         .route(
-            "/experiments",
-            get(|| async { page(include_str!("../web/experiments.html")) }),
+            "/devices",
+            get(|| async { page(include_str!("../web/devices.html")) }),
         )
         .route(
-            "/compare",
-            get(|| async { page(include_str!("../web/compare.html")) }),
+            "/settings",
+            get(|| async { page(include_str!("../web/settings.html")) }),
         )
         .route(
-            "/signal",
-            get(|| async { page(include_str!("../web/signal.html")) }),
-        )
-        .route(
-            "/system",
-            get(|| async { page(include_str!("../web/system.html")) }),
+            "/diagnostics",
+            get(|| async { page(include_str!("../web/diagnostics.html")) }),
         )
         .route(
             "/display-preview",
             get(|| async { page(include_str!("../web/display-preview.html")) }),
-        )
+        );
+    // Addresses from before the pages were rearranged: bookmarks and older Management apps.
+    for (old, new) in OLD_PAGES {
+        pages = pages.route(
+            old,
+            get(move || async move { axum::response::Redirect::temporary(new) }),
+        );
+    }
+    let pages = pages
         .route_layer(axum::middleware::from_fn_with_state(
             app.clone(),
             api::require_admin_page,
@@ -365,14 +387,18 @@ pub fn router_via(app: Arc<App>, via: security::Via) -> Router {
             get(|| async { asset("text/javascript", include_str!("../web/reading.js")) }),
         )
         .route(
+            "/shell.js",
+            get(|| async { asset("text/javascript", include_str!("../web/shell.js")) }),
+        )
+        .route(
+            "/live.js",
+            get(|| async { asset("text/javascript", include_str!("../web/live.js")) }),
+        )
+        .route(
             "/plans.js",
             get(|| async { asset("text/javascript", include_str!("../web/plans.js")) }),
         )
         .merge(pages)
-        .route(
-            "/diagnostics",
-            get(|| async { axum::response::Redirect::temporary("/system") }),
-        )
         .route("/picture", get(picture::route))
         .route(
             "/mqtt-lite.js",
